@@ -101,16 +101,8 @@ export const AUD_LABEL: Record<Audience, string> = {
   bots: "Bots",
 };
 
-// What a frame's figures cover, in words.
-const AUD_SAY: Record<Audience, string> = {
-  all: "humans and bots together",
-  humans: "humans only",
-  bots: "bots only",
-};
-
 // Sections that follow the audience switch, under a sticky head that
-// carries it: whatever the scroll position, the switch and what it says
-// are in view. plain: no switch here (an API), the sections bare. Plain
+// carries it: whatever the scroll position, the switch is in view. plain: no switch here (an API), the sections bare. Plain
 // keeps the wrapper: a switch between a website and an API would remount
 // every section inside and drop its state.
 export function AudienceFrame({
@@ -141,9 +133,6 @@ export function AudienceFrame({
               value={aud}
               onChange={onAud}
             />
-            <span>
-              This frame shows <b>{AUD_SAY[aud]}</b>
-            </span>
           </div>
         )}
         {children}
@@ -164,41 +153,6 @@ const AllTrafficCard = createContext(false);
 export function AllTrafficCards({ children }: { children: ReactNode }) {
   return (
     <AllTrafficCard.Provider value={true}>{children}</AllTrafficCard.Provider>
-  );
-}
-
-// Sections the audience switch does not apply to, between the frames
-// that follow it.
-export function AllTrafficFrame({
-  aud,
-  plain = false,
-  children,
-}: {
-  aud: Audience;
-  plain?: boolean;
-  children: ReactNode;
-}) {
-  const { feed } = useDash();
-  return (
-    <section className={plain ? undefined : "frame all"}>
-      {!plain && (
-        <div className="frame-head">
-          <span className="eyebrow">All traffic</span>
-          <span className="text-muted">
-            {feed
-              ? "Everything the site and the server saw."
-              : "Everything the site saw."}{" "}
-            The audience switch does not apply here.
-          </span>
-          {aud !== "all" && (
-            <span className="frame-chip" data-aud={aud}>
-              above and below: {AUD_SAY[aud]}
-            </span>
-          )}
-        </div>
-      )}
-      {children}
-    </section>
   );
 }
 
@@ -410,7 +364,7 @@ export function CardHead({
       <h3 className="m-0 text-[15px] font-medium">{title}</h3>
       {chip && (
         <span
-          className="frame-chip all"
+          className="frame-chip"
           title="This card shows every class, whatever the audience switch says."
         >
           all traffic
