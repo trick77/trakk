@@ -12,7 +12,7 @@ import {
   type ListRow,
   listScope,
 } from "./api";
-import { BarRows } from "./charts";
+import { BarRows, othersLabel } from "./charts";
 import { SEP, changeText, joinSep, num, pct, rawSince } from "./format";
 import { useApi, useDebounced } from "./hooks";
 import {
@@ -68,6 +68,39 @@ export type ListTab = {
   volumeOnly?: boolean;
   // What the head says beside the tabs while this one is picked.
   head?: ReactNode;
+};
+
+// A noun, given in the plural, as a count of n takes it: "address" for 1.
+export function noun(n: number, plural: string): string {
+  if (n !== 1) return plural;
+  if (plural.endsWith("ies")) return `${plural.slice(0, -3)}y`;
+  if (/(ss|x|ch|sh)es$/.test(plural)) return plural.slice(0, -2);
+  return plural.replace(/s$/, "");
+}
+
+// A count with its noun: "1 address", "412 visitors".
+export function counted(n: number, plural: string): string {
+  return `${num(n)} ${noun(n, plural)}`;
+}
+
+// What a full list's rows are, for its footer's count.
+const NOUN: Partial<Record<Dim, string>> = {
+  pages: "pages",
+  entry: "pages",
+  events: "events",
+  outbound: "links",
+  referrers: "referrers",
+  networks: "networks",
+  probed: "paths",
+  refused: "addresses",
+  errors: "errors",
+  countries: "countries",
+  endpoints: "endpoints",
+  accounts: "accounts",
+  failures: "failures",
+  agents: "clients",
+  services: "services",
+  experience: "pages",
 };
 
 export function scopeKey(name: string, extra: unknown = null): string {
@@ -129,7 +162,13 @@ export function TopList({
   above,
   busy = false,
   empty,
+  unit,
+  times = false,
 }: {
+  // What the bars' figure counts, in the plural: a head over it and in a
+  // row's title. With times the figures carry a × instead of the head.
+  unit?: string;
+  times?: boolean;
   // Something above the list (busy) is loading too.
   busy?: boolean;
   id?: string;
@@ -265,7 +304,11 @@ export function TopList({
                 title: joinSep([
                   r.label,
                   note?.(r),
-                  num(r.value),
+                  unit
+                    ? counted(r.value, unit)
+                    : times
+                      ? `${num(r.value)}×`
+                      : num(r.value),
                   pct(r.share),
                   changes && r.change && changeText(r.change),
                   onRow && "click for the log",
@@ -273,6 +316,8 @@ export function TopList({
               }))}
               other={l.data.other}
               changes={changes}
+              unit={unit}
+              times={times}
             />
           )}
           {l.data.total > l.data.rows.length && (
@@ -348,10 +393,7 @@ function RowsTable({
         ))}
         {list.other.count > 0 && (
           <tr>
-            <td className="text-muted">
-              Other{SEP}
-              {num(list.other.count)}
-            </td>
+            <td className="text-muted">{othersLabel(list.other.count)}</td>
             {cols.slice(1).map((c, j) => (
               <td key={c.head} className="n text-muted">
                 {j + 1 === cols.findIndex((x) => x.num)
@@ -662,7 +704,8 @@ function AllRows({
               sort={sort}
             />
             <p className="mt-2.5 mb-0 text-[12.5px] text-muted">
-              {num(l.data.rows.length)} of {num(l.data.total)}
+              {num(l.data.rows.length)} of{" "}
+              {counted(l.data.total, NOUN[tab.dim] ?? "entries")}
               {l.data.total > l.data.rows.length &&
                 `${SEP}the first ${num(ALL_LIMIT)} are shown, search to narrow`}
               {sinceNote(l.data) && `${SEP}${sinceNote(l.data)}`}

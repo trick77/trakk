@@ -46,6 +46,7 @@ function WhoIsAsking({ classes }: { classes: Loaded<Classes> }) {
         <>
           <Strip
             label="Requests by class"
+            measure="Requests"
             parts={listed.map((r) => ({
               key: r.class,
               label: CLASSES.find((x) => x.key === r.class)?.label ?? r.class,
@@ -269,6 +270,8 @@ function TrafficPanels({ classes }: { classes: Loaded<Classes> }) {
             </>
           )}
           note={(r) => r.gen || r.sub}
+          unit="requests"
+          times
           onRow={(r) => openLog({ path: r.key })}
           empty="Nothing probed in this range."
         />
@@ -285,6 +288,7 @@ function TrafficPanels({ classes }: { classes: Loaded<Classes> }) {
               <div className="mb-3.5">
                 <Strip
                   label="Requests by status class"
+                  measure="Requests"
                   parts={st.data.rows.map((r): StripPart => ({
                     key: r.class,
                     label: r.class,
@@ -305,6 +309,8 @@ function TrafficPanels({ classes }: { classes: Loaded<Classes> }) {
             </>
           )}
           note={(r) => r.sub}
+          unit="requests"
+          times
           onRow={(r) => openLog({ addr: r.key })}
           empty="Nothing refused in this range."
         />

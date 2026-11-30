@@ -787,6 +787,26 @@ table.t tbody tr.sel {
 .bl .r.click {
   cursor: pointer;
 }
+/* What the count column counts, right over its figures. It spans the label's
+   column too, so it never widens the count's. */
+.bl .hd {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  margin-bottom: -2px;
+}
+.bl .hd > span {
+  grid-column: 2 / 4;
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--color-muted);
+}
+/* Without subgrid no column lines up under it: no head. */
+@supports not (grid-template-columns: subgrid) {
+  .bl .hd {
+    display: none;
+  }
+}
 .bl .r.click:hover {
   background: var(--color-active);
 }
@@ -879,6 +899,12 @@ table.t tbody tr.sel {
 }
 .strip i:only-child {
   border-radius: 8px;
+}
+
+/* The × of a count of occurrences: the figure leads. */
+.times {
+  margin-left: 1px;
+  color: var(--color-faint);
 }
 
 .legend {

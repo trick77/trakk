@@ -2,7 +2,7 @@ import { api, type Audience, type Clients, type ShareRow } from "./api";
 import { Strip } from "./charts";
 import { countryName, num } from "./format";
 import { useApi } from "./hooks";
-import { TopList, scopeKey, useList } from "./lists";
+import { TopList, noun, scopeKey, useList } from "./lists";
 import { WorldMap } from "./map";
 import { AUD_NOTE } from "./Overview";
 import {
@@ -117,7 +117,8 @@ function OriginPanels({ aud, isApi }: { aud: Audience; isApi: boolean }) {
                         {r.label && r.label !== r.key
                           ? r.label
                           : countryName(r.key)}{" "}
-                        <b>{num(r.value)}</b>
+                        <b>{num(r.value)}</b>{" "}
+                        {noun(r.value, metric.toLowerCase())}
                       </span>
                     ))}
                     {top.data.other.count > 0 && (
@@ -150,6 +151,7 @@ export function NetworksPanel() {
       id="networks-panel"
       title="Networks"
       tabs={[{ key: "networks", label: "Networks", dim: "networks" }]}
+      unit="addresses"
       empty="No networks in this range yet."
     />
   );
