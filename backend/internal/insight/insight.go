@@ -30,6 +30,14 @@ type Fact struct {
 	Value, Change, Share, Growth, Volume, Visitors float64 `json:"-"`
 	// Server: a new error the server answered (5xx, its key the endpoint), not the script's.
 	Server bool `json:"-"`
+	// Parts are the members of a finding that names several (internal: the model sees Text and Detail).
+	Parts []Part `json:"-"`
+}
+
+// Part is one member of a finding that names several: what it is and its own figure.
+type Part struct {
+	Label  string `json:"label"`
+	Figure string `json:"figure"`
 }
 
 // Target is where a finding's row jumps to.

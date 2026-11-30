@@ -91,6 +91,7 @@ type noteItem struct {
 	Gen    *string        `json:"gen"`
 	Text   string         `json:"text"`
 	Detail []string       `json:"detail"`
+	Parts  []insight.Part `json:"parts,omitempty"` // a shared label's members, each with its own figure
 	Target insight.Target `json:"target"`
 	// IDs are the findings the item covers: its own, and on a briefing line the related ones merged into it.
 	IDs []string `json:"ids"`
@@ -119,7 +120,37 @@ func mergedItem(group []insight.Fact, gen string) noteItem {
 	if same {
 		it.Figure, it.Unit = num(sum), lead.Unit
 	}
+	texts := make([]string, len(group))
+	for i, f := range group {
+		texts[i] = f.Text
+	}
+	if prefix := sharedLabelPrefix(texts); prefix != "" {
+		for _, f := range group {
+			it.Parts = append(it.Parts, insight.Part{Label: strings.TrimPrefix(f.Text, prefix), Figure: f.Figure})
+		}
+	}
 	return it
+}
+
+// sharedLabelPrefix is the "<label>: " all texts start with, cut after the first ": " of their common prefix (the
+// label is the fixed text before the member, which may hold ": " itself); "" when they share none.
+func sharedLabelPrefix(texts []string) string {
+	if len(texts) == 0 {
+		return ""
+	}
+	common := texts[0]
+	for _, t := range texts[1:] {
+		n := 0
+		for n < len(common) && n < len(t) && common[n] == t[n] {
+			n++
+		}
+		common = common[:n]
+	}
+	i := strings.Index(common, ": ")
+	if i <= 0 {
+		return ""
+	}
+	return common[:i+2]
 }
 
 func (s *Server) handleNoteworthy(w http.ResponseWriter, r *http.Request, q *query) {
@@ -209,7 +240,7 @@ func noteItems(facts []insight.Fact, b *insight.Briefing, limit int) ([]noteItem
 			case 1:
 				f := group[0]
 				items = append(items, noteItem{ID: f.ID, Kind: f.Kind, Figure: f.Figure, Unit: f.Unit, Gen: &gen,
-					Text: f.Text, Detail: nonNil(f.Detail), Target: f.Target, IDs: []string{f.ID}})
+					Text: f.Text, Detail: nonNil(f.Detail), Parts: f.Parts, Target: f.Target, IDs: []string{f.ID}})
 			default:
 				items = append(items, mergedItem(group, gen))
 			}
@@ -220,7 +251,7 @@ func noteItems(facts []insight.Fact, b *insight.Briefing, limit int) ([]noteItem
 			continue
 		}
 		items = append(items, noteItem{ID: f.ID, Kind: f.Kind, Figure: f.Figure, Unit: f.Unit, Text: f.Text,
-			Detail: nonNil(f.Detail), Target: f.Target, IDs: []string{f.ID}})
+			Detail: nonNil(f.Detail), Parts: f.Parts, Target: f.Target, IDs: []string{f.ID}})
 	}
 	more := 0
 	if limit >= 0 && len(items) > limit {
