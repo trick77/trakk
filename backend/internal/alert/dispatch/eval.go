@@ -164,7 +164,7 @@ func (v *Eval) Occurrences(ctx context.Context, now time.Time, r alert.Rule, sit
 		return v.level(ctx, now, r, site)
 	}
 	if r.Spec.ID == "llm.budget" {
-		return v.budget(ctx, site), true, nil
+		return v.budget(ctx, site)
 	}
 	return nil, false, nil
 }
@@ -443,14 +443,18 @@ func (v *Eval) silent(ctx context.Context, now time.Time, r alert.Rule, site *si
 	return out, true, nil
 }
 
-// budget is llm.budget: the site's model budget for today, calls or tokens, spent.
-func (v *Eval) budget(ctx context.Context, site *sites.Site) []alert.Occurrence {
+// budget is llm.budget: the site's model budget for today, calls or tokens, spent. A usage not read is no pass: an
+// open alert holds.
+func (v *Eval) budget(ctx context.Context, site *sites.Site) ([]alert.Occurrence, bool, error) {
 	if v.model == nil || !v.model.Configured() {
-		return nil
+		return nil, true, nil
 	}
-	calls, budget, spent := v.model.Usage(ctx, site.ID)
+	calls, budget, spent, err := v.model.Usage(ctx, site.ID)
+	if err != nil {
+		return nil, false, err
+	}
 	if !spent {
-		return nil
+		return nil, true, nil
 	}
 	f := float64(calls)
 	occ := alert.Occurrence{Text: "The model's daily budget is spent: no new briefing or reading until midnight UTC",
@@ -458,7 +462,7 @@ func (v *Eval) budget(ctx context.Context, site *sites.Site) []alert.Occurrence 
 	if calls < budget {
 		occ.Detail = "The tokens ran out with calls to spare"
 	}
-	return []alert.Occurrence{occ}
+	return []alert.Occurrence{occ}, true, nil
 }
 
 // errorLevel is the trigger of the script errors' level: read by ErrorLevels, not a metric of Levels.

@@ -43,6 +43,26 @@ func TestSendersFor(t *testing.T) {
 			}
 		}
 	}
+	// Without a recorder (a demo or a normal start on the simulator's data: nobody reads them) the messages are
+	// taken and dropped, never kept for the process's life nor sent.
+	var logs strings.Builder
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	got := sendersFor(app.Config{DataDir: owned}, normalRun, c, wired, nil)
+	if !strings.Contains(logs.String(), "alert messages are dropped") || strings.Contains(logs.String(), "recorded") {
+		t.Errorf("log: %s", logs.String())
+	}
+	if got["ops"] == nil {
+		t.Fatal("no sender without a recorder")
+	}
+	if ds := got["ops"].Deliver(t.Context(), "t", "b", alert.Low); len(ds) != 1 || ds[0].Err != nil ||
+		ds[0].Service != "ntfy" {
+		t.Errorf("dropped delivery %+v", ds)
+	}
+	if _, ok := got["ops"].(dropped); !ok {
+		t.Errorf("sender %T, want one that drops", got["ops"])
+	}
 }
 
 // -notify-check and -notify-test: the file against the sites file, every fault printed, exit 1 on any; no URL.

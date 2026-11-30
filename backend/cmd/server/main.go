@@ -267,7 +267,7 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 	model := llm.New(st, llm.Options{Client: client, Model: cfg.LLMModel, DailyCalls: int64(cfg.LLMDailyCalls),
 		DailyTokens: int64(cfg.LLMDailyTokens)})
 	notify, senders := loadNotify(cfg, reg)
-	rec := &dispatch.Recorder{}
+	var rec *dispatch.Recorder // nil: messages on simulated traffic are dropped, nobody reads them
 	if simulated != nil {
 		rec = simulated.Recorder
 	}

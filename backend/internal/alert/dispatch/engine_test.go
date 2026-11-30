@@ -202,6 +202,44 @@ func TestFacts(t *testing.T) {
 	}
 }
 
+// A key of the baseline that leaves and comes back is older than the rule, whatever the cooldown: its row reopens as
+// a baseline, nothing is sent.
+func TestBaselineBack(t *testing.T) {
+	for _, tc := range []struct {
+		name, cooldown string
+		away           time.Duration
+	}{{"within the cooldown", "", 0}, {"cooldown 0", `, "cooldown": "0s"`, 0},
+		{"after the cooldown", "", 3 * time.Hour}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, `{`+ops+`, "rules": [{"name": "errs", "on": "error.new"`+tc.cooldown+`}]}`)
+			r.src.occ["errs"] = occ("old")
+			r.step(0)
+			first := r.rows("errs")
+			if len(first) != 1 || first[0].State != store.AlertBaseline {
+				t.Fatalf("baseline %+v", first)
+			}
+			r.src.occ["errs"] = nil
+			r.step(time.Hour)
+			if rows := r.rows("errs"); len(rows) != 1 || rows[0].LeftAt == nil {
+				t.Fatalf("left %+v", rows)
+			}
+			if tc.away > 0 {
+				r.step(tc.away)
+			}
+			r.src.occ["errs"] = occ("old")
+			r.step(time.Hour)
+			rows := r.rows("errs")
+			if len(rows) != 1 || rows[0].ID != first[0].ID || rows[0].State != store.AlertBaseline ||
+				rows[0].LeftAt != nil || rows[0].Due != "" {
+				t.Fatalf("back %+v", rows)
+			}
+			if n := len(r.rec.Messages()); n != 0 {
+				t.Fatalf("%d messages for a key of the baseline", n)
+			}
+		})
+	}
+}
+
 // A message calls a site as the dashboard does; its link goes by the domain.
 func TestNamedSite(t *testing.T) {
 	r := newRig(t, `{`+ops+`, "rules": [{"name": "errs", "on": "error.new", "sites": ["example.com"]}]}`)

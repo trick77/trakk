@@ -240,13 +240,14 @@ func (s *Service) day() int64 { return s.o.Now().UTC().Unix() / 86400 }
 
 // Usage is a site's calls today, the daily call budget and whether the day's budget, calls or tokens, is spent:
 // the briefing, the last call allowed, would be refused. A budget of zero is the model switched off, never spent:
-// its alert would open on every site and never close.
-func (s *Service) Usage(ctx context.Context, site int64) (int64, int64, bool) {
+// its alert would open on every site and never close. A failed read is an error, never "not spent": the alert
+// would clear and open again.
+func (s *Service) Usage(ctx context.Context, site int64) (int64, int64, bool, error) {
 	u, err := s.st.UsageOn(ctx, site, s.day())
 	if err != nil {
-		return 0, s.o.DailyCalls, false
+		return 0, s.o.DailyCalls, false, err
 	}
-	return u.Calls, s.o.DailyCalls, s.o.DailyCalls > 0 && s.o.DailyTokens > 0 && s.spent(u, true)
+	return u.Calls, s.o.DailyCalls, s.o.DailyCalls > 0 && s.o.DailyTokens > 0 && s.spent(u, true), nil
 }
 
 var errBudget = errors.New("daily model budget spent")

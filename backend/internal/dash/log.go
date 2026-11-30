@@ -3,6 +3,7 @@ package dash
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/netip"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/ratelimit"
 	"github.com/trick77/ship/kit/version"
 
@@ -383,7 +385,12 @@ func (s *Server) handleDomain(w http.ResponseWriter, r *http.Request, q *query) 
 		}
 	}
 	if s.Model != nil {
-		calls, budget, spent := s.Model.Usage(ctx, q.site.ID)
+		calls, budget, spent, err := s.Model.Usage(ctx, q.site.ID)
+		if err != nil {
+			// The footer with no calls counted, not the footer gone (the UI reads the block unguarded).
+			slog.WarnContext(ctx, "Model usage not read: the footer shows none", "site", q.site.Domain,
+				logging.Err(err))
+		}
 		rules["llm"] = map[string]any{"calls_today": calls, "budget": budget, "spent": spent,
 			"configured": s.Model.Configured()}
 	}

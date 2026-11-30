@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -577,6 +578,39 @@ func TestOpenReferenceRewritesAnEarlierWorld(t *testing.T) {
 		if after, _ := os.ReadFile(path); !bytes.Equal(before, after) { //nolint:gosec // the test's directory
 			t.Errorf("marked %v: a real list rewritten", marked)
 		}
+	}
+}
+
+// A marked directory of an older world version (its marker without one, its bot lists the current) is written anew:
+// its networks would lack the hosting ones, their scrapers' addresses no network's.
+func TestOpenReferenceRewritesAnOlderWorldVersion(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteReference(dir); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, RefMarkerFile)
+	if err := os.WriteFile(marker, []byte(`{"written_by": "sim", "what": "x"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	networks := filepath.Join(dir, networksFile)
+	if err := os.WriteFile(networks, []byte("an earlier build's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := staleWorld(dir); err != nil || !stale {
+		t.Fatalf("older version: stale %v, %v", stale, err)
+	}
+	if _, err := OpenReference(dir); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(networks); string(b) == "an earlier build's" { //nolint:gosec // the test's directory
+		t.Error("the networks file not rewritten")
+	}
+	var m refMarker
+	if b, err := os.ReadFile(marker); err != nil || json.Unmarshal(b, &m) != nil || m.World != worldVersion { //nolint:gosec // the test's directory
+		t.Errorf("marker %+v, %v", m, err)
+	}
+	if stale, err := staleWorld(dir); err != nil || stale {
+		t.Errorf("rewritten: stale %v, %v", stale, err)
 	}
 }
 
