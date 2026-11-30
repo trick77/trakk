@@ -33,8 +33,8 @@ import (
 
 // Output limits, in characters.
 const (
-	maxHeadline = 80
-	maxLine     = 90
+	maxHeadline = 120
+	maxLine     = 140
 	maxSummary  = 140
 	maxLabel    = 40
 	maxLabelsIn = 20 // values per label call

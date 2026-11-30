@@ -49,7 +49,7 @@ func briefSchema(ids []string) map[string]any {
 	return map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"headline", "lines"},
 		"properties": map[string]any{
-			"headline": map[string]any{"type": "string", "description": "about eight words, no figures"},
+			"headline": map[string]any{"type": "string", "description": "about fourteen words, no figures"},
 			"lines": map[string]any{"type": "array", "maxItems": 5, "items": map[string]any{
 				"type": "object", "additionalProperties": false, "required": []string{"ids", "text"},
 				"properties": map[string]any{
@@ -57,7 +57,7 @@ func briefSchema(ids []string) map[string]any {
 					// paths of one scanner are one line, not four and a stray).
 					"ids": map[string]any{"type": "array", "minItems": 1, "maxItems": len(ids),
 						"items": map[string]any{"type": "string", "enum": ids}},
-					"text": map[string]any{"type": "string", "description": "about nine words, no figures"},
+					"text": map[string]any{"type": "string", "description": "about fifteen words, no figures"},
 				},
 			}},
 		},
@@ -69,8 +69,8 @@ const briefPrompt = `You brief the owner of a website about its traffic. The dat
 	`that matter most for someone who wants to act (at most five), most important first. A line cites findings by ` +
 	`their id, only ids from the findings list; findings of one kind that are clearly one thing (one operator, ` +
 	`one cause) go into one line that lists all of their ids, however many; a finding of another kind gets a line ` +
-	`of its own. For each line write one short statement of about nine words ` +
-	`saying what it means. Also write a headline of about eight words for the whole period.`
+	`of its own. For each line write one statement of about fifteen words ` +
+	`saying what it means. Also write a headline of about fourteen words for the whole period.`
 
 func (s *Service) brief(ctx context.Context, in insight.BriefingInput) error {
 	figures := make([]map[string]string, 0, len(in.Tiles))
