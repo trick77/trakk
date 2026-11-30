@@ -729,22 +729,49 @@ const SHADE = [
   "var(--color-seq-1)",
 ];
 
+// The rows past the top ones, by how many: "2 others".
+export function othersLabel(n: number): string {
+  return `${num(n)} ${n === 1 ? "other" : "others"}`;
+}
+
+// A count of occurrences: the figure with a muted ×.
+export function Times({ n }: { n: number }) {
+  return (
+    <>
+      {num(n)}
+      <span className="times">×</span>
+    </>
+  );
+}
+
 // Ranked rows, a bar behind each label scaled to the largest, the shade
 // stepping down the sequential blue ramp by rank; "Other" grey. Count, share
-// and change each in a column of their own, the label in what is left.
+// and change each in a column of their own, the label in what is left. The
+// count says what it counts: a head over its column (unit) or a × on each
+// figure (times).
 export function BarRows({
   rows,
   other,
   changes,
+  unit,
+  times = false,
 }: {
   rows: BarRow[];
   other?: { count: number; value: number } | null;
   // The change column: the caller's call, as its full list's.
   changes: boolean;
+  unit?: string;
+  times?: boolean;
 }) {
   const max = Math.max(1, ...rows.map((r) => r.value), other?.value ?? 0);
+  const fig = (n: number) => (times ? <Times n={n} /> : num(n));
   return (
     <div className="bl">
+      {unit && !times && (
+        <div className="hd">
+          <span className="eyebrow">{unit}</span>
+        </div>
+      )}
       {rows.map((r, i) => (
         <div
           key={i}
@@ -773,7 +800,7 @@ export function BarRows({
             }}
           />
           <span className="l">{r.label}</span>
-          <span className="n">{num(r.value)}</span>
+          <span className="n">{fig(r.value)}</span>
           {r.share != null && <span className="s">{pct(r.share)}</span>}
           {changes && (
             <span className="d">
@@ -792,8 +819,8 @@ export function BarRows({
               animationDelay: `${rows.length * 50}ms`,
             }}
           />
-          <span className="l text-muted">{`Other${SEP}${num(other.count)}`}</span>
-          <span className="n">{num(other.value)}</span>
+          <span className="l text-muted">{othersLabel(other.count)}</span>
+          <span className="n">{fig(other.value)}</span>
         </div>
       )}
     </div>
@@ -808,8 +835,17 @@ export type StripPart = {
   value?: number;
 };
 
-// A whole split into its parts, with a legend of the shares.
-export function Strip({ parts, label }: { parts: StripPart[]; label: string }) {
+// A whole split into its parts, with a legend of the shares; measure names
+// what a part's value counts.
+export function Strip({
+  parts,
+  label,
+  measure = "Count",
+}: {
+  parts: StripPart[];
+  label: string;
+  measure?: string;
+}) {
   const { tip, show, hide } = useTip();
   return (
     <div>
@@ -827,7 +863,7 @@ export function Strip({ parts, label }: { parts: StripPart[]; label: string }) {
               show(e, p.label, [
                 ["Share", pct(p.share)],
                 ...(p.value != null
-                  ? [["Count", num(p.value)] as [string, string]]
+                  ? [[measure, num(p.value)] as [string, string]]
                   : []),
               ])
             }

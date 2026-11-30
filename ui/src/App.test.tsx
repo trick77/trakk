@@ -18,6 +18,7 @@ import {
 } from "vitest";
 import {
   type List,
+  type Noteworthy,
   type Panel,
   type Watch,
   type WatchHost,
@@ -25,7 +26,8 @@ import {
 } from "./api";
 import { jumpRange } from "./AlertsPage";
 import App from "./App";
-import { MainChart, StackChart, scaleLines } from "./charts";
+import { MainChart, StackChart, othersLabel, scaleLines } from "./charts";
+import { counted } from "./lists";
 import {
   type FixtureOptions,
   SITES,
@@ -681,23 +683,32 @@ describe("dashboard on a domain with a server feed", () => {
     const chips = [...rows[2].querySelectorAll(".chip")].map(
       (c) => c.textContent,
     );
+    // Several parts: each one's figure an occurrence count, its × muted.
     expect(chips).toEqual([
-      "GET /.env212",
-      "GET /wp-con…/font-awesome/js/regular.php71",
-      "GET /wp-login.php16",
-      "GET /cmd.php12",
+      "GET /.env212×",
+      "GET /wp-con…/font-awesome/js/regular.php71×",
+      "GET /wp-login.php16×",
+      "GET /cmd.php12×",
       "+2",
     ]);
+    expect(rows[2].querySelector(".chip i .times")).toHaveTextContent("×");
     expect(rows[2].querySelector(".det")).toBeNull();
     expect(rows[2].querySelector(".to")).toHaveTextContent(
       "Show probed paths →",
     );
-    // A block candidate: its prefixes whole, the facts below them.
+    // A block candidate of one prefix: the chip without a figure (the
+    // row's), the facts below it.
     expect(
       [...rows[4].querySelectorAll(".chip")].map((c) => c.textContent),
-    ).toEqual(["198.51.100.0/231620", "198.51.102.0/24720"]);
+    ).toEqual(["198.51.100.0/23"]);
+    expect(rows[4].querySelector(".chip i")).toBeNull();
     expect(rows[4].querySelector(".det")?.textContent).toBe(
-      `3 addresses, all unknown automated${SEP}no human seen there in the last 7 d${SEP}88.5 % of all requests`,
+      joinSep([
+        "3 addresses, all unknown automated",
+        "no human seen there in the last 7 d",
+        "~1 request every 3 s on 4 days",
+        "client: Exabot",
+      ]),
     );
     expect(rows[4].querySelector(".det .gen")).toBeNull();
     expect(rows[4].querySelector(".to")).toHaveTextContent("Show visitors →");
@@ -705,7 +716,65 @@ describe("dashboard on a domain with a server feed", () => {
     expect(rows[0].querySelector(".det")).toHaveTextContent(
       'New error: TypeError: cannot read "prefixes"',
     );
+    // A spike's share is of this domain's requests.
+    expect(rows[1].querySelector(".det")).toHaveTextContent(
+      "6.2 % of this domain's requests, 0 in the prior 7 d",
+    );
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("gives a part its own figure, a × only for occurrences", async () => {
+    window.history.replaceState(null, "", "/dashboard/");
+    const fx = fixtureFetch();
+    setFetcher(async (u, i) => {
+      const r = await fx(u, i);
+      if (!u.includes("/api/dash/noteworthy")) return r;
+      const nw = (await r.json()) as Noteworthy;
+      const [err, spike, , , block] = nw.items;
+      // A lone part whose figure is not the row's: shown, a count of times.
+      err.parts = [{ label: "Safari 18", figure: "9" }];
+      // Parts counting people: their figures bare.
+      spike.unit = "visitors from";
+      spike.parts = [
+        { label: "a.example", figure: "1200" },
+        { label: "b.example", figure: "30" },
+      ];
+      // The row's figure grouped, the part's not: the same figure.
+      block.figure = "2’340";
+      return new Response(JSON.stringify(nw), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    render(<App />);
+    const nw = await screen.findByRole("region", { name: "Noteworthy" });
+    const rows = await within(nw).findAllByRole("button");
+    const chips = (row: HTMLElement) =>
+      [...row.querySelectorAll(".chip")].map((c) => c.textContent);
+    await waitFor(() => expect(chips(rows[0])).toEqual(["Safari 189×"]));
+    expect(chips(rows[1])).toHaveLength(2);
+    expect(chips(rows[1])[0]).toMatch(/^a\.example1[’']200$/);
+    expect(chips(rows[1])[1]).toBe("b.example30");
+    expect(rows[1].querySelector(".times")).toBeNull();
+    expect(chips(rows[4])).toEqual(["198.51.100.0/23"]);
+  });
+
+  it("heads the bots' referrers with addresses", async () => {
+    start("/dashboard/?site=lens.example.com&aud=bots");
+    const refs = await screen.findByRole("region", { name: "Referrers" });
+    expect(await within(refs).findByText("addresses")).toHaveClass("eyebrow");
+    expect(within(refs).queryByText("visitors")).toBeNull();
+    const row = (await within(refs).findByText("github.com")).closest(".r")!;
+    expect(row.getAttribute("title")).toMatch(/[\d’'] addresses/);
+  });
+
+  it("says a count with its noun, singular for one", () => {
+    expect(counted(1, "addresses")).toBe("1 address");
+    expect(counted(2, "addresses")).toBe("2 addresses");
+    expect(counted(1, "visitors")).toBe("1 visitor");
+    expect(counted(1, "entries")).toBe("1 entry");
+    expect(othersLabel(1)).toBe("1 other");
+    expect(othersLabel(2)).toBe("2 others");
   });
 
   it("cuts a request path in the middle, keeping its last segments", () => {
@@ -728,7 +797,9 @@ describe("dashboard on a domain with a server feed", () => {
     expect(within(nw).getByText("1 more finding")).toBeInTheDocument();
     // The computed text where the model wrote none.
     expect(
-      within(nw).getByText("Block candidate in AS64510 Example Cloud"),
+      within(nw).getByText(
+        "Automation only, no humans, in AS64510 Example Cloud",
+      ),
     ).not.toHaveClass("gen");
     // A line over findings that add up shows their sum, one over findings
     // that do not how many it covers.
@@ -737,7 +808,7 @@ describe("dashboard on a domain with a server feed", () => {
       "327 probes of: Scanners look for secrets and logins. GET /.env, GET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php, GET /wp-login.php, GET /cmd.php, and 2 more. Show probed paths",
     );
     expect(rows[4].getAttribute("aria-label")).toContain(
-      ". 198.51.100.0/23, 198.51.102.0/24. Show visitors",
+      ". 198.51.100.0/23. Show visitors",
     );
     expect(rows[3]).toHaveAccessibleName(
       "2 findings: Hacker News brought a wave of new people. Show referrers",
@@ -773,18 +844,17 @@ describe("dashboard on a domain with a server feed", () => {
         el.firstChild?.textContent === "198.51.100.0/23",
     );
     expect(chip).toHaveAttribute("data-full", "198.51.100.0/23");
-    // Only the label selects: the figure sits beside it, outside it.
+    // Only the label selects; a lone part has no figure of its own.
     const lbl = chip.querySelector(".chip-lbl");
     expect(lbl?.textContent).toBe("198.51.100.0/23");
     expect(lbl?.querySelector("i")).toBeNull();
-    expect(chip.querySelector(":scope > i")).toHaveTextContent("1620");
+    expect(chip.querySelector(":scope > i")).toBeNull();
     const row = chip.closest<HTMLElement>('[role="button"]');
     // Not a <button>: its text can be selected and copied.
     expect(row).not.toBeNull();
     expect(row?.tagName).not.toBe("BUTTON");
-    expect(row?.querySelector(".det")).toHaveTextContent(
-      "no human seen there in the last 7 d",
-    );
+    expect(row?.querySelector("b")).toHaveTextContent("2340");
+    expect(row?.querySelector(".det")).toHaveTextContent("client: Exabot");
     // A click on a chip selects it, the row does not open.
     const at = window.location.href;
     fireEvent.click(chip);
@@ -1112,7 +1182,7 @@ describe("dashboard on a domain with a server feed", () => {
     start();
     const pages = await screen.findByRole("region", { name: "Pages" });
     await within(pages).findByText("/AS:n");
-    expect(within(pages).getByText(`Other${SEP}2`, asIs)).toBeInTheDocument();
+    expect(within(pages).getByText("2 others")).toBeInTheDocument();
     // Entry is the share of visits that began on the page.
     expect(within(pages).getByText("6.6 %")).toBeInTheDocument();
     fireEvent.click(within(pages).getByRole("button", { name: "By change" }));
@@ -1152,11 +1222,16 @@ describe("dashboard on a domain with a server feed", () => {
 
     // Bars: referrers open the full table too, as a generic table.
     const refs = screen.getByRole("region", { name: "Referrers" });
+    // A head names what the bars count; Networks' counts addresses.
+    expect(within(refs).getByText("visitors")).toHaveClass("eyebrow");
+    const nets = screen.getByRole("region", { name: "Networks" });
+    expect(await within(nets).findByText("addresses")).toHaveClass("eyebrow");
     fireEvent.click(
       await within(refs).findByRole("button", { name: /Show all/ }),
     );
     const d2 = screen.getByRole("dialog");
     await within(d2).findByText("reddit.com");
+    expect(d2.textContent).toMatch(/[\d’'] of [\d’']+ referrers/);
     // A drag from the dialog released on the backdrop keeps it open.
     const backdrop = d2.parentElement!;
     fireEvent.pointerDown(within(d2).getByText("reddit.com"));
@@ -1327,11 +1402,18 @@ describe("dashboard on a domain with a server feed", () => {
     const parts = within(who).getAllByTestId("strip-part");
     fireEvent.mouseMove(parts[0], { clientX: 10, clientY: 10 });
     expect(screen.getByRole("tooltip")).toHaveTextContent("Humans");
+    // The strip's value names what it counts.
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Requests");
+    expect(screen.getByRole("tooltip")).not.toHaveTextContent("Count");
     fireEvent.mouseLeave(parts[0]);
     const refused = screen.getByRole("region", {
       name: "Refused requests by address",
     });
     expect(await within(refused).findByText("5xx")).toBeInTheDocument();
+    const status = within(refused).getAllByTestId("strip-part");
+    fireEvent.mouseMove(status[0], { clientX: 10, clientY: 10 });
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Requests");
+    fireEvent.mouseLeave(status[0]);
     fireEvent.click(await within(refused).findByText("198.51.100.201"));
     await waitFor(() =>
       expect(window.location.pathname).toBe("/dashboard/log"),
@@ -1358,6 +1440,9 @@ describe("dashboard on a domain with a server feed", () => {
     fireEvent.mouseMove(fr, { clientX: 10, clientY: 10 });
     expect(screen.getByRole("tooltip")).toHaveTextContent("none");
     expect(within(map).getByText("+ 10 more")).toBeInTheDocument();
+    // The legend's figures say what they count.
+    const legend = within(map).getByText("+ 10 more").parentElement!;
+    expect(legend.textContent).toMatch(/Switzerland [\d’']+ visitors/);
     const cl = screen.getByRole("region", { name: "Clients" });
     expect(
       await within(cl).findByText("Operating systems"),
@@ -1566,6 +1651,10 @@ describe("dashboard on a domain with a server feed", () => {
       `GET /.env${SEP}looking for leaked secrets${SEP}`,
     );
     expect(env.getAttribute("title")).toContain(`${SEP}new${SEP}`);
+    // An occurrence count: its figure with a muted ×, no head over it.
+    expect(env.querySelector(".n")?.textContent).toMatch(/^[\d’']+×$/);
+    expect(env.querySelector(".n .times")).toHaveTextContent("×");
+    expect(probed.querySelector(".bl .hd")).toBeNull();
     // The model's note, cut, says itself whole where it is hovered.
     expect(
       within(probed).getByText("generic numeric path probe"),
@@ -1583,6 +1672,8 @@ describe("dashboard on a domain with a server feed", () => {
     expect(addr.getAttribute("title")).toContain(
       `198.51.100.7${SEP}AS64510 Example Cloud${SEP}`,
     );
+    expect(addr.getAttribute("title")).toMatch(/[\d’'] requests/);
+    expect(addr.querySelector(".n")?.textContent).toMatch(/^[\d’']+×$/);
     cleanup();
 
     // Without a comparison the title names no change: the row shows none.
@@ -1593,7 +1684,7 @@ describe("dashboard on a domain with a server feed", () => {
       joinSep([
         "GET /.env",
         "looking for leaked secrets",
-        "96",
+        "96 requests",
         pct(4),
         "click for the log",
       ]),
@@ -2224,9 +2315,7 @@ describe("known bots by service", () => {
       r.querySelector<HTMLElement>("i.sw")!.style.background;
     expect(sw(gpt)).toBe("var(--color-s2)");
     expect(sw(await rowOf("UptimeRobot"))).toBe("var(--color-s3)");
-    expect(
-      within(services()).getByText(`Other${SEP}1`, asIs),
-    ).toBeInTheDocument();
+    expect(within(services()).getByText("1 other")).toBeInTheDocument();
     // Traffic: every class, whatever the switch says.
     expect(servicesCall().get("aud")).toBe("all");
     expect(servicesCall().get("cat")).toBeNull();
@@ -2431,7 +2520,8 @@ describe("known bots by service", () => {
     );
     const dlg = screen.getByRole("dialog");
     await within(dlg).findByText("MJ12bot");
-    expect(dlg.textContent).toContain(`7 of 7${SEP}${note}`);
+    // The footer names what it counts.
+    expect(dlg.textContent).toContain(`7 of 7 services${SEP}${note}`);
     expect(heads(dlg)).toEqual(["Service", "Requests", "Addresses"]);
     expect(within(dlg).queryByRole("button", { name: "By change" })).toBeNull();
   });
@@ -2842,7 +2932,7 @@ describe("page experience", () => {
     expect(vitalIn(ipv4, 4).textContent).toBe("620 ms poor");
     expect(vitalIn(ipv4, 5)).toHaveClass("text-danger-ink");
     expect(vitalIn(ipv4, 5).textContent).toBe("0.31 poor");
-    expect(within(pages()).getByText(`Other${SEP}2`, asIs)).toBeInTheDocument();
+    expect(within(pages()).getByText("2 others")).toBeInTheDocument();
     // Show all and search, still by views.
     fireEvent.click(
       within(pages()).getByRole("button", { name: /Show all 8/ }),

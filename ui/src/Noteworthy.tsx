@@ -121,14 +121,42 @@ function partsLabel(parts: { label: string }[]): string {
   return shown.join(", ") + (rest > 0 ? `, and ${num(rest)} more` : "");
 }
 
+// A part's figure arrives as text: a plain count gets the page's grouping.
+function partFigure(figure: string): string {
+  return /^\d+$/.test(figure) ? num(Number(figure)) : figure;
+}
+
+// A figure without its grouping, to compare one with another.
+const bare = (figure: string) => figure.replace(/[\s,'’]/g, "");
+
+// The units that count occurrences: their figures carry a ×.
+const OCCURRENCES = new Set([
+  "requests from",
+  "probes of",
+  "times",
+  "calls of",
+  "calls failed with",
+  "events refused",
+]);
+
 function Chips({
   parts,
   hang,
+  figure,
+  unit,
 }: {
   parts: NonNullable<Finding["parts"]>;
   hang: boolean;
+  // The row's own figure and unit.
+  figure: string;
+  unit: string;
 }) {
   const rest = parts.length - CHIPS;
+  // A lone part with the row's figure: said once.
+  const figures = !(
+    parts.length === 1 && bare(parts[0].figure) === bare(figure)
+  );
+  const times = OCCURRENCES.has(unit);
   return (
     <span className={`chips ${hang ? "pl-4" : ""}`}>
       {parts.slice(0, CHIPS).map((p, i) => (
@@ -141,7 +169,12 @@ function Chips({
           <span className="chip-lbl">
             {isRequest(p.label) ? midCut(p.label) : p.label}
           </span>
-          <i>{p.figure}</i>
+          {figures && p.figure && (
+            <i>
+              {partFigure(p.figure)}
+              {times && <span className="times">×</span>}
+            </i>
+          )}
         </span>
       ))}
       {/* Opens the row like the rest of it. */}
@@ -214,13 +247,25 @@ export function Noteworthy() {
                 let body;
                 if (parts && merged) {
                   // The chips name each member: no text or detail line.
-                  body = <Chips parts={parts} hang={hangItems} />;
+                  body = (
+                    <Chips
+                      parts={parts}
+                      hang={hangItems}
+                      figure={f.figure}
+                      unit={f.unit}
+                    />
+                  );
                 } else if (parts) {
                   const det = f.detail.join(SEP);
                   body = (
                     <>
                       {f.gen && <span className={`det ${pad}`}>{f.text}</span>}
-                      <Chips parts={parts} hang={hangItems} />
+                      <Chips
+                        parts={parts}
+                        hang={hangItems}
+                        figure={f.figure}
+                        unit={f.unit}
+                      />
                       {det && <span className={`det ${pad}`}>{det}</span>}
                     </>
                   );

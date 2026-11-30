@@ -107,6 +107,8 @@ export function Content({ watch }: { watch: Loaded<Watch> }) {
           id="referrers-panel"
           title="Referrers"
           tabs={[{ key: "referrers", label: "Referrers", dim: "referrers" }]}
+          // Bots have no visitors: their referrers count addresses.
+          unit={scope.aud === "bots" ? "addresses" : "visitors"}
           empty="No referrers in this range yet."
         />
         <NetworksPanel />
