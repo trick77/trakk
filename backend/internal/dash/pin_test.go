@@ -44,10 +44,11 @@ func factsDigest(t *testing.T, r *rig, model *fakeModel, sites ...string) (strin
 // digests were recorded on the code before it, the watch's once its findings were the script hosts alone, the sites'
 // again once the simulated history gained an AI vendor's bots (the same facts, their figures moved), and once
 // Noteworthy gained block candidates (the walker's address, block:addr:203.0.113.5; its detail reworded once,
-// "1 address, unknown automated").
+// "1 address, unknown automated"), and once block candidates named their network (address and prefixes became
+// parts).
 func TestFactsPinned(t *testing.T) {
 	got, n := factsDigest(t, sharedRig(t, nil), &fakeModel{}, feedSite, plainSite)
-	if want := "52563eea8a303967d7ab3c6184214c7560325a00690252c1fa0adf812eef3315"; got != want || n != 5 {
+	if want := "f7d8603af6ddde9bd3d6a03179386b79432c3c08fd91778c4467bfc7bbb581bb"; got != want || n != 5 {
 		t.Errorf("sites: %d inputs, digest %s, want 5, %s", n, got, want)
 	}
 	calls := mcpCalls()

@@ -94,33 +94,41 @@ func TestBlockFact(t *testing.T) {
 		"block:net:198.51.0.0/23", "block:net:198.51.10.0/24"}) {
 		t.Fatalf("%v", got)
 	}
-	// One run with more prefixes than the text names.
+	// One run of six prefixes: the text names the network only, every prefix is a part with its own figure.
 	run := blockCand{kind: "net", key: "198.51.100.1", asn: 64501, requests: 600, keys: 3}
-	for _, b := range []int{100, 102, 104, 106, 108, 110} {
-		run.prefixes = append(run.prefixes, idxPrefix(true, blockIdx(mustPrefix(t, fmt.Sprintf("198.51.%d.0/24", b))), 0))
+	for i, b := range []int{100, 102, 104, 106, 108, 110} {
+		p := idxPrefix(true, blockIdx(mustPrefix(t, fmt.Sprintf("198.51.%d.0/24", b))), 0)
+		run.prefixes = append(run.prefixes, p)
+		run.blocks = append(run.blocks, blockSusp{p, int64(50 + 10*i)})
 	}
 	f := blockFact(run, 1200, "AS64501 Example", "last 7 d")
-	if f.ID != "block:net:198.51.100.0/24+198.51.110.0/24" ||
-		f.Text != "Block candidate: 198.51.100.0/24, 198.51.102.0/24, 198.51.104.0/24, 198.51.106.0/24 and 2 more "+
-			"prefixes (AS64501 Example)" {
+	if f.ID != "block:net:198.51.100.0/24+198.51.110.0/24" || f.Text != "Block candidate in AS64501 Example" {
 		t.Errorf("%s: %q", f.ID, f.Text)
 	}
-	run.prefixes = run.prefixes[:5]
-	if got := blockText(run, ""); got != "Block candidate: 198.51.100.0/24, 198.51.102.0/24, 198.51.104.0/24, "+
-		"198.51.106.0/24 and 1 more prefix" {
+	if !slices.Equal(f.Parts, []insight.Part{{Label: "198.51.100.0/24", Figure: "50"},
+		{Label: "198.51.102.0/24", Figure: "60"}, {Label: "198.51.104.0/24", Figure: "70"},
+		{Label: "198.51.106.0/24", Figure: "80"}, {Label: "198.51.108.0/24", Figure: "90"},
+		{Label: "198.51.110.0/24", Figure: "100"}}) {
+		t.Errorf("parts %+v", f.Parts)
+	}
+	if got := blockText(run, ""); got != "Block candidate in AS64501" {
 		t.Errorf("%q", got)
 	}
-	run.prefixes = run.prefixes[:4]
-	if got := blockText(run, ""); strings.Contains(got, "more") {
-		t.Errorf("%q", got)
+	// No network known: never "in AS0".
+	for _, c := range []blockCand{{kind: "addr", key: "192.0.2.1"}, {kind: "net", prefixes: run.prefixes}} {
+		if got := blockText(c, ""); got != "Block candidate" {
+			t.Errorf("%s: %q", c.kind, got)
+		}
 	}
 	if !slices.Equal(f.Detail, []string{"3 addresses, all unknown automated", "no human seen there in the last 7 d",
 		"50 % of all requests"}) || f.Figure != "600" || f.Unit != "requests from" || f.Kind != "automation" ||
 		f.Score != 750 || f.Target.Panel != "visitors" || f.Target.Filter["key"] != "198.51.100.1" {
 		t.Errorf("%+v", f)
 	}
-	one := blockFact(blockCand{kind: "addr", key: "192.0.2.1", requests: 400, keys: 1}, 1000, "", "last 24 h")
-	if one.Text != "Block candidate: 192.0.2.1" || one.Detail[0] != "1 address, unknown automated" {
+	one := blockFact(blockCand{kind: "addr", key: "192.0.2.1", asn: 64501, requests: 400, keys: 1}, 1000, "",
+		"last 24 h")
+	if one.Text != "Block candidate in AS64501" || one.Detail[0] != "1 address, unknown automated" ||
+		!slices.Equal(one.Parts, []insight.Part{{Label: "192.0.2.1", Figure: "400"}}) {
 		t.Errorf("%+v", one)
 	}
 	// A block holding known bots or pending keys beside its unknown automated ones says so.
@@ -139,9 +147,40 @@ func TestBlockFact(t *testing.T) {
 		}
 	}
 	as := blockFact(blockCand{kind: "as", asn: 64500, requests: 1500, keys: 9}, 2000, "AS64500 Host", "last 30 d")
-	if as.ID != "block:as:64500" || as.Text != "Block candidate: AS64500 Host" || as.Target.Panel != "log" ||
+	if as.ID != "block:as:64500" || as.Text != "Block candidate: AS64500 Host" || as.Parts != nil ||
+		as.Target.Panel != "log" ||
 		as.Target.Filter["asn"] != "64500" || as.Target.Filter["kind"] != "request" {
 		t.Errorf("%+v", as)
+	}
+}
+
+// A real run's prefixes each carry the suspect requests of the blocks they hold, adding up to the figure.
+func TestBlockRunParts(t *testing.T) {
+	never := func(int64) bool { return false }
+	var keys []blockKey
+	// Six contiguous /24s, 198.51.100-105: covered by 198.51.100.0/22 and 198.51.104.0/23.
+	for b := 100; b < 106; b++ {
+		keys = append(keys, sus(fmt.Sprintf("198.51.%d.1", b), int64(b*2), 64501), sus(fmt.Sprintf("198.51.%d.2", b), 100,
+			64501))
+	}
+	cs := blockCands(keys, 1500, never)
+	if len(cs) != 1 {
+		t.Fatalf("%v", candIDs(cs))
+	}
+	f := blockFact(cs[0], 1500, "", "last 7 d")
+	want := []insight.Part{{Label: "198.51.100.0/22", Figure: "1212"}, {Label: "198.51.104.0/23", Figure: "618"}}
+	if !slices.Equal(f.Parts, want) || f.Figure != "1830" {
+		t.Errorf("%s %+v, want %+v", f.Figure, f.Parts, want)
+	}
+	// Two sibling /24s merge into one /23: one part with their sum.
+	sib := blockCands([]blockKey{sus("198.51.100.1", 250, 64501), sus("198.51.100.2", 150, 64501),
+		sus("198.51.101.1", 200, 64501), sus("198.51.101.2", 100, 64501)}, 1000, never)
+	if len(sib) != 1 {
+		t.Fatalf("%v", candIDs(sib))
+	}
+	if got := blockFact(sib[0], 1000, "", "last 7 d").Parts; !slices.Equal(got,
+		[]insight.Part{{Label: "198.51.100.0/23", Figure: "700"}}) {
+		t.Errorf("%+v", got)
 	}
 }
 
@@ -226,9 +265,12 @@ func TestBlockCandidateOnNoteworthy(t *testing.T) {
 	if !netSpike { // a run's network keeps its spike
 		t.Errorf("no network spike: %v", body["items"])
 	}
-	if !strings.HasPrefix(item["text"].(string), "Block candidate: 198.51.100.0/24") || item["figure"] != "450" ||
+	if !strings.HasPrefix(item["text"].(string), "Block candidate in AS64500") || item["figure"] != "450" ||
 		item["unit"] != "requests from" {
 		t.Errorf("%v", item)
+	}
+	if parts := fmt.Sprint(item["parts"]); parts != "[map[figure:450 label:198.51.100.0/24]]" {
+		t.Errorf("parts %s", parts)
 	}
 	detail := fmt.Sprint(item["detail"])
 	if detail != "[3 addresses, all unknown automated no human seen there in the last 24 h 100 % of all requests]" {
