@@ -7,7 +7,15 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import {
   type List,
   type Panel,
@@ -598,6 +606,9 @@ describe("dashboard on a domain with a server feed", () => {
     expect(
       await screen.findAllByRole("button", { name: "By change" }),
     ).not.toHaveLength(0);
+    await waitFor(() =>
+      expect(lastCall("/api/dash/overview").get("cmp")).toBe("prev"),
+    );
   });
 
   it("frames what the audience switch applies to and what it does not", async () => {
@@ -635,9 +646,34 @@ describe("dashboard on a domain with a server feed", () => {
     expect(
       within(all as HTMLElement).getByText("above and below: humans only"),
     ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(lastCall("/api/dash/overview").get("cmp")).toBe("prev"),
+  });
+
+  it("marks the cards in an audience frame that show every class", async () => {
+    start();
+    const hosts = await screen.findByRole("region", { name: "Script hosts" });
+    const endpoints = await screen.findByRole("region", { name: "Endpoints" });
+    const failures = await screen.findByRole("region", { name: "Failures" });
+    const cards = [hosts, endpoints, failures];
+    // Under All every card follows the switch: nothing to mark.
+    for (const c of cards)
+      expect(within(c).queryByText("all traffic")).toBeNull();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Audience" })).getByRole(
+        "button",
+        { name: "Humans" },
+      ),
     );
+    for (const c of cards)
+      expect(await within(c).findByText("all traffic")).toHaveAttribute(
+        "title",
+        "This card shows every class, whatever the audience switch says.",
+      );
+    // A card that follows the switch has none.
+    expect(
+      within(screen.getByRole("region", { name: "Referrers" })).queryByText(
+        "all traffic",
+      ),
+    ).toBeNull();
   });
 
   it("shows a finding's detail and where it leads without hover", async () => {
@@ -683,6 +719,14 @@ describe("dashboard on a domain with a server feed", () => {
       "2 findings: Hacker News brought a wave of new people, opens Content › Referrers",
     );
     expect(rows[3].querySelector("b")).toHaveTextContent("2");
+    // A detail line its row shows whole opens no tip.
+    fireEvent.mouseMove(rows[3], { clientX: 10, clientY: 10 });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // Cut: the tip says it whole.
+    const cut = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockReturnValue(500);
+    onTestFinished(() => cut.mockRestore());
     fireEvent.mouseMove(rows[3], { clientX: 10, clientY: 10 });
     expect(screen.getByRole("tooltip")).toHaveTextContent(
       "New referrer: news.ycombinator.com, and 1 related",
@@ -2668,6 +2712,11 @@ describe("dashboard on a domain without a server feed", () => {
       .map((h) => h.textContent);
     expect(heads).not.toContain("Traffic");
     expect(screen.queryByText("Who is asking")).toBeNull();
+    expect(
+      screen.getByText(
+        "Everything the site saw. The audience switch does not apply here.",
+      ),
+    ).toBeInTheDocument();
     // Errors sit under Noteworthy, JS errors only.
     const errors = screen.getByRole("region", { name: "Errors" });
     expect(

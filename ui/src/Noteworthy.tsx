@@ -120,13 +120,20 @@ export function Noteworthy() {
                         hide();
                         goPanel(f.target.panel, f.target.filter);
                       }}
-                      onMouseMove={(e) =>
+                      // The detail whole, only where its line cuts it.
+                      onMouseMove={(e) => {
+                        const d =
+                          e.currentTarget.querySelector<HTMLElement>(".det");
+                        if (!d || d.scrollWidth <= d.clientWidth) {
+                          hide();
+                          return;
+                        }
                         show(
                           e,
                           f.gen ? f.text : `${figure} ${unit}`,
                           f.detail.map((d) => [d, ""] as [string, string]),
-                        )
-                      }
+                        );
+                      }}
                       onMouseLeave={hide}
                     >
                       <b>{figure}</b>

@@ -125,6 +125,8 @@ export function ScriptHosts({ watch }: { watch: Loaded<Watch> }) {
     >
       <CardHead
         title="Script hosts"
+        // One answer whatever the audience (not in the query's key).
+        allTraffic
         right={<span>where the pages load scripts from</span>}
       />
       {watch.error ? (
