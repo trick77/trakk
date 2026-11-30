@@ -42,6 +42,11 @@ func (s *Store) UsedBytes(ctx context.Context) (int64, error) {
 const delAggAddrBefore = `DELETE FROM agg_addr WHERE site_id = ?1 AND (day, ip_key, part) IN
 	(SELECT day, ip_key, part FROM agg_addr WHERE site_id = ?1 AND day < ?2 LIMIT ?3)`
 
+// delCarriedBefore deletes a chunk of a site's saved carried sessions older than a day (?1 site, ?2 day, ?3 chunk):
+// they name addresses, and a copy a build left behind (cut short, or a day left mid-write) would outlive retention.
+const delCarriedBefore = `DELETE FROM agg_carried WHERE site_id = ?1 AND (day, ip_key, part) IN
+	(SELECT day, ip_key, part FROM agg_carried WHERE site_id = ?1 AND day < ?2 LIMIT ?3)`
+
 // AgeFloor is the oldest UTC day the aggregate job builds at now: the day after the one holding the months cutoff,
 // 0 without one. The cutoff's own day may hold part of its raw only (0.1 pruned to the millisecond) and age retention
 // deletes it within a day.
@@ -65,8 +70,8 @@ const delClassesBefore = `DELETE FROM actor_class WHERE site_id = ?1 AND (ip_key
 const delUsageBefore = `DELETE FROM llm_usage WHERE site_id = ?1 AND day IN
 	(SELECT day FROM llm_usage WHERE site_id = ?1 AND day < ?2 LIMIT ?3)`
 
-// PruneAge deletes what is older than before (BACKEND_RETENTION_MONTHS): events, and the per-address aggregates with
-// the actor classes and the model's usage (they name addresses as the events do), and the watch state idle since.
+// PruneAge deletes what is older than before (BACKEND_RETENTION_MONTHS): events, and the per-address aggregates and
+// saved carried sessions with the actor classes and the model's usage (they name addresses as the events do), and the watch state idle since.
 // The other aggregates and the collector counters stay; the size cap never cuts the watch state (it is bounded per
 // site, and a host it forgot would come back as new). Events go by whole UTC days (the cutoff floored to midnight):
 // an aggregate day is built from all of its raw or none of it. It returns the events and rows deleted.
@@ -88,8 +93,8 @@ func (s *Store) PruneAge(ctx context.Context, before time.Time) (int64, error) {
 		for _, del := range []struct {
 			q   string
 			cut int64
-		}{{delAggAddrBefore, cut / dayMS}, {delClassesBefore, cut / dayMS}, {delUsageBefore, cut / dayMS},
-			{delHostsBefore, cut}} {
+		}{{delAggAddrBefore, cut / dayMS}, {delCarriedBefore, cut / dayMS}, {delClassesBefore, cut / dayMS},
+			{delUsageBefore, cut / dayMS}, {delHostsBefore, cut}} {
 			for {
 				n, err := s.execRows(ctx, del.q, st.ID, del.cut, retentionChunk)
 				total += n
@@ -401,11 +406,13 @@ const (
 
 // capStalled is the cap's raw step at a day it may not delete: not built, and Cover did not build it. at is the day
 // its warning names: the one that waits for the bot list, else day. resume is, for capUnnamed, the first day the
-// site's raw step goes on from.
+// site's raw step goes on from. err is Cover's failure, if that is why: EnforceCap returns it once the round is done
+// instead of a warning.
 type capStalled struct {
 	site, day, at int64
 	why           capWhy
 	resume        int64
+	err           error
 }
 
 // capWarn is a stalled or waiting site's warning, once per reason (RetentionOptions.capStalls).
@@ -436,7 +443,9 @@ func (e capStalled) Error() string {
 // it and the day after, and it goes if it passes then. A day that still does not is capStalled: the site's raw step
 // ends there for this round. From 00:00 to 02:00 UTC the day after the oldest one the cap may cut is the tail's
 // first, not due yet (ErrNotDue): a wait that ends by itself, as the job or the next round's Cover builds it then. A
-// day whose bots, or the day after's, wait for the bot list (ErrUnnamed): capUnnamed.
+// day whose bots, or the day after's, wait for the bot list (ErrUnnamed): capUnnamed. Any other Cover error stalls
+// the site too, its err set: returned at once, it would stop every round at the same day and no other site's raw and
+// no aggregate would ever go.
 func capRaw(ctx context.Context, s *Store, c *capRun, site, day int64, _ string) (int64, error) {
 	if day < c.floor {
 		return s.deleteEvents(ctx, dayEvents, site, day*dayMS, (day+1)*dayMS)
@@ -459,7 +468,11 @@ func capRaw(ctx context.Context, s *Store, c *capRun, site, day int64, _ string)
 				c.unnamed[[2]int64{site, d}] = true
 				return s.capUnnamed(ctx, c, site, day, d)
 			case err != nil:
-				return 0, err
+				if ctx.Err() != nil {
+					return 0, err
+				}
+				return 0, capStalled{site: site, day: day, at: day, why: capNotBuilt,
+					err: fmt.Errorf("site %d day %d: %w", site, d, err)}
 			}
 		}
 		if n, cv, err = s.purgeChunk(ctx, site, day, c.o.Builder, true); err != nil || cv == covered {
@@ -642,11 +655,30 @@ func oldestList(ctx context.Context, s *Store, site, _, tail int64) (int64, int6
 // the aggregates would be lost for good. agg_day stays: it says which days were built, and which the cap cut. Each
 // step warns once when it first deletes, a stalled or waiting site once per reason and the first day it names
 // (o.capStalls across rounds); it returns the events and rows deleted. Waits are no error: the aggregate job reports
-// a day waiting for the bot list, db.size_cap a database left over the cap.
+// a day waiting for the bot list, db.size_cap a database left over the cap. A site whose Cover fails stalls as one not
+// built, without the warning: the other sites' raw step goes on, then the round ends as one that waits (no aggregate
+// goes) and returns the first such failure. The warnings that the cap cannot reach its target say so once until it can
+// again (o.capNotes across rounds).
 func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Time) (int64, error) {
 	maxBytes, log := o.MaxBytes, o.Log
 	if log == nil {
 		log = slog.Default()
+	}
+	notes := o.capNotes
+	if notes == nil {
+		notes = map[string]bool{}
+	}
+	// note warns msg once while on holds; a note goes only where its check ran and did not fire, or where the target
+	// is reached: a round that returns before a check (a wait, an error) says nothing about its condition.
+	note := func(msg string, on bool, args ...any) {
+		if !on {
+			delete(notes, msg)
+			return
+		}
+		if !notes[msg] {
+			notes[msg] = true
+			log.Warn(msg, args...)
+		}
 	}
 	if maxBytes <= 0 {
 		return 0, nil
@@ -657,6 +689,9 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 			Text: fmt.Sprintf("%d MiB used, the cap is %d MiB", used>>20, maxBytes>>20)})
 	}
 	if err != nil || used <= maxBytes {
+		if err == nil && used <= maxBytes*9/10 {
+			clear(notes)
+		}
 		return 0, err
 	}
 	sites, err := s.Sites(ctx)
@@ -680,11 +715,13 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 	}
 	var total int64
 	waiting := false
+	var coverErr error // the first Cover failure: the round's error once it is done
 	for i, step := range capSteps {
 		if i == 1 {
 			maps.DeleteFunc(stalls, func(k capWarn, _ int64) bool { return !seen[k] }) // not stalled this round
-			if waiting && used > target {
-				return total, nil
+			// A Cover failure may pass (a busy lock, I/O): its raw goes next round, aggregates deleted now would be lost.
+			if (waiting || coverErr != nil) && used > target {
+				return total, coverErr
 			}
 		}
 		if i > 0 && used > target {
@@ -692,10 +729,9 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 			if err != nil {
 				return total, err
 			}
+			note(noteFloor, floor > target, "days", CapTail, "at_least_mb", floor>>20, "max_mb", maxBytes>>20)
 			if floor > target {
-				log.Warn("Size cap reached: the last days' raw and the actor classes alone exceed it, the aggregates stay",
-					"days", CapTail, "at_least_mb", floor>>20, "max_mb", maxBytes>>20)
-				return total, nil
+				return total, coverErr
 			}
 		}
 		warned := false
@@ -735,6 +771,12 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 					ended[stalled.site] = true
 				}
 				waiting = waiting || stalled.why != capNotBuilt
+				if stalled.err != nil {
+					if coverErr == nil {
+						coverErr = stalled.err
+					}
+					continue
+				}
 				// Once per site, reason and the round's first day: a day that waited and then stalls says so too.
 				if k := (capWarn{stalled.site, stalled.why}); !seen[k] {
 					seen[k] = true
@@ -763,10 +805,18 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 		}
 	}
 	if used > target {
-		log.Warn("Size cap reached: the last days alone exceed it, they stay", "days", CapTail, "max_mb", maxBytes>>20)
+		note(noteTail, true, "days", CapTail, "max_mb", maxBytes>>20)
+	} else {
+		clear(notes)
 	}
-	return total, nil
+	return total, coverErr
 }
+
+// The warnings that the cap cannot reach its target (RetentionOptions.capNotes' keys).
+const (
+	noteFloor = "Size cap reached: the last days' raw and the actor classes alone exceed it, the aggregates stay"
+	noteTail  = "Size cap reached: the last days alone exceed it, they stay"
+)
 
 // ErrVacuumStalled is Vacuum giving up: steps that hand no free page back.
 var ErrVacuumStalled = errors.New("incremental vacuum made no progress")
@@ -931,6 +981,9 @@ type RetentionOptions struct {
 	// capStalls is, per site and reason, the first day the cap's raw step last stopped at or passed over
 	// (RunRetention keeps it across rounds): its warning once, not every few minutes.
 	capStalls map[capWarn]int64
+	// capNotes are the cap's warnings that it cannot reach its target, said and not cleared since (RunRetention keeps
+	// it across rounds): each once while it lasts.
+	capNotes map[string]bool
 }
 
 // logWaits says once per site and day where the purge stopped: waiting for the job (info), or at a day nothing will
@@ -966,6 +1019,7 @@ func (s *Store) RunRetention(ctx context.Context, o RetentionOptions) {
 		o.Log = slog.Default()
 	}
 	o.capStalls = map[capWarn]int64{}
+	o.capNotes = map[string]bool{}
 	// A database that held events before Trakk switched incremental auto-vacuum on keeps its mode: switching needs a
 	// full VACUUM, which locks the collector out for minutes and needs the file's size again in free disk. Retention
 	// runs without it: deleted pages are reused by new rows (the cap counts the rows, not the file), the file does

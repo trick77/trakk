@@ -1229,3 +1229,54 @@ func TestRetention_CapPassesOverBotListWait(t *testing.T) {
 		t.Errorf("the day after: %+v", day)
 	}
 }
+
+// A day that fails to build ends its own site's pass only: the site's later days wait, the other site's days build,
+// and the pass reports the failure, over a bot list wait.
+func TestPass_FailedDayKeepsOtherSites(t *testing.T) {
+	st := openStore(t)
+	sites, err := st.SyncSites(t.Context(), []store.Site{{Domain: "a.example.com", Kind: "site", PathRules: "[]"},
+		{Domain: "b.example.com", Kind: "site", PathRules: "[]"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := sites["a.example.com"].ID, sites["b.example.com"].ID
+	today := anchor.UnixMilli() / dayMS
+	first := today - 6
+	for d := first; d < first+3; d++ {
+		insert(t, st, view(a, "192.0.2.1", fmt.Sprint("a", d), d*dayMS+1000),
+			view(b, "192.0.2.2", fmt.Sprint("b", d), d*dayMS+1000))
+	}
+	insert(t, st, store.Event{SiteID: b, TS: (first+2)*dayMS + 2000, Source: "server", Kind: "request",
+		IP: "192.0.2.50", IPKey: "192.0.2.50", UA: "Examplebot/1", Template: "/", Status: 200, Cls: store.ClsBot})
+	broken := errors.New("broken day")
+	name := func(_ context.Context, site, day int64) (int64, error) {
+		switch {
+		case site == a && day == first:
+			return 0, broken
+		case site == b && day == first+2:
+			return 0, classify.ErrNoBotList
+		}
+		return 0, nil
+	}
+	j := &job{b: &Builder{Store: st, Name: name}, log: slog.New(slog.DiscardHandler)}
+	n, err := j.pass(t.Context(), first+2)
+	if !errors.Is(err, broken) || n != 2 {
+		t.Fatalf("pass: built %d, %v", n, err)
+	}
+	built := func(site, day int64) bool {
+		t.Helper()
+		days, err := st.AggDays(t.Context(), site, day, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return days[day].BuiltBy(Version)
+	}
+	for d := first; d < first+3; d++ {
+		if built(a, d) {
+			t.Errorf("site a, day %d built after its first day failed", d-first)
+		}
+	}
+	if !built(b, first) || !built(b, first+1) {
+		t.Error("site b's days not built")
+	}
+}

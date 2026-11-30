@@ -161,16 +161,22 @@ type work struct{ site, day int64 }
 
 // pass builds, oldest day first, every site-day from the site's oldest raw day (the floor when later) to last without
 // a clean row of this builder. Days before keep what they hold. A day waiting for the bot list (Options.Name) is
-// passed over, the first one the pass's error once the rest are built: one missing list must not hold every day.
+// passed over, the first one the pass's error once the rest are built: one missing list must not hold every day. A
+// day that fails otherwise ends its site's pass (a site's days build oldest first, each on the one before), the
+// first such failure the pass's error once the other sites are built: one broken day must not hold every site.
 func (j *job) pass(ctx context.Context, last int64) (int, error) {
 	todo, err := j.todo(ctx, last)
 	if err != nil || len(todo) == 0 {
 		return 0, err
 	}
 	built := 0
-	var waiting error
+	var waiting, failed error
+	broken := map[int64]bool{}
 	logged := time.Now()
 	for _, w := range todo {
+		if broken[w.site] {
+			continue
+		}
 		did, err := j.b.buildIfNeeded(ctx, w.site, w.day)
 		if errors.Is(err, classify.ErrNoBotList) {
 			if waiting == nil {
@@ -179,7 +185,15 @@ func (j *job) pass(ctx context.Context, last int64) (int, error) {
 			continue
 		}
 		if err != nil {
-			return built, fmt.Errorf("site %d day %d: %w", w.site, w.day, err)
+			err = fmt.Errorf("site %d day %d: %w", w.site, w.day, err)
+			if ctx.Err() != nil {
+				return built, err
+			}
+			broken[w.site] = true
+			if failed == nil {
+				failed = err
+			}
+			continue
 		}
 		if !did {
 			continue
@@ -193,6 +207,9 @@ func (j *job) pass(ctx context.Context, last int64) (int, error) {
 		if !run.Sleep(ctx, j.yield) {
 			return built, ctx.Err()
 		}
+	}
+	if failed != nil {
+		return built, failed
 	}
 	return built, waiting
 }

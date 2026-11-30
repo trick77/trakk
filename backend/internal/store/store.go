@@ -78,10 +78,13 @@ func dsn(path string) string {
 	return sqlitex.DSN(path, "_pragma=temp_store(memory)", "_txlock=immediate")
 }
 
-// incrementalVacuum turns on incremental auto-vacuum while the database holds no events, so the retention job can
-// hand deleted pages back to the file system (PRAGMA incremental_vacuum) instead of a full VACUUM that locks
-// everything. The mode only changes through a VACUUM, instant on an empty database and never run on a full one; the
-// DSN cannot set it, since kit's journal_mode(wal) creates the file first.
+// vacuumMaxPages caps the pages in use for that VACUUM: aggregates outlive events, a GB file would block start for minutes.
+var vacuumMaxPages int64 = 4096
+
+// incrementalVacuum turns on incremental auto-vacuum while the database holds no events and few pages, so the
+// retention job can hand deleted pages back to the file system (PRAGMA incremental_vacuum) instead of a full VACUUM
+// that locks everything. The mode only changes through a VACUUM, instant on a small database and never run on a large
+// one; the DSN cannot set it, since kit's journal_mode(wal) creates the file first.
 func incrementalVacuum(ctx context.Context, db *sql.DB) error {
 	var mode int
 	if err := db.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil || mode == 2 {
@@ -89,6 +92,11 @@ func incrementalVacuum(ctx context.Context, db *sql.DB) error {
 	}
 	var has int
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event)`).Scan(&has); err != nil || has == 1 {
+		return err
+	}
+	var used int64
+	if err := db.QueryRowContext(ctx, `SELECT page_count - freelist_count FROM pragma_page_count(),
+		pragma_freelist_count()`).Scan(&used); err != nil || used >= vacuumMaxPages {
 		return err
 	}
 	conn, err := db.Conn(ctx)
