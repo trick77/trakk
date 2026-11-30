@@ -33,7 +33,7 @@ import {
   fixtureFetch,
 } from "./fixtures";
 import { SEP, joinSep, pct, rawSince } from "./format";
-import { VitalHint } from "./ui";
+import { VitalHint, isDragClick } from "./ui";
 
 let calls: string[] = [];
 
@@ -1035,7 +1035,21 @@ describe("dashboard on a domain with a server feed", () => {
     );
     const d2 = screen.getByRole("dialog");
     await within(d2).findByText("reddit.com");
-    fireEvent.click(within(d2).getByRole("button", { name: "Close" }));
+    // A drag from the dialog released on the backdrop keeps it open.
+    const backdrop = d2.parentElement!;
+    fireEvent.pointerDown(within(d2).getByText("reddit.com"));
+    fireEvent.click(backdrop);
+    expect(screen.getByRole("dialog")).toBe(d2);
+    // A press and release on the backdrop closes it.
+    fireEvent.pointerDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(
+      await within(refs).findByRole("button", { name: /Show all/ }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }),
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // A probed path opens the log filtered to it, by keyboard too.
@@ -1051,6 +1065,64 @@ describe("dashboard on a domain with a server feed", () => {
     expect(new URLSearchParams(window.location.search).get("path")).toBe(
       "GET /.env",
     );
+  });
+
+  it("lets the mouse select a row's text without opening it", async () => {
+    start();
+    const v = await screen.findByRole("region", {
+      name: "Visitors by address",
+    });
+    const cell = await within(v).findByText("203.0.113.42");
+    const vrow = within(v).getByRole("button", { name: /^203\.0\.113\.42/ });
+    expect(vrow).toHaveAttribute("aria-pressed", "false");
+    // A mouse click that moved past 4 px since its press ended a drag; one
+    // that stayed put, a key's or a script's acts.
+    const mouse = { isTrusted: true, detail: 1 };
+    expect(isDragClick({ ...mouse, dx: 5, dy: 0 })).toBe(true);
+    expect(isDragClick({ ...mouse, dx: 3, dy: 3 })).toBe(true);
+    expect(isDragClick({ ...mouse, dx: 0, dy: 0 })).toBe(false);
+    expect(isDragClick({ ...mouse, dx: 2, dy: -3 })).toBe(false);
+    // A double or triple click selects a word or a line.
+    expect(isDragClick({ ...mouse, detail: 2, dx: 0, dy: 0 })).toBe(true);
+    expect(isDragClick({ isTrusted: true, detail: 0, dx: 9, dy: 9 })).toBe(
+      false,
+    );
+    expect(isDragClick({ isTrusted: false, detail: 1, dx: 9, dy: 9 })).toBe(
+      false,
+    );
+    // A click without movement opens the row.
+    fireEvent.pointerDown(cell, { button: 0 });
+    fireEvent.click(cell, { detail: 1 });
+    expect(vrow).toHaveAttribute("aria-pressed", "true");
+    const d = screen.getByRole("region", { name: "Visitor" });
+    expect(await within(d).findByText("Person")).toBeInTheDocument();
+  });
+
+  it("opens a row on Enter, and on Space once, at its release", async () => {
+    start();
+    const v = await screen.findByRole("region", {
+      name: "Visitors by address",
+    });
+    const first = await within(v).findByRole("button", {
+      name: /^203\.0\.113\.42/,
+    });
+    first.focus();
+    fireEvent.keyDown(first, { key: "Enter" });
+    expect(first).toHaveAttribute("aria-pressed", "true");
+
+    const second = within(v).getByRole("button", { name: /^198\.51\.100\.7/ });
+    second.focus();
+    fireEvent.keyDown(second, { key: " " });
+    fireEvent.keyDown(second, { key: " ", repeat: true });
+    fireEvent.keyDown(second, { key: " ", repeat: true });
+    expect(second).toHaveAttribute("aria-pressed", "false");
+    fireEvent.keyUp(second, { key: " " });
+    expect(second).toHaveAttribute("aria-pressed", "true");
+    expect(first).toHaveAttribute("aria-pressed", "false");
+    // A modified key is the browser's or the system's, not the row's.
+    first.focus();
+    fireEvent.keyDown(first, { key: "Enter", metaKey: true });
+    expect(first).toHaveAttribute("aria-pressed", "false");
   });
 
   it("lets the keyboard reach every clickable row", async () => {

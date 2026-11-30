@@ -8,7 +8,7 @@ import {
 } from "./api";
 import { MainChart, Spark, isCount } from "./charts";
 import { num, rawSince } from "./format";
-import { Delta, ErrorBox, Panel, SectionHead, Skeleton } from "./ui";
+import { Clickable, Delta, ErrorBox, Panel, SectionHead, Skeleton } from "./ui";
 
 export const AUD_NOTE: Record<Audience, string> = {
   all: "Humans and bots together.",
@@ -78,9 +78,9 @@ export function OverviewSection({
           <>
             <div className={`tiles ${TILE_ROW[tiles.length] ?? ""}`.trim()}>
               {tiles.map((t) => (
-                <button
+                <Clickable
+                  as="div"
                   key={t.key}
-                  type="button"
                   className="tile"
                   aria-pressed={t.key === sel?.key}
                   onClick={() => setMetric(t.key)}
@@ -101,7 +101,7 @@ export function OverviewSection({
                   <div className="mt-0.5 text-[12px] text-muted">
                     {prevText(t, p.prev_label)}
                   </div>
-                </button>
+                </Clickable>
               ))}
             </div>
             {sel && (

@@ -13,6 +13,7 @@ import { scopeKey } from "./lists";
 import {
   CLASSES,
   classColor,
+  Clickable,
   Empty,
   ErrorBox,
   Panel,
@@ -257,14 +258,13 @@ function Body({ d, since }: { d: Detail; since: string | null }) {
                 {/* An IPv6 address or a long client wraps rather than push
                     the page out of sight in a narrow panel. */}
                 <td className="min-w-[135px] wrap-anywhere">
-                  <button
-                    type="button"
+                  <Clickable
                     className="link font-mono !text-[12.5px] whitespace-normal !text-ink"
                     title="This visitor's trail"
                     onClick={() => goPanel("visitors", { key: r.key })}
                   >
                     {r.addr}
-                  </button>
+                  </Clickable>
                 </td>
                 <td className="min-w-[85px] text-[12px] wrap-anywhere text-muted">
                   {r.client}

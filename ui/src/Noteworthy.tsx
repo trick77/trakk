@@ -9,6 +9,7 @@ import { useApi } from "./hooks";
 import { scopeKey } from "./lists";
 import {
   CardHead,
+  Clickable,
   Empty,
   ErrorBox,
   GenText,
@@ -112,8 +113,9 @@ export function Noteworthy() {
                 const to = targetLabel(f.target.panel, isApi, feed);
                 return (
                   <li key={f.id}>
-                    <button
-                      type="button"
+                    <Clickable
+                      as="div"
+                      className="nw-row"
                       style={{ ["--c" as string]: KIND[f.kind]?.color }}
                       aria-label={`${figure} ${unit}: ${f.gen ?? f.text}${to ? `, opens ${to}` : ""}`}
                       onClick={() => {
@@ -151,7 +153,7 @@ export function Noteworthy() {
                       </span>
                       <span className="to">{to}</span>
                       <em>→</em>
-                    </button>
+                    </Clickable>
                   </li>
                 );
               })}
