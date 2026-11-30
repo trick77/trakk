@@ -2,12 +2,15 @@
 
 import {
   type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   Fragment,
   createContext,
   useCallback,
   useContext,
   useId,
+  useRef,
   useState,
 } from "react";
 import type {
@@ -102,9 +105,10 @@ export const AUD_LABEL: Record<Audience, string> = {
 };
 
 // Sections that follow the audience switch, under a sticky head that
-// carries it: whatever the scroll position, the switch is in view. plain: no switch here (an API), the sections bare. Plain
-// keeps the wrapper: a switch between a website and an API would remount
-// every section inside and drop its state.
+// carries it: whatever the scroll position, the switch is in view. plain:
+// no switch here (an API), the sections bare. Plain keeps the wrapper: a
+// switch between a website and an API would remount every section inside
+// and drop its state.
 export function AudienceFrame({
   aud,
   onAud,
@@ -234,6 +238,124 @@ export function Panel({
   );
 }
 
+// Where the primary button last went down: a click that ends away from it
+// ended a drag. Not the live selection: a press inside a selection
+// collapses it only after the click, which then read as a selection's.
+let down = { x: 0, y: 0 };
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.button === 0) down = { x: e.clientX, y: e.clientY };
+    },
+    { capture: true },
+  );
+}
+
+// A mouse click that ended a text selection: a drag (more than 4 px) or a
+// double or triple click (word, line). A synthetic click (a key's, through
+// click()) always acts. Accepted: a double click's first click acts.
+export function isDragClick(c: {
+  isTrusted: boolean;
+  detail: number;
+  dx: number;
+  dy: number;
+}): boolean {
+  if (!c.isTrusted || c.detail <= 0) return false;
+  return c.detail >= 2 || Math.hypot(c.dx, c.dy) > 4;
+}
+
+// A click handler that a finished text selection does not fire.
+export function guarded(fn: () => void) {
+  return (e: {
+    isTrusted: boolean;
+    detail: number;
+    clientX: number;
+    clientY: number;
+  }) => {
+    const drag = isDragClick({
+      isTrusted: e.isTrusted,
+      detail: e.detail,
+      dx: e.clientX - down.x,
+      dy: e.clientY - down.y,
+    });
+    if (!drag) fn();
+  };
+}
+
+// A button around text a reader may want to copy (an address, a figure, a
+// finding): browsers start no selection inside a <button>. Focusable, and
+// keyed like one: Enter acts on keydown, Space on keyup, neither repeats;
+// without onClick a key clicks it, so the click reaches a handler around it
+// (a table row's).
+export function Clickable({
+  as: Tag = "span",
+  children,
+  onClick,
+  className,
+  style,
+  title,
+  onMouseMove,
+  onMouseLeave,
+  "aria-label": ariaLabel,
+  "aria-pressed": ariaPressed,
+}: {
+  as?: "span" | "div";
+  children: ReactNode;
+  onClick?: () => void;
+  className?: string;
+  style?: CSSProperties;
+  title?: string;
+  onMouseMove?: (e: MouseEvent<HTMLElement>) => void;
+  onMouseLeave?: (e: MouseEvent<HTMLElement>) => void;
+  "aria-label"?: string;
+  "aria-pressed"?: boolean;
+}) {
+  const space = useRef(false);
+  const act = (el: HTMLElement) => {
+    if (onClick) onClick();
+    else el.click();
+  };
+  const own = (e: KeyboardEvent<HTMLElement>) =>
+    e.target === e.currentTarget && !e.ctrlKey && !e.metaKey && !e.altKey;
+  return (
+    <Tag
+      role="button"
+      tabIndex={0}
+      className={className}
+      style={style}
+      title={title}
+      aria-label={ariaLabel}
+      aria-pressed={ariaPressed}
+      onClick={onClick && guarded(onClick)}
+      onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
+        if (!own(e)) return;
+        if (e.key === " ") {
+          // No scroll; the press acts on release.
+          e.preventDefault();
+          if (!e.repeat) space.current = true;
+        } else if (e.key === "Enter" && !e.repeat) {
+          e.preventDefault();
+          act(e.currentTarget);
+        }
+      }}
+      onKeyUp={(e: KeyboardEvent<HTMLElement>) => {
+        if (e.key !== " ") return;
+        const pressed = space.current;
+        space.current = false;
+        if (pressed && own(e)) act(e.currentTarget);
+      }}
+      onBlur={() => {
+        space.current = false;
+      }}
+      onMouseMove={onMouseMove}
+      onMouseLeave={onMouseLeave}
+    >
+      {children}
+    </Tag>
+  );
+}
+
 // The keyboard's way into a clickable table row: its first cell as a
 // button, so the row stays a row. Enter and Space click it, and the click
 // reaches the row's own handler.
@@ -245,9 +367,9 @@ export function RowButton({
   pressed?: boolean;
 }) {
   return (
-    <button type="button" className="rowbtn" aria-pressed={pressed}>
+    <Clickable className="rowbtn" aria-pressed={pressed}>
       {children}
-    </button>
+    </Clickable>
   );
 }
 

@@ -6,7 +6,7 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import type { Axis, Change, ClassKey, Tick, Verdict } from "./api";
 import { SEP, changeText, num, pct, value as fmtValue } from "./format";
 import { useWidth } from "./hooks";
-import { CLASSES, Delta, Tip, useTip } from "./ui";
+import { CLASSES, Delta, Tip, guarded, useTip } from "./ui";
 
 const STEPS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
 
@@ -752,7 +752,7 @@ export function BarRows({
           role={r.onClick ? "button" : undefined}
           tabIndex={r.onClick ? 0 : undefined}
           title={r.title}
-          onClick={r.onClick}
+          onClick={r.onClick && guarded(r.onClick)}
           onKeyDown={
             r.onClick
               ? (e) => {

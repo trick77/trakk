@@ -16,6 +16,7 @@ import {
   CardHead,
   Empty,
   ErrorBox,
+  guarded,
   Panel,
   RowButton,
   SectionHead,
@@ -259,13 +260,14 @@ export function AlertsPage({
                       className={go ? "click" : ""}
                       onClick={
                         go
-                          ? () =>
+                          ? guarded(() =>
                               goPanel(
                                 a.target!.panel,
                                 a.target!.filter ?? {},
                                 a.site || undefined,
                                 jumpRange(a) ?? undefined,
-                              )
+                              ),
+                            )
                           : undefined
                       }
                     >

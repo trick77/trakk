@@ -3,7 +3,7 @@
 // and "Show all" with the full, searchable table. The backend ranks and
 // cuts; the UI only draws what it was given.
 
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   api,
   type Compare,
@@ -20,6 +20,7 @@ import {
   Delta,
   Empty,
   ErrorBox,
+  guarded,
   Panel,
   RowButton,
   Skeleton,
@@ -409,7 +410,7 @@ export function TableRow<R>({
         undefined
       }
       aria-selected={sel || undefined}
-      onClick={onRow ? () => onRow(r) : undefined}
+      onClick={onRow ? guarded(() => onRow(r)) : undefined}
     >
       {cols.map((c, j) => (
         <td
@@ -571,6 +572,7 @@ function AllRows({
   const { scope } = useDash();
   const [sort, setSort] = useState<Sort>(initialSort);
   const [q, setQ] = useState("");
+  const downOnOverlay = useRef(false);
   const dq = useDebounced(q.trim(), 250);
   const l = useList(tab.dim, tab.volumeOnly ? "volume" : sort, {
     sub: tab.sub,
@@ -594,8 +596,14 @@ function AllRows({
   return (
     <div
       className="overlay"
+      // Only a press that began on the backdrop closes: a text drag in the
+      // dialog released outside it ends there too.
+      onPointerDown={(e) => {
+        downOnOverlay.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && downOnOverlay.current) onClose();
+        downOnOverlay.current = false;
       }}
     >
       <div

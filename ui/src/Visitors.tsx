@@ -27,9 +27,11 @@ import { evidenceText, signalGroups, signalTexts } from "./signals";
 import {
   CardHead,
   ClassPill,
+  Clickable,
   Empty,
   ErrorBox,
   GenText,
+  guarded,
   Panel,
   RowButton,
   SectionHead,
@@ -157,7 +159,7 @@ export function Visitors({ aud }: { aud: Audience }) {
                     key={i}
                     className={`click ${v.key === selected ? "sel" : ""}`}
                     aria-selected={v.key === selected}
-                    onClick={() => selectVisitor(v.key)}
+                    onClick={guarded(() => selectVisitor(v.key))}
                   >
                     <td>
                       <RowButton pressed={v.key === selected}>
@@ -508,14 +510,13 @@ function VisitorDetail({
                   <div className="mt-1.5 text-[12px] text-muted">
                     Same class in this {v.key.includes(":") ? "/48" : "/24"}:{" "}
                     {v.reading.related.map((r) => (
-                      <button
+                      <Clickable
                         key={r}
-                        type="button"
                         className="link mr-2 font-mono !text-[12px]"
                         onClick={() => selectVisitor(r)}
                       >
                         {r}
-                      </button>
+                      </Clickable>
                     ))}
                   </div>
                 )}

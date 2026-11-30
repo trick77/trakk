@@ -7,6 +7,7 @@ import { scopeKey } from "./lists";
 import {
   CardHead,
   ClassPill,
+  Clickable,
   Empty,
   ErrorBox,
   Panel,
@@ -308,14 +309,13 @@ export function LogPage({
                       {when(r.t)}
                     </td>
                     <td>
-                      <button
-                        type="button"
+                      <Clickable
                         className="link font-mono !text-[12.5px] !text-ink"
                         title="Only this address"
                         onClick={() => set("addr", r.addr)}
                       >
                         {r.addr}
-                      </button>
+                      </Clickable>
                     </td>
                     <td>
                       <ClassPill cls={r.class} />
@@ -334,14 +334,13 @@ export function LogPage({
                     {feed && (
                       <td>
                         {r.account && (
-                          <button
-                            type="button"
+                          <Clickable
                             className="link font-mono !text-[12.5px] !text-ink"
                             title="Only this account"
                             onClick={() => set("account", r.account)}
                           >
                             {r.account}
-                          </button>
+                          </Clickable>
                         )}
                       </td>
                     )}

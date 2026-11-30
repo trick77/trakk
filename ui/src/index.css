@@ -599,8 +599,8 @@ body:has(.gate) {
 .tile {
   all: unset;
   cursor: pointer;
-  /* A button centres what is in it: a tile with less than its neighbours
-     would sit lower. */
+  /* Content from the top: a tile with less than its neighbours stays level
+     with them. */
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -957,7 +957,7 @@ table.t tbody tr.sel {
   display: grid;
   gap: 6px;
 }
-.nw li button {
+.nw-row {
   all: unset;
   box-sizing: border-box;
   width: 100%;
@@ -974,8 +974,8 @@ table.t tbody tr.sel {
     grid-template-columns: 76px 104px minmax(0, 1fr) 18px;
   }
 }
-.nw li button:hover,
-.nw li button:focus-visible {
+.nw-row:hover,
+.nw-row:focus-visible {
   background: var(--color-active);
 }
 .nw b {
