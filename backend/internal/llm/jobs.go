@@ -71,8 +71,12 @@ const briefPrompt = `You brief the owner of a website about its traffic. The dat
 	`one cause) go into one line that lists all of their ids, however many; a finding of another kind gets a line ` +
 	`of its own. For each line write one statement of about fifteen words ` +
 	`saying what it means. Also write a headline of about fourteen words for the whole period. A finding whose ` +
-	`text starts with Block candidate is a suggestion computed from the data: its line says why blocking it may ` +
-	`be worth it and never names an address, a network or a prefix.`
+	`id starts with block: is computed from the data: automation from one place with no human in it. Its line may ` +
+	`say that blocking could help, as a possibility, never as an instruction, and never names an address, a ` +
+	`network or a prefix. If you know the client its detail names, say in a few words what it is from your own ` +
+	`knowledge (whose crawler or tool, what it does), without its version; if the network does not look like that ` +
+	`vendor's own, say the traffic only calls itself that; if you do not know the name, say an unknown client ` +
+	`calls itself so. Never guess.`
 
 func (s *Service) brief(ctx context.Context, in insight.BriefingInput) error {
 	figures := make([]map[string]string, 0, len(in.Tiles))

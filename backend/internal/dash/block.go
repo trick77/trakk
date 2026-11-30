@@ -29,11 +29,12 @@ const (
 )
 
 // blockKey is one address key's requests over the range as the block candidates read them. suspect: its class is
-// unknown automated and none of its events is a person's.
+// unknown automated and none of its events is a person's. ua is its user agent (the latest).
 type blockKey struct {
 	key      string
 	requests int64
 	asn      int64
+	ua       string
 	suspect  bool
 	human    bool
 }
@@ -41,7 +42,8 @@ type blockKey struct {
 // blockCand is one block candidate: an address ("addr"), a run of contiguous blocks of one network ("net") or a whole
 // network ("as"). requests and keys are its suspect keys' requests and count, others the other non-human keys in it
 // (known bots, monitors, pending); key is the address, a run's largest. blocks are a run's blocks with their suspect
-// requests, for each prefix's own figure.
+// requests, for each prefix's own figure. client is the client name its suspect keys made the most requests under,
+// clients the number of names among them ("" and 0 until blockClients set them).
 type blockCand struct {
 	kind     string
 	key      string
@@ -51,6 +53,8 @@ type blockCand struct {
 	requests int64
 	keys     int
 	others   int
+	client   string
+	clients  int
 }
 
 // blockSusp is one block of a run and its suspect keys' requests.
@@ -297,20 +301,62 @@ func (c blockCand) id() string {
 	return "block:as:" + strconv.FormatInt(c.asn, 10)
 }
 
-// blockText is the candidate's line: its network only, the address or prefixes are its parts. name is the network's,
-// "" for none.
+// blockClients sets each candidate's client from the suspect keys it holds: the client name (as the visitor rows
+// show it) with the most requests among them, the smaller name on a tie, and how many names they have. name derives
+// a user agent's client name.
+func blockClients(cands []blockCand, keys []blockKey, name func(ua string) string) {
+	names := map[string]string{}
+	for i := range cands {
+		c := &cands[i]
+		sums := map[string]int64{}
+		for _, k := range keys {
+			if !k.suspect || !c.holds(k.key, k.asn) {
+				continue
+			}
+			n, ok := names[k.ua]
+			if !ok {
+				n = name(k.ua)
+				names[k.ua] = n
+			}
+			sums[n] += k.requests
+		}
+		c.client, c.clients = "", len(sums)
+		var top int64
+		for n, v := range sums {
+			if c.client == "" || v > top || (v == top && n < c.client) {
+				c.client, top = n, v
+			}
+		}
+	}
+}
+
+// blockText is the candidate's line, a finding and no advice: its network only, the address or prefixes are its
+// parts ("… in <network>"); a whole network is the line's subject ("…: <network>"). name is the network's, "" for
+// none.
 func blockText(c blockCand, name string) string {
+	const finding = "Automation only, no humans"
 	as := name
 	if as == "" && c.asn != 0 {
 		as = "AS" + strconv.FormatInt(c.asn, 10)
 	}
 	switch {
 	case c.kind == "as":
-		return "Block candidate: " + cmp.Or(as, "AS"+strconv.FormatInt(c.asn, 10))
+		return finding + ": " + cmp.Or(as, "AS"+strconv.FormatInt(c.asn, 10))
 	case as == "":
-		return "Block candidate"
+		return finding
 	}
-	return "Block candidate in " + as
+	return finding + ", in " + as
+}
+
+// blockClient is the candidate's client detail: its top client name, and how many others its keys used.
+func blockClient(c blockCand) string {
+	switch {
+	case c.clients <= 1:
+		return "client: " + c.client
+	case c.clients == 2:
+		return "client: " + c.client + " and 1 other"
+	}
+	return fmt.Sprintf("client: %s and %d others", c.client, c.clients-1)
 }
 
 // blockParts are what the candidate names, each with its own suspect requests: the address, or every prefix of a
@@ -349,9 +395,14 @@ func blockFact(c blockCand, total int64, name, rangeL string) insight.Fact {
 			"asn": strconv.FormatInt(c.asn, 10)}}
 	}
 	share := float64(c.requests) / float64(max(total, 1))
+	detail := []string{addrs}
+	if c.clients > 0 {
+		detail = append(detail, blockClient(c))
+	}
+	detail = append(detail, "no human seen there in the "+rangeL,
+		fmt.Sprintf("%s %% of all requests", num(round1(pct(float64(c.requests), float64(total))))))
 	return insight.Fact{ID: c.id(), Kind: "automation", Figure: num(float64(c.requests)), Unit: "requests from",
-		Text: blockText(c, name), Detail: []string{addrs, "no human seen there in the " + rangeL,
-			fmt.Sprintf("%s %% of all requests", num(round1(pct(float64(c.requests), float64(total)))))},
+		Text: blockText(c, name), Detail: detail,
 		Parts: blockParts(c), Score: 700 + share*100, Target: target, Value: float64(c.requests), Share: share}
 }
 
@@ -421,14 +472,16 @@ func (s *Server) blockCandidates(ctx context.Context, q *query, total int64, add
 			continue
 		}
 		set.asn[k] = a.asn
-		keys = append(keys, blockKey{key: k, requests: a.requests, asn: a.asn,
+		keys = append(keys, blockKey{key: k, requests: a.requests, asn: a.asn, ua: a.ua,
 			suspect: a.cls == store.ClsUnknown && !a.other && !a.human, human: a.human})
 	}
 	hosting := func(asn int64) bool {
 		_, kind := s.networkName(asn)
 		return kind == "hosting"
 	}
-	set.cands = blockCands(withHumans(keys, humans), total, hosting)
+	keys = withHumans(keys, humans)
+	set.cands = blockCands(keys, total, hosting)
+	blockClients(set.cands, keys, clientName)
 	label := rangeLabel(q.rng)
 	for _, c := range set.cands {
 		name, _ := s.networkName(c.asn)
