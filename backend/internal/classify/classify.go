@@ -320,32 +320,45 @@ type siteFacts struct {
 
 func (c *Classifier) passSite(ctx context.Context, s *sites.Site, after, upto, since, today int64) (map[string]knownActor, error) {
 	// Which actors moved since the last pass, on which days: the ids written since (a rowid range), or on the
-	// first pass yesterday and today; and the ones waiting for an rDNS answer.
-	q, args := `SELECT DISTINCT ip_key, ts / ? FROM event WHERE id > ? AND id <= ? AND site_id = ?`,
-		[]any{dayMS, after, upto, s.ID}
-	if after == 0 {
-		q, args = `SELECT DISTINCT ip_key, ts / ? FROM event WHERE site_id = ? AND ts >= ? AND id <= ?`,
-			[]any{dayMS, s.ID, since, upto}
-	}
-	rows, err := c.DB.DB.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
+	// first pass yesterday and today, one statement per day; and the ones waiting for an rDNS answer.
 	seen := map[actorKey]bool{}
 	var moved []actorKey
-	for rows.Next() {
-		x := actorKey{site: s.ID}
-		if err := rows.Scan(&x.key, &x.day); err != nil {
-			_ = rows.Close()
+	collect := func(q string, args ...any) error {
+		rows, err := c.DB.DB.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			x := actorKey{site: s.ID}
+			if err := rows.Scan(&x.key, &x.day); err != nil {
+				return err
+			}
+			if !seen[x] {
+				seen[x] = true
+				moved = append(moved, x)
+			}
+		}
+		return rows.Err()
+	}
+	if after == 0 {
+		for d := since / dayMS; d < today; d++ {
+			if err := collect(`SELECT DISTINCT ip_key, ts / ? FROM event WHERE site_id = ? AND ts >= ? AND ts < ? AND id <= ?`,
+				dayMS, s.ID, d*dayMS, (d+1)*dayMS, upto); err != nil {
+				return nil, err
+			}
+		}
+		// Today's statement has no upper bound: the feed's clock may run ahead past midnight, and a stored event
+		// this pass skips is never seen again (later passes read new ids only).
+		if err := collect(`SELECT DISTINCT ip_key, ts / ? FROM event WHERE site_id = ? AND ts >= ? AND id <= ?`,
+			dayMS, s.ID, today*dayMS, upto); err != nil {
 			return nil, err
 		}
-		seen[x] = true
-		moved = append(moved, x)
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
+	} else if err := collect(`SELECT DISTINCT ip_key, ts / ? FROM event WHERE id > ? AND id <= ? AND site_id = ?`,
+		dayMS, after, upto, s.ID); err != nil {
 		return nil, err
 	}
+	var err error
 	c.mu.Lock()
 	for k := range c.recheck {
 		if k.site == s.ID && !seen[k] {

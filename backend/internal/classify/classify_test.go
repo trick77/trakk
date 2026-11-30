@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/trick77/trakk/backend/internal/refdata"
 	"github.com/trick77/trakk/backend/internal/sites"
@@ -1295,3 +1296,62 @@ func TestClientAndUA(t *testing.T) {
 }
 
 func netipMust(s string) netip.Addr { return netip.MustParseAddr(s) }
+
+// The first pass reads yesterday and today, a statement per day: actors on both days get a class.
+func TestPass_FirstPassTwoDays(t *testing.T) {
+	r := newRig(t, true)
+	day := r.now.UnixMilli() / dayMS
+	y := req("192.0.2.60", "curl/8", "", "/", 200, "")
+	y.TS = (day-1)*dayMS + 1000
+	d := req("192.0.2.61", "curl/8", "", "/", 200, "")
+	d.TS = day*dayMS + 1000
+	r.insert(t, y, d)
+	if err := r.c.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for ip, dd := range map[string]int64{"192.0.2.60": day - 1, "192.0.2.61": day} {
+		classes, err := r.st.ActorClasses(t.Context(), r.site.ID, dd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := classes[ip]; !ok {
+			t.Errorf("%s on day %d: no class", ip, dd)
+		}
+	}
+}
+
+func TestParseUA_ChromeOSToken(t *testing.T) {
+	if _, o, _ := ParseUA("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Microsoft Outlook/16.0"); o != "macOS" {
+		t.Errorf("macOS with Microsoft token: os = %q", o)
+	}
+	if _, o, _ := ParseUA("Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/120 Safari/537.36"); o != "ChromeOS" {
+		t.Errorf("ChromeOS: os = %q", o)
+	}
+}
+
+func TestClient_ClipsOnRune(t *testing.T) {
+	got := Client("!" + strings.Repeat("é", 30))
+	if !utf8.ValidString(got) || len(got) > 40 {
+		t.Errorf("Client = %q (%d bytes)", got, len(got))
+	}
+}
+
+// The first pass sees a stored event the feed's clock stamped past midnight: no later pass would.
+func TestPass_FirstPassAheadOfMidnight(t *testing.T) {
+	r := newRig(t, true)
+	y, m, d := r.now.Date()
+	r.now = time.Date(y, m, d, 23, 59, 30, 0, time.UTC)
+	ahead := req("192.0.2.62", "curl/8", "", "/", 200, "")
+	ahead.TS = time.Date(y, m, d+1, 0, 0, 20, 0, time.UTC).UnixMilli()
+	r.insert(t, ahead)
+	if err := r.c.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	classes, err := r.st.ActorClasses(t.Context(), r.site.ID, ahead.TS/dayMS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := classes["192.0.2.62"]; !ok {
+		t.Error("event stamped past midnight: no class")
+	}
+}

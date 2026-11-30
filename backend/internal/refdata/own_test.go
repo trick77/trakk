@@ -141,6 +141,9 @@ func TestParseOwn_Shape(t *testing.T) {
 			"more than one JSON value"},
 		{`{"services":{"A":{"ipv4":["198.51.100.1"],"user_agent_patterns":["x/*"]},
 		  "A":{"ipv4":["198.51.100.2"],"user_agent_patterns":["x/*"]}}}`, `probe "A" listed twice`},
+		// encoding/json matches the key in any case and merges both objects.
+		{`{"services":{"A":{"ipv4":["198.51.100.1"],"user_agent_patterns":["x/*"]}},
+		  "Services":{"A":{"ipv4":["198.51.100.2"],"user_agent_patterns":["x/*"]}}}`, `probe "A" listed twice`},
 		{`{"services":{"A":{"ipv6":["::ffff:198.51.100.1"],"user_agent_patterns":["x/*"]}}}`, "write it as IPv4"},
 		{`{"services":{"A":{"ipv6":["fe80::1%en0"],"user_agent_patterns":["x/*"]}}}`, "is no address or range"},
 	} {

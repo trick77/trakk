@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/trick77/trakk/backend/internal/alert"
 	"github.com/trick77/trakk/backend/internal/apix"
 )
 
@@ -61,10 +62,7 @@ func Client(ua string) string {
 		}
 		return m[1]
 	}
-	if len(ua) > 40 {
-		return ua[:40]
-	}
-	return ua
+	return alert.ClipKey(ua, 40)
 }
 
 // ParseUA reads browser, operating system and device class from a user agent, coarse on purpose.
@@ -93,7 +91,8 @@ func ParseUA(ua string) (browser, os, device string) {
 		os = "Android"
 	case strings.Contains(l, "windows"):
 		os = "Windows"
-	case strings.Contains(l, "cros"):
+	// The ChromeOS token ("X11; CrOS x86_64"), not "cros" inside "Microsoft".
+	case strings.Contains(l, "cros "):
 		os = "ChromeOS"
 	case strings.Contains(l, "mac os x") || strings.Contains(l, "macintosh"):
 		os = "macOS"

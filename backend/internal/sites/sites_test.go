@@ -159,6 +159,7 @@ func TestParse_Faults(t *testing.T) {
 		"name a markup": `{"sites":[{"domain":"a.example.com","name":"*a*"}]}`,
 		"name reversed": `{"sites":[{"domain":"a.example.com","name":"a` + string(rune(0x202e)) + `b"}]}`,
 		"name long":     `{"sites":[{"domain":"a.example.com","name":"` + strings.Repeat("ü", 65) + `"}]}`,
+		"two values":    `{"sites":[{"domain":"a.example.com"}]}{"sites":[{"domain":"b.example.com"}]}`,
 	} {
 		if _, err := Parse([]byte(in)); err == nil {
 			t.Errorf("%s: accepted", name)

@@ -661,7 +661,8 @@ func (c *Collector) HandleFeed(w http.ResponseWriter, r *http.Request) {
 	// clients' (a crafted method or user agent would otherwise blind the feed). Each event is decoded on its own;
 	// unusable ones (a wrong JSON type included) are dropped and counted as rejected, the rest is taken.
 	evs, dropped := c.feedEvents(site, b.Events)
-	if ok, wait := c.Feed.Take(limitKey, float64(len(evs)), 0); !ok {
+	// At least one token per batch taken: one with nothing left to take is not free.
+	if ok, wait := c.Feed.Take(limitKey, float64(max(1, len(evs))), 0); !ok {
 		c.count(site.ID, func(s *store.IngestStat) { s.RateLimited += int64(len(evs)) })
 		apix.TooMany(w, wait)
 		return

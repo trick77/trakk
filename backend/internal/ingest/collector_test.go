@@ -1332,3 +1332,16 @@ func TestBackdate_WithinRawTail(t *testing.T) {
 			store.CapTail)
 	}
 }
+
+// A batch with no event to take still costs its token: empty batches are refused once the burst is spent.
+func TestFeed_EmptyBatchesMetered(t *testing.T) {
+	r := newRig(t, 0, true)
+	for i := range FeedBurst + 2 {
+		if w := r.feed(feedBody(domain, 0, ""), feedKey); w.Code == http.StatusTooManyRequests {
+			return
+		} else if w.Code != http.StatusNoContent {
+			t.Fatalf("batch %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	t.Error("empty batches never refused")
+}
