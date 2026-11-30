@@ -1269,3 +1269,31 @@ func TestVerifier_Budgets(t *testing.T) {
 		t.Error("Run left lookups queued")
 	}
 }
+
+// A download a killed process left behind is removed at start; the cached files stay. A later load leaves a
+// temp file alone: it may be a running download's.
+func TestNew_RemovesStaleTemps(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, networksFile+".123456.tmp")
+	keep := filepath.Join(dir, crawlersFile)
+	for _, p := range []string{stale, keep} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := New(Options{Dir: dir, Log: slog.New(slog.DiscardHandler)})
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("stale temp file still there: %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("cached file removed: %v", err)
+	}
+	running := filepath.Join(dir, countriesFile+".654321.tmp")
+	if err := os.WriteFile(running, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.LoadCached()
+	if _, err := os.Stat(running); err != nil {
+		t.Errorf("a running download's temp file removed: %v", err)
+	}
+}

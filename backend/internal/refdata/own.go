@@ -115,22 +115,30 @@ func duplicateKey(b []byte) string {
 	if _, err := dec.Token(); err != nil { // {
 		return ""
 	}
+	// encoding/json takes the key in any case and merges every spelling's object: one set across all of them.
+	seen := map[string]bool{}
 	for dec.More() {
 		k, err := dec.Token()
 		if err != nil {
 			return ""
 		}
-		if k != "services" {
+		if ks, _ := k.(string); !strings.EqualFold(ks, "services") {
 			var skip json.RawMessage
 			if dec.Decode(&skip) != nil {
 				return ""
 			}
 			continue
 		}
-		if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-			return "" // null: no services
+		t, err := dec.Token()
+		if err != nil {
+			return ""
 		}
-		seen := map[string]bool{}
+		if t == nil {
+			continue // null: no services here
+		}
+		if t != json.Delim('{') {
+			return ""
+		}
 		for dec.More() {
 			t, err := dec.Token()
 			name, ok := t.(string)

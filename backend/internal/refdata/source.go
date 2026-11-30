@@ -93,6 +93,8 @@ func New(o Options) *Data {
 	if len(o.Own) > 0 {
 		d.ownOnly = (&Bots{}).withOwn(o.Own)
 	}
+	// Once per Data, before any of its downloads: a later call could delete a running download's temp file.
+	d.removeStaleTemps()
 	return d
 }
 
@@ -129,6 +131,22 @@ func (d *Data) LoadCached() {
 }
 
 func (d *Data) path(file string) string { return filepath.Join(d.o.Dir, file) }
+
+// removeStaleTemps removes the download temp files (download's "<file>.*.tmp", up to maxDownload each) a process
+// killed mid-download left in the cache dir.
+func (d *Data) removeStaleTemps() {
+	if d.o.Dir == "" {
+		return
+	}
+	for _, f := range []string{crawlersFile, monitorFile, networksFile, countriesFile} {
+		stale, _ := filepath.Glob(filepath.Join(d.o.Dir, f+".*.tmp"))
+		for _, p := range stale {
+			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+				d.o.Log.Warn("Stale reference data download not removed", "path", p, logging.Err(err))
+			}
+		}
+	}
+}
 
 func (d *Data) installBots(b *Bots) {
 	d.SetBots(b)

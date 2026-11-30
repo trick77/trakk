@@ -26,6 +26,7 @@ The product's repo cannot do this part. The integrating side hands the operator 
 - `order`: optional, the domain's place among the product's in the dashboard's menu, a whole number from 1. Domains
   without one (or with 0) follow by name, as do equal ones among themselves; a negative one stops the start.
 - A Trakk older than a field (`name`, `order`) refuses the whole file: the host is updated first.
+- The file holds exactly one JSON object: anything after it stops the start.
 - `path_rules`: raw paths to templates, first match wins, unmatched paths go to a heuristic. Placeholders: `{int}`,
   `{seg}` (one segment), `{text}` (one segment that is no file name), `{any}` (slashes included), `{ipv4}`,
   `{ipv6}`, `{cidr}`. Literal text matches case-insensitively. Example: [docs/sites.example.json](docs/sites.example.json).
