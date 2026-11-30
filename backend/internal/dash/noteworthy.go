@@ -229,25 +229,44 @@ func noteItems(facts []insight.Fact, b *insight.Briefing, limit int) ([]noteItem
 	items := []noteItem{}
 	if b != nil {
 		for _, l := range b.Lines {
-			// The findings of the lead's kind the line names; one of another kind keeps its own item.
+			// The findings of the lead's kind the line names, merged; one of another kind keeps its own item. A block
+			// candidate never merges: two of one network share their text, and a merged row would show their parts
+			// alone, hiding each one's pace and client. Rows in the line's order, its words on the first.
 			var group []insight.Fact
+			var rows []*insight.Fact // nil: the group's place
 			for _, id := range l.IDs {
 				f, ok := byID[id]
-				if !ok || used[id] || (len(group) > 0 && f.Kind != group[0].Kind) {
+				if !ok || used[id] {
+					continue
+				}
+				if strings.HasPrefix(id, "block:") {
+					used[id] = true
+					rows = append(rows, &f)
+					continue
+				}
+				if len(group) > 0 && f.Kind != group[0].Kind {
 					continue
 				}
 				used[id] = true
+				if len(group) == 0 {
+					rows = append(rows, nil)
+				}
 				group = append(group, f)
 			}
 			gen := l.Text
-			switch len(group) {
-			case 0:
-			case 1:
-				f := group[0]
-				items = append(items, noteItem{ID: f.ID, Kind: f.Kind, Figure: f.Figure, Unit: f.Unit, Gen: &gen,
-					Text: f.Text, Detail: nonNil(f.Detail), Parts: f.Parts, Target: f.Target, IDs: []string{f.ID}})
-			default:
-				items = append(items, mergedItem(group, gen))
+			for i, f := range rows {
+				var g *string
+				if i == 0 {
+					g = &gen
+				}
+				switch {
+				case f == nil && len(group) > 1:
+					items = append(items, mergedItem(group, gen))
+				case f == nil:
+					items = append(items, singleItem(group[0], g))
+				default:
+					items = append(items, singleItem(*f, g))
+				}
 			}
 		}
 	}
@@ -264,6 +283,12 @@ func noteItems(facts []insight.Fact, b *insight.Briefing, limit int) ([]noteItem
 		items = items[:limit]
 	}
 	return items, more
+}
+
+// singleItem is one finding's item, gen the briefing's words for it (nil: none).
+func singleItem(f insight.Fact, gen *string) noteItem {
+	return noteItem{ID: f.ID, Kind: f.Kind, Figure: f.Figure, Unit: f.Unit, Gen: gen, Text: f.Text,
+		Detail: nonNil(f.Detail), Parts: f.Parts, Target: f.Target, IDs: []string{f.ID}}
 }
 
 func nonNil(s []string) []string {
@@ -429,17 +454,19 @@ func (s *Server) findings(ctx context.Context, q *query, tiles []tile, th Thresh
 		}); err != nil {
 			return nil, un, err
 		}
-		total, err := s.spikes(ctx, q, th, add)
-		if err != nil {
+		if err := s.spikes(ctx, q, th, add); err != nil {
 			return nil, un, err
 		}
-		// Block candidates are Noteworthy's suggestions, no alert's; a spike they name is theirs.
+		// Block candidates are Noteworthy's suggestions, no alert's; a spike they name is theirs, when both cover the
+		// same days (a quarter's or a year's candidates read only the last 30).
 		if !q.alerts {
-			set, err := s.blockCandidates(ctx, q, total, add)
+			set, err := s.blockCandidates(ctx, q, add)
 			if err != nil {
 				return nil, un, err
 			}
-			facts = dropCoveredSpikes(facts, set)
+			if blockOwnWindow(q.rng) {
+				facts = dropCoveredSpikes(facts, set)
+			}
 		}
 	}
 	// The watch's new script hosts. Whole state, not the closed part: the open days' are provisional, there to be
@@ -547,17 +574,16 @@ func (s *Server) newKeysOf(ctx context.Context, q *query, dim string, minValue i
 
 // spikes finds one address or one network taking a large and grown share of the requests. A network's requests
 // are its networks list's server rows (b); one collapsed into a day's Other row counts as nothing that day, and one
-// that may sit in a prior day's Other is no spike: its growth is not known. It returns the closed range's server
-// requests.
-func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(insight.Fact)) (int64, error) {
+// that may sit in a prior day's Other is no spike: its growth is not known.
+func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(insight.Fact)) error {
 	pl, err := s.planOf(ctx, q)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	gaps := pl.gaps
 	total, err := s.requestsIn(ctx, q, closedPart(q.p.win), !q.p.agg)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	nets := func(w window, short bool, _ map[string]bool) (map[string]int64, *otherSums, error) {
 		sc := scan{dimSpec: dimSpec{where: "source = 'server'", key: "CAST(asn AS TEXT)", a: "COUNT(*)", b: "0"},
@@ -583,7 +609,7 @@ func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(i
 	}{{"spike:addr:", addrs, th.SpikeAddr}, {"spike:net:", nets, th.SpikeNet}} {
 		cur, _, err := sp.sums(closedPart(q.p.win), !q.p.agg, nil)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		spiking := map[string]bool{}
 		for k, n := range cur {
@@ -596,11 +622,11 @@ func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(i
 		}
 		prev, prevOther, err := sp.sums(*q.p.prevWin, !q.p.prevAgg, spiking)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if pl.gaps > gaps { // a share or a growth over a gap is not known
 			q.unknownPart("spikes")
-			return total, nil
+			return nil
 		}
 		for k := range spiking {
 			n, was := cur[k], prev[k]
@@ -624,12 +650,12 @@ func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(i
 			}
 			add(insight.Fact{ID: sp.id + k, Kind: "automation", Figure: num(float64(n)), Unit: "requests from",
 				Text:   label,
-				Detail: []string{fmt.Sprintf("%s %% of all requests, %s in the %s", num(round1(pct(float64(n), float64(total)))), num(float64(was)), q.p.prevL)},
+				Detail: []string{fmt.Sprintf("%s %% of this domain's requests, %s in the %s", num(round1(pct(float64(n), float64(total)))), num(float64(was)), q.p.prevL)},
 				Score:  600 + float64(n)/float64(max(total, 1))*100, Target: target,
 				Value: float64(n), Share: float64(n) / float64(max(total, 1)), Growth: growth})
 		}
 	}
-	return total, nil
+	return nil
 }
 
 // spikeTop is the rows of an aggregate day an address spike is looked for in: an address with a quarter of a span's

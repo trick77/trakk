@@ -76,7 +76,7 @@ const briefPrompt = `You brief the owner of a website about its traffic. The dat
 	`network or a prefix. If you know the client its detail names, say in a few words what it is from your own ` +
 	`knowledge (whose crawler or tool, what it does), without its version; if the network does not look like that ` +
 	`vendor's own, say the traffic only calls itself that; if you do not know the name, say an unknown client ` +
-	`calls itself so. Never guess.`
+	`calls itself so. If the client's name contains digits, describe it without spelling the name. Never guess.`
 
 func (s *Service) brief(ctx context.Context, in insight.BriefingInput) error {
 	figures := make([]map[string]string, 0, len(in.Tiles))

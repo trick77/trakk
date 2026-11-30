@@ -2,6 +2,7 @@ package dash
 
 import (
 	"fmt"
+	"math/bits"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -10,13 +11,43 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/trick77/trakk/backend/internal/agg"
 	"github.com/trick77/trakk/backend/internal/insight"
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
 func sus(key string, n, asn int64) blockKey {
 	return blockKey{key: key, requests: n, asn: asn, suspect: true}
+}
+
+// paced is a suspect key active for secs over one day.
+func paced(key string, n, asn, secs int64) blockKey {
+	k := sus(key, n, asn)
+	k.activeMS, k.dayMask = secs*1000, 1
+	return k
+}
+
+// turns is n suspect keys of 192.0.2.0/24, each sending requests over secs on a day of its own (key i on day i).
+func turns(n int, requests, secs int64) []blockKey {
+	var out []blockKey
+	for i := range n {
+		k := paced(fmt.Sprintf("192.0.2.%d", i+1), requests, 64501, secs)
+		k.dayMask = 1 << i
+		out = append(out, k)
+	}
+	return out
+}
+
+// pacedBlocks is two suspect keys in each /24 198.51.<third>.0 (250 and 150 requests), each active for secs.
+func pacedBlocks(asn, secs int64, thirds ...int) []blockKey {
+	var out []blockKey
+	for _, b := range thirds {
+		out = append(out, paced(fmt.Sprintf("198.51.%d.1", b), 250, asn, secs),
+			paced(fmt.Sprintf("198.51.%d.2", b), 150, asn, secs))
+	}
+	return out
 }
 
 func candIDs(cs []blockCand) []string {
@@ -38,46 +69,59 @@ func TestBlockCands(t *testing.T) {
 		return out
 	}
 	for _, tc := range []struct {
-		name  string
-		keys  []blockKey
-		total int64
-		want  []string
+		name string
+		keys []blockKey
+		want []string
 	}{
 		{"address", []blockKey{sus("192.0.2.1", 500, 64501), sus("192.0.2.200", 10, 64501),
-			{key: "192.0.2.9", requests: 1000, asn: 64501, human: true}}, 2000,
+			{key: "192.0.2.9", requests: 1000, asn: 64501, human: true}},
 			[]string{"block:addr:192.0.2.1"}},
-		{"address below share", []blockKey{sus("192.0.2.1", 500, 64501)}, 6000, []string{}},
-		{"two keys one block", []blockKey{sus("192.0.2.1", 200, 64501), sus("192.0.2.2", 150, 64501)}, 1000,
+		// Pace over the active time, not a share of the site: 300 spread over a day are a slow client, 300 in ten
+		// minutes a machine, whatever else the site serves.
+		{"slow over a day", []blockKey{paced("192.0.2.1", 300, 64501, 24*3600)}, []string{}},
+		{"fast in ten minutes", []blockKey{paced("192.0.2.1", 300, 64501, 600)}, []string{"block:addr:192.0.2.1"}},
+		{"too few however fast", []blockKey{paced("192.0.2.1", 299, 64501, 1)}, []string{}},
+		// A block's pace is its requests over its keys' summed time: a farm hammering in parallel reads at its keys'
+		// average pace, keys taking turns at a slow one each read slow however many there are.
+		{"farm in parallel", []blockKey{paced("192.0.2.1", 100, 64501, 200), paced("192.0.2.2", 100, 64501, 200),
+			paced("192.0.2.3", 100, 64501, 200), paced("192.0.2.4", 100, 64501, 200)},
 			[]string{"block:net:192.0.2.0/24"}},
-		{"address in its block", []blockKey{sus("192.0.2.1", 400, 64501), sus("192.0.2.2", 150, 64501)}, 1000,
+		{"keys taking turns", turns(30, 20, 20*60), []string{}},
+		// A whole network likewise: its suspect keys' summed time, a slow one beside the candidates included.
+		{"hosting network too slow", append(pacedBlocks(64500, 100, 100, 102), paced("203.0.113.5", 400, 64500, 100),
+			paced("203.0.113.77", 10, 64500, 30000)),
+			[]string{"block:addr:203.0.113.5", "block:net:198.51.100.0/24", "block:net:198.51.102.0/24"}},
+		{"two keys one block", []blockKey{sus("192.0.2.1", 200, 64501), sus("192.0.2.2", 150, 64501)},
+			[]string{"block:net:192.0.2.0/24"}},
+		{"address in its block", []blockKey{sus("192.0.2.1", 400, 64501), sus("192.0.2.2", 150, 64501)},
 			[]string{"block:net:192.0.2.0/24"}},
 		{"a human in the block", []blockKey{sus("192.0.2.1", 400, 64501), sus("192.0.2.2", 150, 64501),
-			{key: "192.0.2.3", requests: 1, asn: 64501, human: true}}, 1000, []string{"block:addr:192.0.2.1"}},
+			{key: "192.0.2.3", requests: 1, asn: 64501, human: true}}, []string{"block:addr:192.0.2.1"}},
 		{"impure block", []blockKey{sus("192.0.2.1", 200, 64501), sus("192.0.2.2", 150, 64501),
-			{key: "192.0.2.3", requests: 100, asn: 64501}}, 1000, []string{}},
+			{key: "192.0.2.3", requests: 100, asn: 64501}}, []string{}},
 		{"other classes never", []blockKey{{key: "192.0.2.1", requests: 900, asn: 64501},
-			{key: "192.0.2.2", requests: 900, asn: 64501}}, 1000, []string{}},
-		{"siblings", blocks(64501, 100, 101), 1000, []string{"block:net:198.51.100.0/23"}},
-		{"three", blocks(64501, 100, 101, 102), 1200, []string{"block:net:198.51.100.0/23+198.51.102.0/24"}},
-		{"gap", blocks(64501, 100, 102), 800, []string{"block:net:198.51.100.0/24", "block:net:198.51.102.0/24"}},
-		{"unaligned pair", blocks(64501, 101, 102), 800, []string{"block:net:198.51.101.0/24+198.51.102.0/24"}},
-		{"two networks", append(blocks(64501, 100), blocks(64502, 101)...), 800,
+			{key: "192.0.2.2", requests: 900, asn: 64501}}, []string{}},
+		{"siblings", blocks(64501, 100, 101), []string{"block:net:198.51.100.0/23"}},
+		{"three", blocks(64501, 100, 101, 102), []string{"block:net:198.51.100.0/23+198.51.102.0/24"}},
+		{"gap", blocks(64501, 100, 102), []string{"block:net:198.51.100.0/24", "block:net:198.51.102.0/24"}},
+		{"unaligned pair", blocks(64501, 101, 102), []string{"block:net:198.51.101.0/24+198.51.102.0/24"}},
+		{"two networks", append(blocks(64501, 100), blocks(64502, 101)...),
 			[]string{"block:net:198.51.100.0/24", "block:net:198.51.101.0/24"}},
 		{"ipv6 siblings", []blockKey{sus("2001:db8:0:1::/64", 200, 64501), sus("2001:db8:0:2::/64", 200, 64501),
-			sus("2001:db8:1:1::/64", 200, 64501), sus("2001:db8:1:2::/64", 200, 64501)}, 1000,
+			sus("2001:db8:1:1::/64", 200, 64501), sus("2001:db8:1:2::/64", 200, 64501)},
 			[]string{"block:net:2001:db8::/47"}},
-		{"hosting network", append(blocks(64500, 100, 102), sus("203.0.113.5", 400, 64500)), 1300,
+		{"hosting network", append(blocks(64500, 100, 102), sus("203.0.113.5", 400, 64500)),
 			[]string{"block:as:64500"}},
-		{"isp network", append(blocks(64501, 100, 102), sus("203.0.113.5", 400, 64501)), 1300,
+		{"isp network", append(blocks(64501, 100, 102), sus("203.0.113.5", 400, 64501)),
 			[]string{"block:addr:203.0.113.5", "block:net:198.51.100.0/24", "block:net:198.51.102.0/24"}},
 		{"hosting with a human", append(append(blocks(64500, 100, 102), sus("203.0.113.5", 400, 64500)),
-			blockKey{key: "203.0.113.9", requests: 1, asn: 64500, human: true}), 1300,
+			blockKey{key: "203.0.113.9", requests: 1, asn: 64500, human: true}),
 			[]string{"block:addr:203.0.113.5", "block:net:198.51.100.0/24", "block:net:198.51.102.0/24"}},
 		{"the three largest", []blockKey{sus("192.0.4.1", 700, 1), sus("192.0.2.1", 900, 1), sus("192.0.3.1", 800, 1),
-			sus("192.0.5.1", 600, 1)}, 3000, []string{"block:addr:192.0.2.1", "block:addr:192.0.3.1",
+			sus("192.0.5.1", 600, 1)}, []string{"block:addr:192.0.2.1", "block:addr:192.0.3.1",
 			"block:addr:192.0.4.1"}},
 	} {
-		if got := candIDs(blockCands(tc.keys, tc.total, hosting)); !slices.Equal(got, tc.want) {
+		if got := candIDs(blockCands(tc.keys, hosting)); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -89,19 +133,19 @@ func TestBlockFact(t *testing.T) {
 	for _, b := range []int{0, 1, 4, 5, 6, 8, 10} {
 		keys = append(keys, sus(fmt.Sprintf("198.51.%d.1", b), 200, 64501), sus(fmt.Sprintf("198.51.%d.2", b), 100, 64501))
 	}
-	cs := blockCands(keys, 3000, func(int64) bool { return false })
+	cs := blockCands(keys, func(int64) bool { return false })
 	if got := candIDs(cs); !slices.Equal(got, []string{"block:net:198.51.4.0/23+198.51.6.0/24",
 		"block:net:198.51.0.0/23", "block:net:198.51.10.0/24"}) {
 		t.Fatalf("%v", got)
 	}
 	// One run of six prefixes: the text names the network only, every prefix is a part with its own figure.
-	run := blockCand{kind: "net", key: "198.51.100.1", asn: 64501, requests: 600, keys: 3}
+	run := blockCand{kind: "net", key: "198.51.100.1", asn: 64501, requests: 600, keys: 3, activeMS: 1800_000, dayMask: 0b1111}
 	for i, b := range []int{100, 102, 104, 106, 108, 110} {
 		p := idxPrefix(true, blockIdx(mustPrefix(t, fmt.Sprintf("198.51.%d.0/24", b))), 0)
 		run.prefixes = append(run.prefixes, p)
 		run.blocks = append(run.blocks, blockSusp{p, int64(50 + 10*i)})
 	}
-	f := blockFact(run, 1200, "AS64501 Example", "last 7 d")
+	f := blockFact(run, 1200, "AS64501 Example", "last 7 d", true)
 	if f.ID != "block:net:198.51.100.0/24+198.51.110.0/24" ||
 		f.Text != "Automation only, no humans, in AS64501 Example" {
 		t.Errorf("%s: %q", f.ID, f.Text)
@@ -121,13 +165,14 @@ func TestBlockFact(t *testing.T) {
 			t.Errorf("%s: %q", c.kind, got)
 		}
 	}
+	// The pace, never a share of the domain's requests.
 	if !slices.Equal(f.Detail, []string{"3 addresses, all unknown automated", "no human seen there in the last 7 d",
-		"50 % of all requests"}) || f.Figure != "600" || f.Unit != "requests from" || f.Kind != "automation" ||
+		"~1 request every 3 s on 4 days"}) || f.Figure != "600" || f.Unit != "requests from" || f.Kind != "automation" ||
 		f.Score != 750 || f.Target.Panel != "visitors" || f.Target.Filter["key"] != "198.51.100.1" {
 		t.Errorf("%+v", f)
 	}
 	one := blockFact(blockCand{kind: "addr", key: "192.0.2.1", asn: 64501, requests: 400, keys: 1}, 1000, "",
-		"last 24 h")
+		"last 24 h", false)
 	if one.Text != "Automation only, no humans, in AS64501" || one.Detail[0] != "1 address, unknown automated" ||
 		!slices.Equal(one.Parts, []insight.Part{{Label: "192.0.2.1", Figure: "400"}}) {
 		t.Errorf("%+v", one)
@@ -139,19 +184,58 @@ func TestBlockFact(t *testing.T) {
 		for i := range others {
 			keys = append(keys, blockKey{key: fmt.Sprintf("192.0.2.%d", 10+i), requests: 5, asn: 64501})
 		}
-		cs := blockCands(keys, 1000, func(int64) bool { return false })
+		cs := blockCands(keys, func(int64) bool { return false })
 		if len(cs) != 1 || cs[0].others != others {
 			t.Fatalf("%d others: %+v", others, cs)
 		}
-		if d := blockFact(cs[0], 1000, "", "last 24 h").Detail[0]; d != want {
+		if d := blockFact(cs[0], 1000, "", "last 24 h", true).Detail[0]; d != want {
 			t.Errorf("%d others: %q", others, d)
 		}
 	}
-	as := blockFact(blockCand{kind: "as", asn: 64500, requests: 1500, keys: 9}, 2000, "AS64500 Host", "last 30 d")
+	as := blockFact(blockCand{kind: "as", asn: 64500, requests: 1500, keys: 9}, 2000, "AS64500 Host", "last 30 d", true)
 	if as.ID != "block:as:64500" || as.Text != "Automation only, no humans: AS64500 Host" || as.Parts != nil ||
 		as.Target.Panel != "log" ||
 		as.Target.Filter["asn"] != "64500" || as.Target.Filter["kind"] != "request" {
 		t.Errorf("%+v", as)
+	}
+}
+
+// The pace's forms: requests a second from one a second on, else one request every so many seconds, from a minute
+// on every so many minutes; on how many days, except in the 24h view.
+func TestBlockPace(t *testing.T) {
+	// Keys taking turns, one a day: the block's days are their union, its pace over their summed time. At one a
+	// minute each they are no candidate (above); at two a second each they are one, on thirty days.
+	fast := turns(30, 20, 10)
+	cs := blockCands(fast, func(int64) bool { return false })
+	if len(cs) != 1 || bits.OnesCount64(cs[0].dayMask) != 30 || blockPace(cs[0], true) != "~2 requests a second on 30 days" {
+		t.Errorf("%+v", cs)
+	}
+	for _, tc := range []struct {
+		requests, activeMS int64
+		days               int
+		perDay             bool
+		want               string
+	}{
+		{3000, 1000_000, 1, true, "~3 requests a second on 1 day"},
+		{1200, 1000_000, 1, true, "~1 request a second on 1 day"},
+		{300, 600_000, 2, true, "~1 request every 2 s on 2 days"},
+		{300, 3000_000, 3, true, "~1 request every 10 s on 3 days"},
+		{300, 18_000_000, 1, true, "~1 request every 1 min on 1 day"},
+		{300, 90_000_000, 5, true, "~1 request every 5 min on 5 days"},
+		{300, 600_000, 1, false, "~1 request every 2 s"},
+		{300, 0, 0, true, "~300 requests a second on 1 day"}, // no span: a second at least
+	} {
+		c := blockCand{requests: tc.requests, activeMS: tc.activeMS, dayMask: 1<<tc.days - 1}
+		if got := blockPace(c, tc.perDay); got != tc.want {
+			t.Errorf("%d over %d ms: %q, want %q", tc.requests, tc.activeMS, got, tc.want)
+		}
+	}
+	// The 24h view's fact drops the days, the human line names its window.
+	f := blockFact(blockCand{kind: "addr", key: "192.0.2.1", requests: 600, keys: 1, activeMS: 600_000, dayMask: 1}, 1000,
+		"", "last 24 h", false)
+	if !slices.Equal(f.Detail, []string{"1 address, unknown automated", "no human seen there in the last 24 h",
+		"~1 request a second"}) {
+		t.Errorf("%q", f.Detail)
 	}
 }
 
@@ -165,27 +249,52 @@ func TestBlockClients(t *testing.T) {
 	}
 	one := []blockKey{key("192.0.2.1", 250, "Exabot/3.0"), key("192.0.2.2", 150, "Mozilla/5.0 (compatible; Exabot/3.0)"),
 		key("203.0.113.1", 900, "curl/8.4.0"), {key: "192.0.2.3", requests: 5, asn: 64501, ua: "zgrab/0.x"}}
-	cs := blockCands(one, 1000, func(int64) bool { return false })
+	cs := blockCands(one, func(int64) bool { return false })
 	blockClients(cs, one, clientName)
 	i := slices.IndexFunc(cs, func(c blockCand) bool { return c.id() == "block:net:192.0.2.0/24" })
-	if i < 0 || cs[i].client != "Exabot/3.0" || cs[i].clients != 1 {
+	if i < 0 || cs[i].client != "Exabot" || cs[i].clients != 1 {
 		t.Fatalf("%+v", cs)
 	}
-	if d := blockFact(cs[i], 1000, "", "last 24 h").Detail; !slices.Equal(d, []string{
-		"2 unknown automated, 1 other non-human address", "client: Exabot/3.0", "no human seen there in the last 24 h",
-		"40 % of all requests"}) {
+	if d := blockFact(cs[i], 1000, "", "last 24 h", false).Detail; !slices.Equal(d, []string{
+		"2 unknown automated, 1 other non-human address", "no human seen there in the last 24 h",
+		"~400 requests a second", "client: Exabot"}) {
 		t.Errorf("%q", d)
 	}
+	// One tool at two versions is one client, named without its version.
 	many := []blockKey{key("192.0.2.1", 200, "python-requests/2.32.3"), key("192.0.2.2", 150, "curl/8.4.0"),
-		key("192.0.2.3", 150, "Go-http-client/1.1"), key("192.0.2.4", 100, "python-requests/2.32.3")}
-	cs = blockCands(many, 1000, func(int64) bool { return false })
+		key("192.0.2.3", 150, "Go-http-client/1.1"), key("192.0.2.4", 100, "python-requests/2.31.0"),
+		key("192.0.2.5", 100, "curl/8.5.0")}
+	cs = blockCands(many, func(int64) bool { return false })
 	blockClients(cs, many, clientName)
-	if len(cs) != 1 || blockClient(cs[0]) != "client: python-requests/2.32.3 and 2 others" {
+	if len(cs) != 1 || cs[0].client != "python-requests" || blockClient(cs[0]) != "client: python-requests and 2 others" {
 		t.Fatalf("%+v", cs)
 	}
-	two := blockCand{client: "curl/8.4.0", clients: 2}
-	if got := blockClient(two); got != "client: curl/8.4.0 and 1 other" {
+	// The detail's name is valid UTF-8 first, then cut by characters: classify.Client cuts an unparsed user agent by
+	// bytes, maybe inside a character.
+	if got := detailName("!bad\xffbyte"); got != "!bad�byte" {
 		t.Errorf("%q", got)
+	}
+	if got := detailName("!" + strings.Repeat("é", 60)); got != "!"+strings.Repeat("é", 39) {
+		t.Errorf("%q", got)
+	}
+	if got := detailName(clientName("!" + strings.Repeat("é", 30))); !utf8.ValidString(got) {
+		t.Errorf("%q", got)
+	}
+	if got := blockClient(blockCand{client: "curl", clients: 2}); got != "client: curl and 1 other" {
+		t.Errorf("%q", got)
+	}
+	// No user agent is no client name to describe.
+	none := []blockKey{key("192.0.2.1", 250, ""), key("192.0.2.2", 150, "")}
+	cs = blockCands(none, func(int64) bool { return false })
+	blockClients(cs, none, clientName)
+	if len(cs) != 1 || blockClient(cs[0]) != "no user agent sent" {
+		t.Fatalf("%+v", cs)
+	}
+	for clients, want := range map[int]string{2: "no user agent sent, and 1 other client",
+		3: "no user agent sent, and 2 other clients"} {
+		if got := blockClient(blockCand{client: noUA, clients: clients}); got != want {
+			t.Errorf("%q", got)
+		}
 	}
 }
 
@@ -198,22 +307,22 @@ func TestBlockRunParts(t *testing.T) {
 		keys = append(keys, sus(fmt.Sprintf("198.51.%d.1", b), int64(b*2), 64501), sus(fmt.Sprintf("198.51.%d.2", b), 100,
 			64501))
 	}
-	cs := blockCands(keys, 1500, never)
+	cs := blockCands(keys, never)
 	if len(cs) != 1 {
 		t.Fatalf("%v", candIDs(cs))
 	}
-	f := blockFact(cs[0], 1500, "", "last 7 d")
+	f := blockFact(cs[0], 1500, "", "last 7 d", true)
 	want := []insight.Part{{Label: "198.51.100.0/22", Figure: "1212"}, {Label: "198.51.104.0/23", Figure: "618"}}
 	if !slices.Equal(f.Parts, want) || f.Figure != "1830" {
 		t.Errorf("%s %+v, want %+v", f.Figure, f.Parts, want)
 	}
 	// Two sibling /24s merge into one /23: one part with their sum.
 	sib := blockCands([]blockKey{sus("198.51.100.1", 250, 64501), sus("198.51.100.2", 150, 64501),
-		sus("198.51.101.1", 200, 64501), sus("198.51.101.2", 100, 64501)}, 1000, never)
+		sus("198.51.101.1", 200, 64501), sus("198.51.101.2", 100, 64501)}, never)
 	if len(sib) != 1 {
 		t.Fatalf("%v", candIDs(sib))
 	}
-	if got := blockFact(sib[0], 1000, "", "last 7 d").Parts; !slices.Equal(got,
+	if got := blockFact(sib[0], 1000, "", "last 7 d", true).Parts; !slices.Equal(got,
 		[]insight.Part{{Label: "198.51.100.0/23", Figure: "700"}}) {
 		t.Errorf("%+v", got)
 	}
@@ -266,7 +375,7 @@ func TestBlockHumansSince(t *testing.T) {
 		{"the address itself", []humanKey{{"203.0.113.5", 64500}},
 			[]string{"block:net:198.51.100.0/24", "block:net:198.51.102.0/24"}},
 	} {
-		if got := candIDs(blockCands(withHumans(keys(), tc.humans), 1300, hosting)); !slices.Equal(got, tc.want) {
+		if got := candIDs(blockCands(withHumans(keys(), tc.humans), hosting)); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -312,8 +421,8 @@ func TestBlockCandidateOnNoteworthy(t *testing.T) {
 		t.Errorf("parts %s", parts)
 	}
 	detail := fmt.Sprint(item["detail"])
-	if detail != "[3 addresses, all unknown automated client: no user agent no human seen there in the last 24 h "+
-		"100 % of all requests]" {
+	if detail != "[3 addresses, all unknown automated no human seen there in the last 24 h ~1 request a second "+
+		"no user agent sent]" {
 		t.Errorf("detail %s", detail)
 	}
 	target := item["target"].(map[string]any)
@@ -382,13 +491,52 @@ func TestBlockCandidateHumanToday(t *testing.T) {
 	}
 }
 
-// A quarter or a year asks for no block candidates.
+// Every range holds the same candidate for a scraper of the last closed day, its window named: a quarter and a
+// year look at the 30d view's days, the 24h view's pace names no days.
 func TestBlockCandidateRanges(t *testing.T) {
-	r := blockRig(t, 50*time.Hour)
-	for rng, want := range map[string]int{"7d": 1, "30d": 1, "90d": 0, "12mo": 0} {
-		if got := blockIDs(t, r, rng); len(got) != want {
-			t.Errorf("%s: %v", rng, got)
+	r := blockRig(t, 17*time.Hour+30*time.Minute) // 21 November, 20:00 UTC: in every range's closed part
+	for _, tc := range []struct {
+		rng, window, pace string
+		spikes            bool // the scraper's spikes stay: the candidate covers other days than they do
+	}{
+		{"24h", "last 24 h", "~1 request a second", false},
+		{"7d", "last 7 d", "~1 request a second on 1 day", false},
+		{"30d", "last 30 d", "~1 request a second on 1 day", false},
+		{"90d", "last 30 d", "~1 request a second on 1 day", true},
+		{"12mo", "last 30 d", "~1 request a second on 1 day", false},
+	} {
+		code, body := r.get(t, "noteworthy", p(feedSite, "range", tc.rng, "findings", "all"))
+		if code != 200 {
+			t.Fatal(tc.rng, code, body)
 		}
+		var got, spikes []string
+		var detail []any
+		for _, x := range body["items"].([]any) {
+			m := x.(map[string]any)
+			id := m["id"].(string)
+			if strings.HasPrefix(id, "block:") {
+				got = append(got, id)
+				detail, _ = m["detail"].([]any)
+			}
+			if strings.HasPrefix(id, "spike:") {
+				spikes = append(spikes, id)
+			}
+		}
+		// Over the range's own days the candidate takes the scraper's spikes; a quarter's spikes span other days
+		// than its candidates' 30 and stay (a year's month buckets raise none here).
+		if kept := slices.Contains(spikes, "spike:addr:198.51.100.1"); kept != tc.spikes {
+			t.Errorf("%s: spikes %v", tc.rng, spikes)
+		}
+		if !slices.Equal(got, []string{"block:net:198.51.100.0/24"}) {
+			t.Errorf("%s: %v", tc.rng, got)
+			continue
+		}
+		want := []any{"3 addresses, all unknown automated", "no human seen there in the " + tc.window, tc.pace,
+			"no user agent sent"}
+		if !slices.Equal(detail, want) {
+			t.Errorf("%s: %q, want %q", tc.rng, detail, want)
+		}
+		t.Logf("%s: %q", tc.rng, detail)
 	}
 }
 
@@ -457,6 +605,69 @@ func TestBlockCandidateWholeRange(t *testing.T) {
 	}
 }
 
+// Two block candidates of one network on one briefing line stay two rows: their texts are the same, a merged row
+// would show their parts alone, never each one's pace and client. The line's words lead the first.
+func TestBlockNeverMerged(t *testing.T) {
+	facts := []insight.Fact{
+		{ID: "block:addr:192.0.2.1", Kind: "automation", Figure: "400", Unit: "requests from",
+			Text: "Automation only, no humans, in AS64501 Example", Detail: []string{"1 address, unknown automated",
+				"~1 request every 2 s on 1 day"}, Parts: []insight.Part{{Label: "192.0.2.1", Figure: "400"}}},
+		{ID: "block:net:198.51.100.0/24", Kind: "automation", Figure: "700", Unit: "requests from",
+			Text: "Automation only, no humans, in AS64501 Example", Detail: []string{"3 addresses, all unknown automated",
+				"~3 requests a second on 2 days"}, Parts: []insight.Part{{Label: "198.51.100.0/24", Figure: "700"}}},
+		{ID: "spike:addr:203.0.113.9", Kind: "automation", Figure: "900", Unit: "requests from", Text: "203.0.113.9"},
+	}
+	items, _ := noteItems(facts, &insight.Briefing{Lines: []insight.BriefLine{{IDs: []string{"block:addr:192.0.2.1",
+		"block:net:198.51.100.0/24"}, Text: "One network's scrapers"}}}, -1)
+	if len(items) != 3 || items[0].ID != "block:addr:192.0.2.1" || items[1].ID != "block:net:198.51.100.0/24" ||
+		len(items[0].IDs) != 1 || len(items[1].IDs) != 1 || items[0].Gen == nil || items[1].Gen != nil ||
+		!slices.Equal(items[1].Detail, facts[1].Detail) || !slices.Equal(items[0].Detail, facts[0].Detail) {
+		t.Errorf("%+v", items)
+	}
+	// Beside another kind's lead the candidate keeps its own row, the lead the line's words.
+	items, _ = noteItems(facts, &insight.Briefing{Lines: []insight.BriefLine{{IDs: []string{"spike:addr:203.0.113.9",
+		"block:net:198.51.100.0/24"}, Text: "A scraper"}}}, -1)
+	if len(items) != 3 || items[0].ID != "spike:addr:203.0.113.9" || items[0].Gen == nil ||
+		items[1].ID != "block:net:198.51.100.0/24" || items[1].Gen != nil || len(items[1].IDs) != 1 {
+		t.Errorf("%+v", items)
+	}
+}
+
+// A key's active time and days read alike from raw and from the aggregates: per day its latest event less its
+// earliest, every source and audience part (a browser event in the other part included), days with a request.
+func TestBlockActiveTimeBothSources(t *testing.T) {
+	r, insert := exactRig(t)
+	const ip = "198.51.100.7"
+	insert(serverReq(at("2026-11-19T10:00:00Z"), ip, "GET /a", 200), serverReq(at("2026-11-19T10:05:00Z"), ip,
+		"GET /a", 200), serverReq(at("2026-11-20T08:00:00Z"), ip, "GET /b", 200),
+		serverReq(at("2026-11-20T09:00:30Z"), ip, "GET /b", 404),
+		store.Event{TS: at("2026-11-20T09:30:00Z"), Source: "browser", Kind: "page_view", Visitor: "v", IP: ip,
+			IPKey: ip, Path: "/a", Template: "/a", Cls: store.ClsHuman},
+		// A browser event only: active time, but no request, so no day of its own.
+		store.Event{TS: at("2026-11-21T07:00:00Z"), Source: "browser", Kind: "page_view", Visitor: "v", IP: ip,
+			IPKey: ip, Path: "/a", Template: "/a", Cls: store.ClsHuman})
+	if _, err := agg.BuildThrough(t.Context(), r.s.DB, r.end, agg.TopK); err != nil {
+		t.Fatal(err)
+	}
+	from, to := at("2026-11-19T00:00:00Z"), at("2026-11-22T00:00:00Z")
+	for _, src := range []Source{SourceRaw, SourceAgg} {
+		r.s.Source = src
+		q := blockQuery(t, r, "30d")
+		q.aud = "all"
+		got, unread, err := r.s.actorsRead(t.Context(), q, time.UnixMilli(from), time.UnixMilli(to), true)
+		if err != nil || unread != 0 {
+			t.Fatal(src, err, unread)
+		}
+		a := got[ip]
+		// 19.: 10:00 to 10:05; 20.: 08:00 to the page view at 09:30; 21.: one event, no span, no request. Days
+		// from the read's first: the 19th bit 0, the 20th bit 1.
+		if a == nil || a.activeMS != (5*time.Minute+90*time.Minute).Milliseconds() ||
+			a.dayMask != 0b11 || a.requests != 4 {
+			t.Errorf("source %d: %+v", src, a)
+		}
+	}
+}
+
 // A day of the range read as nothing (its aggregates not clean, its raw gone) gives no candidates, and says so.
 func TestBlockCandidateUnreadDay(t *testing.T) {
 	r := blockRig(t, 50*time.Hour)
@@ -468,7 +679,7 @@ func TestBlockCandidateUnreadDay(t *testing.T) {
 	}
 	q := blockQuery(t, r, "7d")
 	var facts []insight.Fact
-	set, err := r.s.blockCandidates(t.Context(), q, 450, func(f insight.Fact) { facts = append(facts, f) })
+	set, err := r.s.blockCandidates(t.Context(), q, func(f insight.Fact) { facts = append(facts, f) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +699,7 @@ func TestBlockCandidateUnreadDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	q = blockQuery(t, r, "7d")
-	if set, err := r.s.blockCandidates(t.Context(), q, 450, func(insight.Fact) {}); err != nil || len(set.cands) != 0 ||
+	if set, err := r.s.blockCandidates(t.Context(), q, func(insight.Fact) {}); err != nil || len(set.cands) != 0 ||
 		!q.unknown["blocks"] {
 		t.Errorf("addrs cut: %v %v %v", err, set.cands, q.unknown)
 	}
