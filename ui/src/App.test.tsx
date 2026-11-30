@@ -640,12 +640,36 @@ describe("dashboard on a domain with a server feed", () => {
     );
   });
 
+  it("shows a finding's detail and where it leads without hover", async () => {
+    start();
+    const nw = await screen.findByRole("region", { name: "Noteworthy" });
+    const rows = await within(nw).findAllByRole("button");
+    // Under the model's statement: the computed one, then the detail.
+    expect(rows[2].querySelector(".det")?.textContent).toBe(
+      `New probed path: GET /.env, and 1 related${SEP}212 probes of New probed path: GET /.env${SEP}71 probes of New probed path: GET /wp-login.php`,
+    );
+    expect(rows[2].querySelector(".to")).toHaveTextContent(
+      "Traffic › Probed paths",
+    );
+    // Computed text alone: the detail only, unmarked.
+    expect(rows[4].querySelector(".det")).toHaveTextContent(
+      "88.5 % of all requests, 0 in the prior 7 d",
+    );
+    expect(rows[4].querySelector(".det .gen")).toBeNull();
+    expect(rows[4].querySelector(".to")).toHaveTextContent("Log");
+    // A model line without detail: the computed statement alone.
+    expect(rows[0].querySelector(".det")).toHaveTextContent(
+      'New error: TypeError: cannot read "prefixes"',
+    );
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it("jumps from a finding to its panel or into the log", async () => {
     start();
     const nw = await screen.findByRole("region", { name: "Noteworthy" });
     const rows = await within(nw).findAllByRole("button");
     expect(rows).toHaveLength(5);
-    expect(within(nw).getByText("1 more")).toBeInTheDocument();
+    expect(within(nw).getByText("1 more finding")).toBeInTheDocument();
     // The computed text where the model wrote none.
     expect(within(nw).getByText("AS64510 Example Cloud")).not.toHaveClass(
       "gen",
@@ -653,10 +677,10 @@ describe("dashboard on a domain with a server feed", () => {
     // A line over findings that add up shows their sum, one over findings
     // that do not how many it covers; the detail names each.
     expect(rows[2]).toHaveAccessibleName(
-      "283 probes of: Scanners look for secrets and logins",
+      "283 probes of: Scanners look for secrets and logins, opens Traffic › Probed paths",
     );
     expect(rows[3]).toHaveAccessibleName(
-      "2 findings: Hacker News brought a wave of new people",
+      "2 findings: Hacker News brought a wave of new people, opens Content › Referrers",
     );
     expect(rows[3].querySelector("b")).toHaveTextContent("2");
     fireEvent.mouseMove(rows[3], { clientX: 10, clientY: 10 });
@@ -4220,7 +4244,7 @@ describe("the watch", () => {
     const lines = await within(nw).findAllByRole("button");
     expect(lines[0]).toHaveAttribute(
       "aria-label",
-      "4 addresses loaded: New script host: cdn.evil.example",
+      "4 addresses loaded: New script host: cdn.evil.example, opens Content › Script hosts",
     );
     const s = await screen.findByRole("region", { name: "Script hosts" });
     await within(s).findByText("cdn.evil.example");

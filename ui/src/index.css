@@ -979,13 +979,16 @@ table.t tbody tr.sel {
   width: 100%;
   cursor: pointer;
   display: grid;
-  grid-template-columns: 84px 84px 1fr 18px;
+  grid-template-columns: 76px 112px minmax(0, 1fr) 190px 18px;
   align-items: baseline;
-  gap: 10px;
-  padding: 11px 14px 11px 16px;
+  gap: 12px;
+  padding: 12px 16px;
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.028);
   box-shadow: inset 3px 0 0 var(--c);
+  @media (max-width: 1099px) {
+    grid-template-columns: 76px 104px minmax(0, 1fr) 18px;
+  }
 }
 .nw li button:hover,
 .nw li button:focus-visible {
@@ -1005,8 +1008,8 @@ table.t tbody tr.sel {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Two lines, not one: beside Who-is-asking the text got ~250 px and lost
-   half of most lines. */
+/* Two lines, not one: in a narrow column the text lost half of most
+   lines (beside Who-is-asking it got ~250 px). */
 .nw .say {
   font-size: 14.5px;
   line-height: 1.35;
@@ -1016,6 +1019,25 @@ table.t tbody tr.sel {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
+}
+.nw .det {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--color-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nw .to {
+  font-size: 12.5px;
+  color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  @media (max-width: 1099px) {
+    display: none;
+  }
 }
 .nw em {
   font-style: normal;
