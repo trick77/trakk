@@ -70,7 +70,9 @@ const briefPrompt = `You brief the owner of a website about its traffic. The dat
 	`their id, only ids from the findings list; findings of one kind that are clearly one thing (one operator, ` +
 	`one cause) go into one line that lists all of their ids, however many; a finding of another kind gets a line ` +
 	`of its own. For each line write one statement of about fifteen words ` +
-	`saying what it means. Also write a headline of about fourteen words for the whole period.`
+	`saying what it means. Also write a headline of about fourteen words for the whole period. A finding whose ` +
+	`text starts with Block candidate is a suggestion computed from the data: its line says why blocking it may ` +
+	`be worth it and never names an address, a network or a prefix.`
 
 func (s *Service) brief(ctx context.Context, in insight.BriefingInput) error {
 	figures := make([]map[string]string, 0, len(in.Tiles))

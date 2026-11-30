@@ -66,4 +66,15 @@ type actor struct {
 	browser                 bool
 	// human: an event of the key is stamped human (a beacon is at once); its pending events are then a person's.
 	human bool
+	// other: an event of the key carries a class other than unknown (a raw piece's every event; an aggregate day's
+	// latest event per part only, so a class the key left within a part of that day is missed).
+	other bool
+}
+
+// humanKey is an address key a person used, and its network.
+//
+// Table: event
+type humanKey struct {
+	key string
+	asn int64
 }

@@ -42,10 +42,12 @@ func factsDigest(t *testing.T, r *rig, model *fakeModel, sites ...string) (strin
 // The alert rules' thresholds never touch the dashboard: Noteworthy's facts, as the model is given them, and their
 // hash (the briefing cache's key) stay byte for byte what they were before the thresholds became a parameter. The
 // digests were recorded on the code before it, the watch's once its findings were the script hosts alone, the sites'
-// again once the simulated history gained an AI vendor's bots (the same facts, their figures moved).
+// again once the simulated history gained an AI vendor's bots (the same facts, their figures moved), and once
+// Noteworthy gained block candidates (the walker's address, block:addr:203.0.113.5; its detail reworded once,
+// "1 address, unknown automated").
 func TestFactsPinned(t *testing.T) {
 	got, n := factsDigest(t, sharedRig(t, nil), &fakeModel{}, feedSite, plainSite)
-	if want := "c6f6c72dc51bc079e3662f6953eb13d8e6337e52d6a5b90317a84b0777672b5c"; got != want || n != 5 {
+	if want := "52563eea8a303967d7ab3c6184214c7560325a00690252c1fa0adf812eef3315"; got != want || n != 5 {
 		t.Errorf("sites: %d inputs, digest %s, want 5, %s", n, got, want)
 	}
 	calls := mcpCalls()
