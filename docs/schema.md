@@ -283,6 +283,7 @@ Go types:
 - `classify.actorKey` (internal/classify): actorKey is one actor-day of a site: a pass's unit of work, and what an rDNS answer still pending marks.
 - `classify.uaDay` (internal/classify): uaDay is one user agent's part of an actor's day, sums over its events: the pass weighs every client of a shared address on its own.
 - `dash.actor` (internal/dash): actor is one address key's events summed over a range.
+- `dash.humanKey` (internal/dash): humanKey is an address key a person used, and its network.
 - `store.Event` (internal/store): Event is one row the batch writer inserts: a browser event or a server request.
 - `store.SvcGroup` (internal/store): SvcGroup is a site-day's events of one address, client, class and name (event.svc): what the naming reads and renames (SetActorClass, NameSvcDay).
 

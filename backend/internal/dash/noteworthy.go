@@ -393,8 +393,17 @@ func (s *Server) findings(ctx context.Context, q *query, tiles []tile, th Thresh
 		}); err != nil {
 			return nil, un, err
 		}
-		if err := s.spikes(ctx, q, th, add); err != nil {
+		total, err := s.spikes(ctx, q, th, add)
+		if err != nil {
 			return nil, un, err
+		}
+		// Block candidates are Noteworthy's suggestions, no alert's; a spike they name is theirs.
+		if !q.alerts {
+			set, err := s.blockCandidates(ctx, q, total, add)
+			if err != nil {
+				return nil, un, err
+			}
+			facts = dropCoveredSpikes(facts, set)
 		}
 	}
 	// The watch's new script hosts. Whole state, not the closed part: the open days' are provisional, there to be
@@ -502,16 +511,17 @@ func (s *Server) newKeysOf(ctx context.Context, q *query, dim string, minValue i
 
 // spikes finds one address or one network taking a large and grown share of the requests. A network's requests
 // are its networks list's server rows (b); one collapsed into a day's Other row counts as nothing that day, and one
-// that may sit in a prior day's Other is no spike: its growth is not known.
-func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(insight.Fact)) error {
+// that may sit in a prior day's Other is no spike: its growth is not known. It returns the closed range's server
+// requests.
+func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(insight.Fact)) (int64, error) {
 	pl, err := s.planOf(ctx, q)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	gaps := pl.gaps
 	total, err := s.requestsIn(ctx, q, closedPart(q.p.win), !q.p.agg)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	nets := func(w window, short bool, _ map[string]bool) (map[string]int64, *otherSums, error) {
 		sc := scan{dimSpec: dimSpec{where: "source = 'server'", key: "CAST(asn AS TEXT)", a: "COUNT(*)", b: "0"},
@@ -537,7 +547,7 @@ func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(i
 	}{{"spike:addr:", addrs, th.SpikeAddr}, {"spike:net:", nets, th.SpikeNet}} {
 		cur, _, err := sp.sums(closedPart(q.p.win), !q.p.agg, nil)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		spiking := map[string]bool{}
 		for k, n := range cur {
@@ -550,11 +560,11 @@ func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(i
 		}
 		prev, prevOther, err := sp.sums(*q.p.prevWin, !q.p.prevAgg, spiking)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if pl.gaps > gaps { // a share or a growth over a gap is not known
 			q.unknownPart("spikes")
-			return nil
+			return total, nil
 		}
 		for k := range spiking {
 			n, was := cur[k], prev[k]
@@ -583,7 +593,7 @@ func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(i
 				Value: float64(n), Share: float64(n) / float64(max(total, 1)), Growth: growth})
 		}
 	}
-	return nil
+	return total, nil
 }
 
 // spikeTop is the rows of an aggregate day an address spike is looked for in: an address with a quarter of a span's

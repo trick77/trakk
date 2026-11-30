@@ -37,10 +37,19 @@ import (
 // day without rows in the audience's parts counted no session: age retention takes a day's per-address rows with
 // its raw, its other rows stay.
 func (s *Server) actors(ctx context.Context, q *query, from, to time.Time) (map[string]*actor, error) {
+	out, _, err := s.actorsRead(ctx, q, from, to)
+	return out, err
+}
+
+// actorsRead is actors, and the pieces it read nothing of although their day has an agg_day row (it held events):
+// no clean aggregates and the raw gone, a rebuild under way while read and the raw gone, raw cut off its grain. A
+// piece of a day without a row (nothing there) or of the future is read.
+func (s *Server) actorsRead(ctx context.Context, q *query, from, to time.Time) (map[string]*actor, int, error) {
 	pl, err := s.planOf(ctx, q)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
+	unread := 0
 	out := map[string]*actor{}
 	// A hash per (key, session) seen: a few bytes each, not the strings.
 	sessions := map[uint64]struct{}{}
@@ -83,13 +92,18 @@ func (s *Server) actors(ctx context.Context, q *query, from, to time.Time) (map[
 			}, raw)
 		}
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if wasAgg && held || wasRaw {
 			counted, prevAgg = pc[1], wasAgg
 		}
+		if !wasAgg && !wasRaw && pc[0].Before(pl.now) {
+			if _, ok := pl.days[ms(pc[0])/dayMS]; ok {
+				unread++
+			}
+		}
 	}
-	return out, nil
+	return out, unread, nil
 }
 
 // carriedOn is the sessions a day's stored rows carry from the day before, per address key (key's alone, or every
@@ -148,7 +162,7 @@ func (s *Server) actorPiece(ctx context.Context, q *query, from, to time.Time, s
 	rows, err := s.query(ctx, `SELECT ip_key,
 		SUM(kind = 'page_view'), SUM(source = 'server'), SUM(source = 'server' AND status >= 400),
 		SUM(source = 'browser' AND `+eventKinds+`), MAX(ts), ua, asn, country, cls,
-		SUM(source = 'browser') > 0, SUM(cls = 1) > 0
+		SUM(source = 'browser') > 0, SUM(cls = 1) > 0, SUM(cls != `+strconv.Itoa(store.ClsUnknown)+`) > 0
 		FROM event WHERE site_id = ? AND ts >= ? AND ts < ? AND `+audWhere(q.aud)+` GROUP BY ip_key`,
 		q.site.ID, ms(from), ms(to))
 	if err != nil {
@@ -158,7 +172,7 @@ func (s *Server) actorPiece(ctx context.Context, q *query, from, to time.Time, s
 	for rows.Next() {
 		var a actor
 		if err := rows.Scan(&a.key, &a.views, &a.requests, &a.refused, &a.events, &a.last, &a.ua,
-			&a.asn, &a.country, &a.cls, &a.browser, &a.human); err != nil {
+			&a.asn, &a.country, &a.cls, &a.browser, &a.human, &a.other); err != nil {
 			return err
 		}
 		actorOf(out, a.key).add(&a)
@@ -176,6 +190,7 @@ func (g *actor) add(a *actor) {
 	g.visits += a.visits
 	g.browser = g.browser || a.browser
 	g.human = g.human || a.human
+	g.other = g.other || a.other
 	if g.first == 0 || (a.first != 0 && a.first < g.first) {
 		g.first = a.first
 	}
@@ -233,6 +248,7 @@ func dayActor(parts []addrRow, stitch bool) *actor {
 		}
 		a.browser = a.browser || r.browser
 		a.human = a.human || r.human
+		a.other = a.other || r.cls != store.ClsUnknown
 		if a.first == 0 || r.first < a.first {
 			a.first = r.first
 		}
