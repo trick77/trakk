@@ -773,6 +773,11 @@ describe("dashboard on a domain with a server feed", () => {
         el.firstChild?.textContent === "198.51.100.0/23",
     );
     expect(chip).toHaveAttribute("data-full", "198.51.100.0/23");
+    // Only the label selects: the figure sits beside it, outside it.
+    const lbl = chip.querySelector(".chip-lbl");
+    expect(lbl?.textContent).toBe("198.51.100.0/23");
+    expect(lbl?.querySelector("i")).toBeNull();
+    expect(chip.querySelector(":scope > i")).toHaveTextContent("1620");
     const row = chip.closest<HTMLElement>('[role="button"]');
     // Not a <button>: its text can be selected and copied.
     expect(row).not.toBeNull();
@@ -845,6 +850,26 @@ describe("dashboard on a domain with a server feed", () => {
     const w = copy(whole);
     expect(w.kept).toBe(false);
     expect(w.setData).toHaveBeenCalledWith("text/plain", "198.51.100.0/23");
+    // Firefox's drag: a range per label, split at each figure. jsdom keeps
+    // one range per selection, so the selection is a stand-in.
+    const pieces = [chips[1], chips[0]].map((c) => {
+      const r = document.createRange();
+      r.selectNodeContents(c.querySelector(".chip-lbl")!);
+      return r;
+    });
+    const split = vi.spyOn(window, "getSelection").mockReturnValue({
+      isCollapsed: false,
+      rangeCount: pieces.length,
+      getRangeAt: (i: number) => pieces[i],
+    } as unknown as Selection);
+    const setData = vi.fn();
+    const kept = fireEvent.copy(chips[0], { clipboardData: { setData } });
+    split.mockRestore();
+    expect(kept).toBe(false);
+    expect(setData).toHaveBeenCalledWith(
+      "text/plain",
+      "GET /.env\nGET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php",
+    );
     // No chip touched: the browser's own copy.
     const say = row.querySelector<HTMLElement>(".say")!;
     const plain = document.createRange();
