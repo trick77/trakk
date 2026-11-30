@@ -3,7 +3,7 @@ import type { ListRow, Watch } from "./api";
 import { ms, num, pct } from "./format";
 import type { Loaded } from "./hooks";
 import { type Col, TopList, changeCol } from "./lists";
-import { AllClasses, SectionHead, useDash } from "./ui";
+import { AllClasses, AllTrafficCards, SectionHead, useDash } from "./ui";
 import { ScriptHosts } from "./Watch";
 
 // A site's calls: server requests but 404s and refusals without a route, per endpoint (route and
@@ -84,10 +84,12 @@ export function Endpoints() {
   const head = <span>every class of client</span>;
   return (
     <AllClasses>
-      <EndpointsPanel head={head} />
-      <div className="mt-3">
-        <FailuresPanel head={head} />
-      </div>
+      <AllTrafficCards>
+        <EndpointsPanel head={head} />
+        <div className="mt-3">
+          <FailuresPanel head={head} />
+        </div>
+      </AllTrafficCards>
     </AllClasses>
   );
 }

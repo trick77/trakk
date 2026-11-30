@@ -442,8 +442,7 @@ body:has(.gate) {
   top: calc(100% + 6px);
   left: 0;
   z-index: 30;
-  width: 340px;
-  max-width: calc(100vw - 32px);
+  width: min(340px, calc(100vw - 32px));
   background: var(--color-elevated);
   border: 1px solid var(--color-elevated-border);
   border-radius: 8px;
@@ -455,9 +454,14 @@ body:has(.gate) {
   white-space: normal;
   cursor: auto;
 }
+/* Focus, not only focus-visible: a tap on touch focuses the label. */
 .from:hover > .from-tip,
-.from:focus-visible > .from-tip {
+.from:focus > .from-tip {
   display: block;
+}
+.from.flip > .from-tip {
+  left: auto;
+  right: 0;
 }
 .from-tip > span {
   display: block;
@@ -534,6 +538,13 @@ body:has(.gate) {
   border-radius: 99px;
   padding: 1px 10px;
   border: 1px solid;
+}
+/* A card in an audience frame that shows every class anyway. */
+.frame-chip.all {
+  border-style: dashed;
+  border-color: var(--color-other);
+  color: var(--color-muted);
+  white-space: nowrap;
 }
 .frame-chip[data-aud="humans"] {
   color: var(--color-s1);
@@ -1008,16 +1019,16 @@ table.t tbody tr.sel {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Two lines, not one: in a narrow column the text lost half of most
-   lines (beside Who-is-asking it got ~250 px). */
+/* Three lines: a 140-character model line needs them at 1100-1200 px, two
+   cut it (one lost half of most lines in a narrow column). */
 .nw .say {
   font-size: 14.5px;
   line-height: 1.35;
   color: var(--color-ink-dim);
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
 }
 .nw .det {

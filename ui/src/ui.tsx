@@ -127,26 +127,43 @@ export function AudienceFrame({
   children: ReactNode;
 }) {
   return (
-    <section
-      className={plain ? undefined : "frame"}
-      data-aud={plain ? undefined : aud}
-    >
-      {!plain && (
-        <div className="frame-head">
-          <span className="eyebrow">Audience</span>
-          <Seg
-            label={label}
-            options={AUDIENCES.map((a) => ({ key: a, label: AUD_LABEL[a] }))}
-            value={aud}
-            onChange={onAud}
-          />
-          <span>
-            This frame shows <b>{AUD_SAY[aud]}</b>
-          </span>
-        </div>
-      )}
-      {children}
-    </section>
+    <FrameAud.Provider value={plain ? null : aud}>
+      <section
+        className={plain ? undefined : "frame"}
+        data-aud={plain ? undefined : aud}
+      >
+        {!plain && (
+          <div className="frame-head">
+            <span className="eyebrow">Audience</span>
+            <Seg
+              label={label}
+              options={AUDIENCES.map((a) => ({ key: a, label: AUD_LABEL[a] }))}
+              value={aud}
+              onChange={onAud}
+            />
+            <span>
+              This frame shows <b>{AUD_SAY[aud]}</b>
+            </span>
+          </div>
+        )}
+        {children}
+      </section>
+    </FrameAud.Provider>
+  );
+}
+
+// The switch's value inside an audience frame (null outside one): a card
+// there that shows every class says so (CardHead's allTraffic). Not the
+// scope's aud, which AllClasses sets to "all".
+const FrameAud = createContext<Audience | null>(null);
+
+// Cards whose head says they show every class, for heads drawn elsewhere
+// (a TopList's).
+const AllTrafficCard = createContext(false);
+
+export function AllTrafficCards({ children }: { children: ReactNode }) {
+  return (
+    <AllTrafficCard.Provider value={true}>{children}</AllTrafficCard.Provider>
   );
 }
 
@@ -161,14 +178,17 @@ export function AllTrafficFrame({
   plain?: boolean;
   children: ReactNode;
 }) {
+  const { feed } = useDash();
   return (
     <section className={plain ? undefined : "frame all"}>
       {!plain && (
         <div className="frame-head">
           <span className="eyebrow">All traffic</span>
           <span className="text-muted">
-            Everything the site and the server saw. The audience switch does not
-            apply here.
+            {feed
+              ? "Everything the site and the server saw."
+              : "Everything the site saw."}{" "}
+            The audience switch does not apply here.
           </span>
           {aud !== "all" && (
             <span className="frame-chip" data-aud={aud}>
@@ -329,13 +349,26 @@ function SourceIcon({ of }: { of: Source }) {
 }
 
 // The sources a panel's data comes from, shown only on a domain with both;
-// hover or focus says what each one sees.
+// hover or focus (a tap, on touch) says what each one sees.
 export function Sources({ of }: { of: Source[] }) {
   const { both } = useDash();
   const id = useId();
+  // Opens to the left where opening to the right would leave the window.
+  const [flip, setFlip] = useState(false);
   if (!both) return null;
+  const measure = (e: { currentTarget: HTMLElement }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const w = Math.min(340, window.innerWidth - 32);
+    setFlip(r.left + w > window.innerWidth - 8);
+  };
   return (
-    <span className="from" tabIndex={0} aria-describedby={id}>
+    <span
+      className={`from ${flip ? "flip" : ""}`}
+      tabIndex={0}
+      aria-describedby={id}
+      onMouseEnter={measure}
+      onFocus={measure}
+    >
       {of.map((s, i) => (
         <Fragment key={s}>
           {i > 0 && <span aria-hidden="true">+</span>}
@@ -358,16 +391,31 @@ export function CardHead({
   title,
   sources,
   right,
+  allTraffic,
   children,
 }: {
   title: ReactNode;
   sources?: ("browser" | "server")[];
   right?: ReactNode;
+  // Every class whatever the switch says: under one set to Humans or Bots,
+  // a chip says so.
+  allTraffic?: boolean;
   children?: ReactNode;
 }) {
+  const frameAud = useContext(FrameAud);
+  const all = useContext(AllTrafficCard);
+  const chip = (allTraffic ?? all) && frameAud != null && frameAud !== "all";
   return (
     <div className="mb-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
       <h3 className="m-0 text-[15px] font-medium">{title}</h3>
+      {chip && (
+        <span
+          className="frame-chip all"
+          title="This card shows every class, whatever the audience switch says."
+        >
+          all traffic
+        </span>
+      )}
       {sources && <Sources of={sources} />}
       {children}
       {right && (
