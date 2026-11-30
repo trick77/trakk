@@ -683,11 +683,13 @@ describe("dashboard on a domain with a server feed", () => {
       "Traffic › Probed paths",
     );
     // Computed text alone: the detail only, unmarked.
-    expect(rows[4].querySelector(".det")).toHaveTextContent(
-      "88.5 % of all requests, 0 in the prior 7 d",
+    expect(rows[4].querySelector(".det")?.textContent).toBe(
+      `3 addresses, all unknown automated${SEP}no human seen there in the last 7 d${SEP}88.5 % of all requests`,
     );
     expect(rows[4].querySelector(".det .gen")).toBeNull();
-    expect(rows[4].querySelector(".to")).toHaveTextContent("Log");
+    expect(rows[4].querySelector(".to")).toHaveTextContent(
+      "Visitors › By address",
+    );
     // A model line without detail: the computed statement alone.
     expect(rows[0].querySelector(".det")).toHaveTextContent(
       'New error: TypeError: cannot read "prefixes"',
@@ -702,9 +704,11 @@ describe("dashboard on a domain with a server feed", () => {
     expect(rows).toHaveLength(5);
     expect(within(nw).getByText("1 more finding")).toBeInTheDocument();
     // The computed text where the model wrote none.
-    expect(within(nw).getByText("AS64510 Example Cloud")).not.toHaveClass(
-      "gen",
-    );
+    expect(
+      within(nw).getByText(
+        "Block candidate: 198.51.100.0/23, 198.51.102.0/24 (AS64510 Example Cloud)",
+      ),
+    ).not.toHaveClass("gen");
     // A line over findings that add up shows their sum, one over findings
     // that do not how many it covers; the detail names each.
     expect(rows[2]).toHaveAccessibleName(
@@ -735,25 +739,41 @@ describe("dashboard on a domain with a server feed", () => {
     fireEvent.mouseLeave(rows[4]);
     fireEvent.mouseMove(rows[1], { clientX: 10, clientY: 10 });
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "88.4 % of all requests",
+      "6.2 % of all requests",
     );
     fireEvent.mouseLeave(rows[1]);
-    fireEvent.click(rows[1]);
+    // An address finding opens that visitor's detail.
+    fireEvent.click(rows[4]);
     const detail = await screen.findByRole("region", { name: "Visitor" });
     expect(
       await within(detail).findByText("Scraping attempt"),
     ).toBeInTheDocument();
     // A network spike opens the log on that network's requests.
-    fireEvent.click(rows[4]);
+    fireEvent.click(rows[1]);
     await waitFor(() =>
       expect(window.location.pathname).toBe("/dashboard/log"),
     );
     const q = new URLSearchParams(window.location.search);
-    expect([q.get("asn"), q.get("kind")]).toEqual(["64510", "request"]);
+    expect([q.get("asn"), q.get("kind")]).toEqual(["64507", "request"]);
     const log = await screen.findByRole("region", { name: "Log" });
-    expect(within(log).getByText(/Network AS64510/)).toBeInTheDocument();
+    expect(within(log).getByText(/Network AS64507/)).toBeInTheDocument();
     await waitFor(() =>
-      expect(lastCall("/api/dash/log").get("asn")).toBe("64510"),
+      expect(lastCall("/api/dash/log").get("asn")).toBe("64507"),
+    );
+  });
+
+  it("shows a block candidate with selectable prefixes", async () => {
+    start();
+    const nw = await screen.findByRole("region", { name: "Noteworthy" });
+    const say = await within(nw).findByText(
+      /^Block candidate: 198\.51\.100\.0\/23, 198\.51\.102\.0\/24/,
+    );
+    const row = say.closest<HTMLElement>('[role="button"]');
+    // Not a <button>: its text can be selected and copied.
+    expect(row).not.toBeNull();
+    expect(row?.tagName).not.toBe("BUTTON");
+    expect(row?.querySelector(".det")).toHaveTextContent(
+      "no human seen there in the last 7 d",
     );
   });
 
