@@ -1273,18 +1273,24 @@ describe("dashboard on a domain with a server feed", () => {
     const vrow = within(v).getByRole("button", { name: /^203\.0\.113\.42/ });
     expect(vrow).toHaveAttribute("aria-pressed", "false");
     // A mouse click that moved past 4 px since its press ended a drag; one
-    // that stayed put, a key's or a script's acts.
-    const mouse = { isTrusted: true, detail: 1 };
+    // that stayed put, a tap, a key's or a script's acts.
+    const mouse = { isTrusted: true, detail: 1, pointerType: "mouse" };
     expect(isDragClick({ ...mouse, dx: 5, dy: 0 })).toBe(true);
     expect(isDragClick({ ...mouse, dx: 3, dy: 3 })).toBe(true);
+    expect(isDragClick({ ...mouse, dx: 10, dy: 0 })).toBe(true);
     expect(isDragClick({ ...mouse, dx: 0, dy: 0 })).toBe(false);
     expect(isDragClick({ ...mouse, dx: 2, dy: -3 })).toBe(false);
-    // A double or triple click selects a word or a line.
+    // A touch tap drifts and still clicks: its distance never counts.
+    const touch = { ...mouse, pointerType: "touch" };
+    expect(isDragClick({ ...touch, dx: 10, dy: 0 })).toBe(false);
+    expect(isDragClick({ ...touch, dx: 8, dy: 12 })).toBe(false);
+    // A double or triple click selects a word or a line; a quick second
+    // tap only closes the row.
     expect(isDragClick({ ...mouse, detail: 2, dx: 0, dy: 0 })).toBe(true);
-    expect(isDragClick({ isTrusted: true, detail: 0, dx: 9, dy: 9 })).toBe(
-      false,
-    );
-    expect(isDragClick({ isTrusted: false, detail: 1, dx: 9, dy: 9 })).toBe(
+    expect(isDragClick({ ...touch, detail: 2, dx: 0, dy: 0 })).toBe(false);
+    expect(isDragClick({ ...touch, detail: 0, dx: 0, dy: 0 })).toBe(false);
+    expect(isDragClick({ ...mouse, detail: 0, dx: 9, dy: 9 })).toBe(false);
+    expect(isDragClick({ ...mouse, isTrusted: false, dx: 9, dy: 9 })).toBe(
       false,
     );
     // A click without movement opens the row.

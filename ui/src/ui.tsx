@@ -3,7 +3,6 @@
 import {
   type CSSProperties,
   type KeyboardEvent,
-  type MouseEvent,
   type ReactNode,
   Fragment,
   createContext,
@@ -241,27 +240,33 @@ export function Panel({
 // Where the primary button last went down: a click that ends away from it
 // ended a drag. Not the live selection: a press inside a selection
 // collapses it only after the click, which then read as a selection's.
-let down = { x: 0, y: 0 };
+let down = { x: 0, y: 0, pointerType: "" };
 if (typeof document !== "undefined") {
   document.addEventListener(
     "pointerdown",
     (e) => {
-      if (e.button === 0) down = { x: e.clientX, y: e.clientY };
+      if (e.button === 0)
+        down = { x: e.clientX, y: e.clientY, pointerType: e.pointerType };
     },
     { capture: true },
   );
 }
 
-// A mouse click that ended a text selection: a drag (more than 4 px) or a
-// double or triple click (word, line). A synthetic click (a key's, through
-// click()) always acts. Accepted: a double click's first click acts.
+// A click that ended a text selection: a double or triple click (word,
+// line), or a drag (more than 4 px). A touch click always acts: a tap
+// drifts 8-15 px and still clicks, and a quick second tap (closing a row)
+// reports detail 2 where there is no double-tap zoom, yet rarely selects.
+// A synthetic click (a key's, through click()) always acts. Accepted: a
+// double click's first click acts.
 export function isDragClick(c: {
   isTrusted: boolean;
   detail: number;
   dx: number;
   dy: number;
+  pointerType: string;
 }): boolean {
   if (!c.isTrusted || c.detail <= 0) return false;
+  if (c.pointerType === "touch") return false;
   return c.detail >= 2 || Math.hypot(c.dx, c.dy) > 4;
 }
 
@@ -278,6 +283,7 @@ export function guarded(fn: () => void) {
       detail: e.detail,
       dx: e.clientX - down.x,
       dy: e.clientY - down.y,
+      pointerType: down.pointerType,
     });
     if (!drag) fn();
   };
@@ -295,8 +301,6 @@ export function Clickable({
   className,
   style,
   title,
-  onMouseMove,
-  onMouseLeave,
   "aria-label": ariaLabel,
   "aria-pressed": ariaPressed,
 }: {
@@ -306,8 +310,6 @@ export function Clickable({
   className?: string;
   style?: CSSProperties;
   title?: string;
-  onMouseMove?: (e: MouseEvent<HTMLElement>) => void;
-  onMouseLeave?: (e: MouseEvent<HTMLElement>) => void;
   "aria-label"?: string;
   "aria-pressed"?: boolean;
 }) {
@@ -348,8 +350,6 @@ export function Clickable({
       onBlur={() => {
         space.current = false;
       }}
-      onMouseMove={onMouseMove}
-      onMouseLeave={onMouseLeave}
     >
       {children}
     </Tag>
