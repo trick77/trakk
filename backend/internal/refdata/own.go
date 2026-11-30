@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"net/netip"
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/trick77/trakk/backend/internal/apix"
 )
 
 // The operator's own probes (conf/probes.json): an uptime monitor of their own that no list carries. A probe is
@@ -47,13 +48,8 @@ func LoadOwn(path string) ([]*Provider, error) {
 // the match takes both.
 func ParseOwn(b []byte) ([]*Provider, error) {
 	var f ownFile
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&f); err != nil {
+	if err := apix.DecodeStrict(b, &f); err != nil {
 		return nil, fmt.Errorf("probes file: %w", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("probes file: more than one JSON value")
 	}
 	if dup := duplicateKey(b); dup != "" {
 		return nil, fmt.Errorf("probes file: probe %q listed twice", dup)
@@ -62,9 +58,7 @@ func ParseOwn(b []byte) ([]*Provider, error) {
 	var own []*Provider
 	for _, name := range slices.Sorted(maps.Keys(f.Services)) {
 		var e ownEntry
-		d := json.NewDecoder(bytes.NewReader(f.Services[name]))
-		d.DisallowUnknownFields()
-		if err := d.Decode(&e); err != nil {
+		if err := apix.DecodeStrict(f.Services[name], &e); err != nil {
 			errs = append(errs, fmt.Errorf("probe %q: %w", name, err))
 			continue
 		}

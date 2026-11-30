@@ -923,7 +923,7 @@ func TestSpan(t *testing.T) {
 			t.Errorf("span(%v) = %q", d, got)
 		}
 	}
-	if m := median([]float64{3, 1, 2, 10}); m != 2.5 {
+	if m := dash.Median([]float64{3, 1, 2, 10}); m != 2.5 {
 		t.Errorf("median %v", fmt.Sprint(m))
 	}
 }

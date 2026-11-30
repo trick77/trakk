@@ -56,37 +56,33 @@ func (t *PrefixTable) Build() {
 		if len(l.keys) == 0 {
 			continue
 		}
-		idx := sortedIndex(len(l.keys), func(a, b int) int { return cmpU32(l.keys[a], l.keys[b]) })
-		keys, vals := make([]uint32, 0, len(idx)), make([]int32, 0, len(idx))
-		for _, i := range idx {
-			if n := len(keys); n > 0 && keys[n-1] == l.keys[i] {
-				vals[n-1] = l.vals[i]
-				continue
-			}
-			keys, vals = append(keys, l.keys[i]), append(vals, l.vals[i])
-		}
-		l.keys, l.vals = keys, vals
+		l.keys, l.vals = dedupe(l.keys, l.vals, cmpU32)
 		t.lens4 = append(t.lens4, bits)
-		t.length += len(keys)
+		t.length += len(l.keys)
 	}
 	for bits := 128; bits >= 0; bits-- {
 		l := &t.v6[bits]
 		if len(l.keys) == 0 {
 			continue
 		}
-		idx := sortedIndex(len(l.keys), func(a, b int) int { return cmp128(l.keys[a], l.keys[b]) })
-		keys, vals := make([]u128, 0, len(idx)), make([]int32, 0, len(idx))
-		for _, i := range idx {
-			if n := len(keys); n > 0 && keys[n-1] == l.keys[i] {
-				vals[n-1] = l.vals[i]
-				continue
-			}
-			keys, vals = append(keys, l.keys[i]), append(vals, l.vals[i])
-		}
-		l.keys, l.vals = keys, vals
+		l.keys, l.vals = dedupe(l.keys, l.vals, cmp128)
 		t.lens6 = append(t.lens6, bits)
-		t.length += len(keys)
+		t.length += len(l.keys)
 	}
+}
+
+// dedupe sorts one level's keys by cmp, carrying vals along, and keeps the last value inserted for a key.
+func dedupe[K comparable](keys []K, vals []int32, cmp func(a, b K) int) ([]K, []int32) {
+	idx := sortedIndex(len(keys), func(a, b int) int { return cmp(keys[a], keys[b]) })
+	outK, outV := make([]K, 0, len(idx)), make([]int32, 0, len(idx))
+	for _, i := range idx {
+		if n := len(outK); n > 0 && outK[n-1] == keys[i] {
+			outV[n-1] = vals[i]
+			continue
+		}
+		outK, outV = append(outK, keys[i]), append(outV, vals[i])
+	}
+	return outK, outV
 }
 
 // sortedIndex is 0..n-1 stably sorted by cmp, so the last insert of equal keys stays last.

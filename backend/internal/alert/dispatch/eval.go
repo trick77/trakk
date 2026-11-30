@@ -542,7 +542,7 @@ func (v *Eval) level(ctx context.Context, now time.Time, r alert.Rule, site *sit
 				Text: alert.Line(fmt.Sprintf("%s: no comparison, fewer than %d days with figures before", l.label,
 					minComparison), 200)}), true, nil
 		}
-		usual := median(vals)
+		usual := dash.Median(vals)
 		holds = holds && (p.HasMin || p.HasMax || usual >= p.Floor) &&
 			(!p.HasFactor || cur.Value >= p.Factor*usual) && (!p.HasDrop || cur.Value <= usual*(1-p.Drop/100))
 		detail = append(detail, fmt.Sprintf("Usually %s%s (median of %d days)", figure(usual), unitText(l.unit), len(vals)))
@@ -565,16 +565,6 @@ func (v *Eval) level(ctx context.Context, now time.Time, r alert.Rule, site *sit
 	return []alert.Occurrence{{Text: fmt.Sprintf("%s over the last %s: %s%s", l.label, span(p.Window),
 		figure(value), unitText(l.unit)), Detail: alert.Line(strings.Join(detail, "; "), 300), Figure: &value, Unit: l.unit,
 		Target: &target}}, true, nil
-}
-
-func median(xs []float64) float64 {
-	s := slices.Clone(xs)
-	slices.Sort(s)
-	m := len(s) / 2
-	if len(s)%2 == 1 {
-		return s[m]
-	}
-	return (s[m-1] + s[m]) / 2
 }
 
 // span says a duration in words: 2 h, 45 min, 1 h 30 min.

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/trick77/trakk/backend/internal/apix"
 )
 
 // Line is s on one line of at most n runes: whitespace runs one space, control and invisible format characters out
@@ -44,16 +46,7 @@ func Clip(s string, n int) string {
 
 // ClipKey cuts a key (raw: it is the alert's identity and the dashboard's filter) to at most n bytes on a rune
 // boundary, deterministically, so the same key always clips alike.
-func ClipKey(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	cut := n
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
-}
+func ClipKey(s string, n int) string { return apix.Clip(s, n) }
 
 // urlRE is anything that looks like a URL, with or without its scheme's slashes (mailto:, a token's host).
 var urlRE = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://\S*|\b[a-z][a-z0-9+.-]*:[^\s@/]*@\S*`)

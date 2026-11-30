@@ -452,7 +452,11 @@ func pct(part, whole float64) float64 {
 	return part / whole * 100
 }
 
-func median(xs []float64) float64 {
+// median is Median under the name the package's callers use.
+func median(xs []float64) float64 { return Median(xs) }
+
+// Median is the middle of xs (the mean of the middle two for an even count), 0 for none. xs stays unsorted.
+func Median(xs []float64) float64 {
 	if len(xs) == 0 {
 		return 0
 	}

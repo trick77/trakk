@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/trick77/trakk/backend/internal/alert"
+	"github.com/trick77/trakk/backend/internal/apix"
 	"github.com/trick77/trakk/backend/internal/sites"
 	"github.com/trick77/trakk/backend/internal/store"
 )
@@ -1318,7 +1319,7 @@ func TestEventTimeAndNames(t *testing.T) {
 	if n := eventName(browserEvent{K: "outbound_click"}, long); len(n) != 200 {
 		t.Errorf("long host: %d bytes", len(n))
 	}
-	if hostOf("%zz") != "" || truncate("abc", 2) != "ab" {
+	if hostOf("%zz") != "" || apix.Clip("abc", 2) != "ab" {
 		t.Error("helpers")
 	}
 }

@@ -13,13 +13,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/trick77/trakk/backend/internal/apix"
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
@@ -82,13 +82,8 @@ func Load(path string) ([]Config, error) {
 // Parse checks a sites file's content, every fault at once.
 func Parse(b []byte) ([]Config, error) {
 	var f File
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&f); err != nil {
+	if err := apix.DecodeStrict(b, &f); err != nil {
 		return nil, fmt.Errorf("sites file: %w", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("sites file: more than one JSON value")
 	}
 	var errs []error
 	seen := map[string]bool{}

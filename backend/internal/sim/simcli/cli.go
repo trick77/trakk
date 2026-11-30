@@ -125,16 +125,27 @@ func (k *keyFlag) Set(v string) error {
 	return nil
 }
 
-func listScenarios(out io.Writer) error {
+// tempReference opens the reference data in a fresh temporary directory; cleanup removes the directory.
+func tempReference() (*sim.Reference, func(), error) {
 	dir, err := os.MkdirTemp("", "trakk-sim-ref-")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	cleanup := func() { _ = os.RemoveAll(dir) }
 	ref, err := sim.OpenReference(dir)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return ref, cleanup, nil
+}
+
+func listScenarios(out io.Writer) error {
+	ref, cleanup, err := tempReference()
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	for _, c := range sim.Catalogue() {
 		window := "always"
 		if c.From != 0 || c.To != 0 {
@@ -223,15 +234,11 @@ func liveCmd(ctx context.Context, k sim.Knobs, target string, rate float64, dur 
 	if target == "" {
 		return errors.New("live needs -target")
 	}
-	dir, err := os.MkdirTemp("", "trakk-sim-ref-")
+	ref, cleanup, err := tempReference()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	ref, err := sim.OpenReference(dir)
-	if err != nil {
-		return err
-	}
+	defer cleanup()
 	now := time.Now()
 	if rate > 0 {
 		if k.Scale, err = k.ScaleFor(ref, now, rate); err != nil {
