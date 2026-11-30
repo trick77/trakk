@@ -41,7 +41,6 @@ import {
 } from "./state";
 import { ErrorsPanel, Traffic } from "./Traffic";
 import {
-  AllTrafficFrame,
   AudienceFrame,
   DashContext,
   ErrorBox,
@@ -415,19 +414,19 @@ export default function Dashboard({ me }: { me: Me }) {
                     api={isApi}
                   />
                 </AudienceFrame>
-                <AllTrafficFrame aud={aud} plain={isApi}>
-                  <div className="mt-3">
-                    <Noteworthy />
+                {/* Between the frames: what the switch does not apply to.
+                    After a frame, the frames' own gap. */}
+                <div className={isApi ? "mt-3" : "mt-[22px]"}>
+                  <Noteworthy />
+                </div>
+                {feed ? (
+                  <Traffic classes={classes} />
+                ) : (
+                  // A grid: an opened error's detail is a cell of its own.
+                  <div className="mt-3 grid grid-cols-1 gap-3">
+                    <ErrorsPanel />
                   </div>
-                  {feed ? (
-                    <Traffic classes={classes} />
-                  ) : (
-                    // A grid: an opened error's detail is a cell of its own.
-                    <div className="mt-3 grid grid-cols-1 gap-3">
-                      <ErrorsPanel />
-                    </div>
-                  )}
-                </AllTrafficFrame>
+                )}
                 <AudienceFrame
                   aud={aud}
                   onAud={onAud}

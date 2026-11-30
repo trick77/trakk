@@ -611,18 +611,16 @@ describe("dashboard on a domain with a server feed", () => {
     );
   });
 
-  it("frames what the audience switch applies to and what it does not", async () => {
+  it("frames what the audience switch applies to, not what it does not", async () => {
     start();
     const nw = await screen.findByRole("region", { name: "Noteworthy" });
     const who = await screen.findByRole("region", { name: "Who is asking" });
-    const all = nw.closest(".frame.all");
-    expect(all).not.toBeNull();
-    expect(all!.contains(who)).toBe(true);
-    expect(all).toContainElement(
-      screen.getByRole("heading", { name: "Traffic", level: 2 }),
-    );
+    expect(nw.closest(".frame")).toBeNull();
+    expect(who.closest(".frame")).toBeNull();
     expect(
-      within(all as HTMLElement).queryByRole("group", { name: /^Audience/ }),
+      screen
+        .getByRole("heading", { name: "Traffic", level: 2 })
+        .closest(".frame"),
     ).toBeNull();
     const first = screen.getByRole("group", { name: "Audience" });
     const second = screen.getByRole("group", {
@@ -643,9 +641,6 @@ describe("dashboard on a domain with a server feed", () => {
     expect(pressed(first)).toEqual(["Humans"]);
     expect(pressed(second)).toEqual(["Humans"]);
     expect(window.location.search).toContain("aud=humans");
-    expect(
-      within(all as HTMLElement).getByText("above and below: humans only"),
-    ).toBeInTheDocument();
   });
 
   it("marks the cards in an audience frame that show every class", async () => {
@@ -2712,11 +2707,6 @@ describe("dashboard on a domain without a server feed", () => {
       .map((h) => h.textContent);
     expect(heads).not.toContain("Traffic");
     expect(screen.queryByText("Who is asking")).toBeNull();
-    expect(
-      screen.getByText(
-        "Everything the site saw. The audience switch does not apply here.",
-      ),
-    ).toBeInTheDocument();
     // Errors sit under Noteworthy, JS errors only.
     const errors = screen.getByRole("region", { name: "Errors" });
     expect(
