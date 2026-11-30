@@ -226,8 +226,8 @@ describe("the built script", () => {
 
   // Every page loads it: gzipped at the default level, 9014 bytes on macOS
   // arm64 (9069 with the unhook of a switched-off tag, 8985 before, 8533
-  // before the standard CLS and INP). Node on Linux x64 (CI) measures about 54
-  // bytes more for the same file (another zlib): the budget holds on both.
+  // before the standard CLS and INP). The same file is 9083 bytes on Linux x64
+  // (Node 26, another zlib): the budget must hold on the larger one.
   it("stays within its size budget", async () => {
     const gz = await new Response(
       new Response(code).body!.pipeThrough(new CompressionStream("gzip")),

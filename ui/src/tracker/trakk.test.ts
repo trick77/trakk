@@ -3555,6 +3555,39 @@ describe("collector limits", () => {
     expect(b.ctx.title).toBe("t".repeat(500));
   });
 
+  it("sends the high entropy client hints under their context names", async () => {
+    const asked: unknown[] = [];
+    Object.defineProperty(navigator, "userAgentData", {
+      configurable: true,
+      value: {
+        mobile: false,
+        platform: "Android",
+        brands: [],
+        getHighEntropyValues: (h: unknown) => {
+          asked.push(h);
+          return Promise.resolve({
+            platformVersion: "15.1",
+            model: "Pixel",
+            architecture: "arm",
+            bitness: "64",
+          });
+        },
+      },
+    });
+    const t = boot();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toEqual([
+      ["platformVersion", "model", "architecture", "bitness"],
+    ]);
+    t.flush(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const uach = bodies()[0].ctx.uach as Record<string, unknown>;
+    expect(uach.platform_version).toBe("15.1");
+    expect(uach.model).toBe("Pixel");
+    expect(uach.arch).toBe("arm");
+    expect(uach.bitness).toBe("64");
+  });
+
   it("keeps every property it sends within the collector's limits", async () => {
     localStorage.setItem("analytics.vid", "v".repeat(2000));
     localStorage.setItem("analytics.sid", "s".repeat(2000));

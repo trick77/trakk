@@ -121,7 +121,7 @@ const HINTS = [
   ["model", "model"],
   ["architecture", "arch"],
   ["bitness", "bitness"],
-];
+] as const satisfies readonly (readonly [keyof HighEntropy, keyof Uach])[];
 // The version of the probes' meaning, sent with every context: a change to what one counts raises it, so figures
 // taken before and after are told apart.
 const PROBES = 2;
@@ -550,7 +550,7 @@ export function start(
 
   // ---- context, sent with every batch
   const inputs = noInputs();
-  let uach: Props | undefined;
+  let uach: Uach | undefined;
   const entries = (type: string): PerformanceEntry[] => {
     try {
       return win.performance.getEntriesByType(type);
@@ -578,7 +578,7 @@ export function start(
       d.getHighEntropyValues?.(HINTS.map((h) => h[0]))
         .then((v) => {
           if (!uach) return;
-          for (const [k, w] of HINTS) uach[w] = (v as Props)[k];
+          for (const [k, w] of HINTS) uach[w] = v[k];
         })
         .catch(() => {});
     }
@@ -1974,12 +1974,25 @@ type UAData = {
   mobile: boolean;
   platform: string;
   brands?: { brand: string; version: string }[];
-  getHighEntropyValues?: (h: string[]) => Promise<{
-    platformVersion?: string;
-    model?: string;
-    architecture?: string;
-    bitness?: string;
-  }>;
+  getHighEntropyValues?: (h: string[]) => Promise<HighEntropy>;
+};
+
+type HighEntropy = {
+  platformVersion?: string;
+  model?: string;
+  architecture?: string;
+  bitness?: string;
+};
+
+// The client hints as sent in the context.
+type Uach = {
+  mobile: boolean;
+  platform: string;
+  brands: string[][];
+  platform_version?: string;
+  model?: string;
+  arch?: string;
+  bitness?: string;
 };
 
 type Conn = {
