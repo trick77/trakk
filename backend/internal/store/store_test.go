@@ -381,6 +381,60 @@ func TestRunRetention_VacuumBudget(t *testing.T) {
 	}
 }
 
+// A database without events but with more pages in use than vacuumMaxPages (aggregates kept after age retention)
+// keeps its mode at Open: no VACUUM blocks the start. One below it is switched.
+func TestOpen_LargeWithoutEventsKeepsMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.db")
+	st, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := st.DB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`PRAGMA auto_vacuum = NONE`, `VACUUM`} {
+		if _, err := conn.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = conn.Close()
+	for i := range 500 {
+		if _, err := st.DB.Exec(`INSERT INTO agg_meta (key, value) VALUES (?, ?)`, fmt.Sprint("k", i),
+			strings.Repeat("x", 1000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var used int64
+	if err := st.DB.QueryRow(`SELECT page_count - freelist_count FROM pragma_page_count(), pragma_freelist_count()`).
+		Scan(&used); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	defer func(v int64) { vacuumMaxPages = v }(vacuumMaxPages)
+	reopen := func() bool {
+		t.Helper()
+		st, err := Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = st.Close() }()
+		inc, err := st.Incremental(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inc
+	}
+	vacuumMaxPages = used
+	if reopen() {
+		t.Errorf("switched to incremental with %d pages in use, limit %d", used, vacuumMaxPages)
+	}
+	vacuumMaxPages = used + 1
+	if !reopen() {
+		t.Errorf("not switched with %d pages in use, limit %d", used, vacuumMaxPages)
+	}
+}
+
 // A database that held events before incremental auto-vacuum was switched on keeps its mode: Vacuum returns at once
 // (pages are reused, the file keeps its size), never loops on a freelist incremental_vacuum cannot empty, and the
 // retention loop goes on pruning and capping. A step that hands nothing back ends Vacuum with ErrVacuumStalled.

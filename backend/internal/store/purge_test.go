@@ -493,6 +493,132 @@ func TestEnforceCap_StallOneSite(t *testing.T) {
 	}
 }
 
+// A site whose Cover fails ends only its own raw step, as a stall: the other site's raw before the tail still goes,
+// the failed site keeps its raw, no aggregate goes (the failure may pass, the raw goes next round), and the round
+// returns the failure.
+func TestEnforceCap_CoverErrorOneSite(t *testing.T) {
+	st := open(t)
+	sites, err := st.SyncSites(t.Context(), []Site{{Domain: "a.example.com", Kind: "site", PathRules: "[]"},
+		{Domain: "b.example.com", Kind: "site", PathRules: "[]"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := sites["a.example.com"].ID, sites["b.example.com"].ID
+	now := time.Now()
+	today := now.UnixMilli() / dayMS
+	purgeDays(t, st, a, today-8, today, 2)
+	purgeDays(t, st, b, today-8, today, 60)
+	// Site a's days unbuilt (a raw write after the build): the cap has to ask Cover.
+	if _, err := st.DB.Exec(`UPDATE agg_day SET dirty = ? WHERE site_id = ?`, AggRawChanged, a); err != nil {
+		t.Fatal(err)
+	}
+	broken := errors.New("broken build")
+	var logs bytes.Buffer
+	o := coverOpts(st, RetentionOptions{Months: 25, Builder: 1, Log: slog.New(slog.NewTextHandler(&logs, nil)),
+		capStalls: map[capWarn]int64{}})
+	cover := o.Cover
+	o.Cover = func(ctx context.Context, site, day int64) error {
+		if site == a {
+			return broken
+		}
+		return cover(ctx, site, day)
+	}
+	aggs := func() string {
+		return fmt.Sprint(countRows(t, st, `SELECT COUNT(*) FROM agg_addr`), countRows(t, st, `SELECT COUNT(*) FROM agg_list`),
+			countRows(t, st, `SELECT COUNT(*) FROM agg_hour`),
+			countRows(t, st, `SELECT COUNT(*) FROM agg_day WHERE frozen = 0 AND dirty = ?`, AggWriting))
+	}
+	before := aggs()
+	used, _ := st.UsedBytes(t.Context())
+	o.MaxBytes = used / 3
+	if n, err := st.EnforceCap(t.Context(), o, now); !errors.Is(err, broken) || n == 0 {
+		t.Fatalf("cap: %d deleted, %v", n, err)
+	}
+	// Still over the target after the raw: the aggregate steps would have run.
+	if after, _ := st.UsedBytes(t.Context()); after <= o.MaxBytes*9/10 {
+		t.Fatalf("used %d after the raw step, target %d: the case does not reach the aggregate steps", after,
+			o.MaxBytes*9/10)
+	}
+	if got := aggs(); got != before {
+		t.Errorf("aggregate rows (addr list hour cut-days) %s, before %s", got, before)
+	}
+	left := map[int64]map[int64]int{a: rawDays(t, st, a), b: rawDays(t, st, b)}
+	for d := today - 8; d <= today; d++ {
+		if left[a][d] != 2 {
+			t.Errorf("site a, day %d: %d events", d-today, left[a][d])
+		}
+		if wantB := d > today-CapTail; (left[b][d] != 0) != wantB {
+			t.Errorf("site b, day %d: %d events", d-today, left[b][d])
+		}
+	}
+	if strings.Contains(logs.String(), "not built") {
+		t.Errorf("a failure warned as a stall:\n%s", logs.String())
+	}
+}
+
+// The warnings that the cap cannot reach its target are said once while that lasts, again once it cleared.
+func TestEnforceCap_TargetWarnedOnce(t *testing.T) {
+	st := open(t)
+	id := seed(t, st)
+	now := time.Now()
+	today := now.UnixMilli() / dayMS
+	purgeDays(t, st, id, today-(CapTail-1), today, 60)
+	var logs bytes.Buffer
+	o := RetentionOptions{Months: 25, Builder: 1, Log: slog.New(slog.NewTextHandler(&logs, nil)),
+		capStalls: map[capWarn]int64{}, capNotes: map[string]bool{}}
+	used, _ := st.UsedBytes(t.Context())
+	round := func(maxBytes int64) {
+		t.Helper()
+		o.MaxBytes = maxBytes
+		if _, err := st.EnforceCap(t.Context(), o, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	round(used / 10)
+	round(used / 10)
+	round(used * 2) // under the cap: cleared
+	round(used / 10)
+	if n := strings.Count(logs.String(), "alone exceed it"); n != 2 {
+		t.Errorf("warned %d times, want 2:\n%s", n, logs.String())
+	}
+}
+
+// A round that ends at the wait, before the floor check, says nothing about the floor: its warning stays said, the
+// next round hitting the floor again does not repeat it.
+func TestEnforceCap_TargetNoteSurvivesWait(t *testing.T) {
+	st := open(t)
+	id := seed(t, st)
+	now := time.Now()
+	today := now.UnixMilli() / dayMS
+	purgeDays(t, st, id, today-(CapTail-1), today, 60)
+	// An older day whose next day has no figures: the cap asks Cover for it.
+	purgeDays(t, st, id, today-6, today-6, 2)
+	var due bool
+	var logs bytes.Buffer
+	o := RetentionOptions{Months: 25, Builder: 1, Log: slog.New(slog.NewTextHandler(&logs, nil)),
+		capStalls: map[capWarn]int64{}, capNotes: map[string]bool{},
+		Cover: func(context.Context, int64, int64) error {
+			if !due {
+				return ErrNotDue
+			}
+			return nil // builds nothing: a stall, no wait
+		}}
+	used, _ := st.UsedBytes(t.Context())
+	o.MaxBytes = used / 10
+	for _, d := range []bool{true, false, true} {
+		due = d
+		if _, err := st.EnforceCap(t.Context(), o, now); err != nil {
+			t.Fatal(err)
+		}
+		if !d && !strings.Contains(logs.String(), "not due") {
+			t.Fatalf("the round did not wait:\n%s", logs.String())
+		}
+	}
+	if n := strings.Count(logs.String(), "the aggregates stay"); n != 1 {
+		t.Errorf("floor warned %d times, want 1:\n%s", n, logs.String())
+	}
+}
+
 // A site whose oldest raw day only waits for the day after it to fall due (Cover: ErrNotDue) makes the round wait,
 // over every site: no aggregate goes (that raw, freed hours later, does), the wait warned once across rounds, no
 // step claiming a delete. A second site with no raw to free does not change that. A site stalled for another reason
@@ -820,6 +946,41 @@ func TestPruneAge_KeepsFigures(t *testing.T) {
 		if n := countRows(t, st, q, young); n == 0 {
 			t.Errorf("%s: the young day's rows went", q)
 		}
+	}
+}
+
+// Age retention takes the saved carried sessions a build left behind (they name addresses), a chunk per statement;
+// a recent copy stays.
+func TestPruneAge_Carried(t *testing.T) {
+	st := open(t)
+	id := seed(t, st)
+	today := time.Now().UnixMilli() / dayMS
+	old, young := today-800, today-30
+	tx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range retentionChunk + 100 {
+		if _, err := tx.Exec(`INSERT INTO agg_carried (site_id, day, ip_key, part, carried) VALUES (?, ?, ?, 1, 1)`,
+			id, old, fmt.Sprintf("10.%d.%d.0/24", i/256, i%256)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO agg_carried (site_id, day, ip_key, part, carried) VALUES (?, ?, '192.0.2.1', 1, 1)`,
+		id, young); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PruneAge(t.Context(), time.UnixMilli((today-35)*dayMS)); err != nil {
+		t.Fatal(err)
+	}
+	if c := countRows(t, st, `SELECT COUNT(*) FROM agg_carried WHERE day = ?`, old); c != 0 {
+		t.Errorf("%d old carried rows left", c)
+	}
+	if c := countRows(t, st, `SELECT COUNT(*) FROM agg_carried WHERE day = ?`, young); c != 1 {
+		t.Errorf("%d young carried rows, want 1", c)
 	}
 }
 
