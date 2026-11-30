@@ -115,6 +115,13 @@ const AUTO_TOKEN = [
   "webdriver-js",
   "watir",
 ];
+// The high entropy client hints asked for, each with its name in uach.
+const HINTS = [
+  ["platformVersion", "platform_version"],
+  ["model", "model"],
+  ["architecture", "arch"],
+  ["bitness", "bitness"],
+];
 // The version of the probes' meaning, sent with every context: a change to what one counts raises it, so figures
 // taken before and after are told apart.
 const PROBES = 2;
@@ -246,6 +253,9 @@ export function clip(v: unknown, max: number): string {
   return s.slice(0, i);
 }
 
+// Whether v is an object or an array: not null, not a function.
+const isObj = (v: unknown): v is object => !!v && typeof v === "object";
+
 const URL_KEY = /^(url|ref|src|href)$/;
 
 // A URL as it is sent. The fragment goes unless it is a client-side route
@@ -278,7 +288,7 @@ export function bound(v: unknown, key: string, depth: number): unknown {
     return URL_KEY.test(key) ? clipURL(v) : clip(v, LIMITS.strBytes);
   if (typeof v === "number") return isFinite(v) ? v : null;
   if (typeof v === "boolean") return v;
-  if (!v || typeof v !== "object" || depth >= LIMITS.maxDepth) return null;
+  if (!isObj(v) || depth >= LIMITS.maxDepth) return null;
   // Typed arrays by index too: for-in would first list every element.
   if (Array.isArray(v) || ArrayBuffer.isView(v)) {
     const l = v as ArrayLike<unknown>;
@@ -325,7 +335,7 @@ function errorType(v: unknown): string {
 // ends the search, or its caller would be blamed.
 export function errorProps(v: unknown, own?: string): Props {
   const out: Props = {};
-  if (!v || typeof v !== "object") return out;
+  if (!isObj(v)) return out;
   const e = v as { message?: unknown; stack?: unknown };
   const type = errorType(v);
   if (type) out.type = type;
@@ -397,7 +407,7 @@ function fit(p: unknown): Props {
 // and booleans kept, anything else stringified.
 export function cleanProps(p: unknown): Props {
   const out: Props = {};
-  if (!p || typeof p !== "object") return out;
+  if (!isObj(p)) return out;
   let keys = 0;
   budget = LIMITS.nodes;
   for (const k in p as Props) {
@@ -405,8 +415,7 @@ export function cleanProps(p: unknown): Props {
     if (++keys > 32) break;
     const v = (p as Props)[k];
     const key = clip(k, LIMITS.keyBytes);
-    out[key] =
-      v && typeof v === "object" ? safeJSON(bound(v, key, 1)) : (v as unknown);
+    out[key] = isObj(v) ? safeJSON(bound(v, key, 1)) : (v as unknown);
   }
   return fit(out);
 }
@@ -566,18 +575,10 @@ export function start(
         platform: d.platform,
         brands: (d.brands || []).slice(0, 8).map((b) => [b.brand, b.version]),
       };
-      d.getHighEntropyValues?.([
-        "platformVersion",
-        "model",
-        "architecture",
-        "bitness",
-      ])
+      d.getHighEntropyValues?.(HINTS.map((h) => h[0]))
         .then((v) => {
           if (!uach) return;
-          uach.platform_version = v.platformVersion;
-          uach.model = v.model;
-          uach.arch = v.architecture;
-          uach.bitness = v.bitness;
+          for (const [k, w] of HINTS) uach[w] = (v as Props)[k];
         })
         .catch(() => {});
     }
@@ -744,73 +745,69 @@ export function start(
   };
 
   const ctx = (): Props => {
+    // Each key with what reads its value, in the order sent.
+    const read: Record<string, () => unknown> = {
+      url: () => loc.href,
+      ref: () => doc.referrer,
+      title: () => doc.title,
+      lang: () => nav.language,
+      langs: () => (nav.languages || []).slice(0, 8),
+      screen: () => [win.screen.width, win.screen.height],
+      viewport: () => [win.innerWidth, win.innerHeight],
+      dpr: () => win.devicePixelRatio,
+      tz: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+      tzo: () => new Date().getTimezoneOffset(),
+      uach: () => uach,
+      conn: () => {
+        const k = (nav as Navigator & { connection?: Conn }).connection;
+        return k
+          ? {
+              type: k.effectiveType,
+              downlink: k.downlink,
+              rtt: k.rtt,
+              save_data: k.saveData,
+            }
+          : undefined;
+      },
+      touch: () => nav.maxTouchPoints,
+      hc: () => nav.hardwareConcurrency,
+      mem: () => (nav as Navigator & { deviceMemory?: number }).deviceMemory,
+      dark: () => media("(prefers-color-scheme: dark)"),
+      reduced_motion: () => media("(prefers-reduced-motion: reduce)"),
+      webdriver: () => nav.webdriver,
+      vis: () => visAtLoad,
+      nav: () => navType || undefined,
+      cookies: () => nav.cookieEnabled,
+      inputs: () => ({ ...inputs }),
+      auto: autoTake,
+      wdd,
+      outer: () => [win.outerWidth, win.outerHeight],
+      plg: () => [
+        nav.plugins ? nav.plugins.length : null,
+        (nav as Navigator & { pdfViewerEnabled?: boolean }).pdfViewerEnabled ??
+          null,
+      ],
+      perm: () => perm,
+      gl: () => gl,
+      glw: () => (gl ? undefined : glw || undefined),
+      synth: () => inputs.synth,
+      sclick: () => sclick,
+      // Whether the page was ever activated: Playwright's evaluate does it
+      // without any input (measured), a press in an iframe or before the
+      // script loaded too.
+      act: () =>
+        (nav as Navigator & { userActivation?: { hasBeenActive: boolean } })
+          .userActivation?.hasBeenActive,
+      pv: () => PROBES,
+    };
     const c: Props = {};
-    const set = (k: string, f: () => unknown) => {
+    for (const k of Object.keys(read))
       try {
-        const v = f();
+        const v = read[k]();
         if (v !== undefined) c[k] = v;
       } catch {
         // a missing browser API leaves the key out
       }
-    };
-    set("url", () => loc.href);
-    set("ref", () => doc.referrer);
-    set("title", () => doc.title);
-    set("lang", () => nav.language);
-    set("langs", () => (nav.languages || []).slice(0, 8));
-    set("screen", () => [win.screen.width, win.screen.height]);
-    set("viewport", () => [win.innerWidth, win.innerHeight]);
-    set("dpr", () => win.devicePixelRatio);
-    set("tz", () => Intl.DateTimeFormat().resolvedOptions().timeZone);
-    set("tzo", () => new Date().getTimezoneOffset());
-    set("uach", () => uach);
-    set("conn", () => {
-      const k = (nav as Navigator & { connection?: Conn }).connection;
-      return k
-        ? {
-            type: k.effectiveType,
-            downlink: k.downlink,
-            rtt: k.rtt,
-            save_data: k.saveData,
-          }
-        : undefined;
-    });
-    set("touch", () => nav.maxTouchPoints);
-    set("hc", () => nav.hardwareConcurrency);
-    set(
-      "mem",
-      () => (nav as Navigator & { deviceMemory?: number }).deviceMemory,
-    );
-    set("dark", () => media("(prefers-color-scheme: dark)"));
-    set("reduced_motion", () => media("(prefers-reduced-motion: reduce)"));
-    set("webdriver", () => nav.webdriver);
-    set("vis", () => visAtLoad);
-    set("nav", () => navType || undefined);
-    set("cookies", () => nav.cookieEnabled);
-    set("inputs", () => ({ ...inputs }));
-    set("auto", autoTake);
-    set("wdd", wdd);
-    set("outer", () => [win.outerWidth, win.outerHeight]);
-    set("plg", () => [
-      nav.plugins ? nav.plugins.length : null,
-      (nav as Navigator & { pdfViewerEnabled?: boolean }).pdfViewerEnabled ??
-        null,
-    ]);
-    set("perm", () => perm);
-    set("gl", () => gl);
-    set("glw", () => (gl ? undefined : glw || undefined));
-    set("synth", () => inputs.synth);
-    set("sclick", () => sclick);
-    // Whether the page was ever activated: Playwright's evaluate does it
-    // without any input (measured), a press in an iframe or before the script
-    // loaded too.
-    set(
-      "act",
-      () =>
-        (nav as Navigator & { userActivation?: { hasBeenActive: boolean } })
-          .userActivation?.hasBeenActive,
-    );
-    set("pv", () => PROBES);
     // Each value is checked at depth 0, like an event's p.
     budget = LIMITS.nodes;
     const out = bound(c, "", -1) as Props;
@@ -1247,10 +1244,11 @@ export function start(
   // The page's input counts; the context carries the document's.
   let pageIn = noInputs();
   const isActive = () => {
+    const shown = doc.visibilityState === "visible";
     try {
-      return doc.visibilityState === "visible" && doc.hasFocus();
+      return shown && doc.hasFocus();
     } catch {
-      return doc.visibilityState === "visible";
+      return shown;
     }
   };
   const tick = () => {
@@ -1282,7 +1280,7 @@ export function start(
   const seenHosts: string[] = [];
   let scriptsSent = 0;
   let firstReport = true;
-  const known = [site, new URL(src, loc.href).hostname].map((h) =>
+  const known = [site, own.hostname].map((h) =>
     h.toLowerCase().replace(/\.$/, ""),
   );
   const addScript = (u: unknown) => {
@@ -1294,7 +1292,7 @@ export function start(
     let h: string;
     try {
       const x = new URL(s);
-      if (x.protocol !== "http:" && x.protocol !== "https:") return;
+      if (!/^https?:$/.test(x.protocol)) return;
       h = scriptHost(x.hostname);
     } catch {
       return;
@@ -1390,9 +1388,11 @@ export function start(
       }
     }
   };
-  on(doc, "pointerdown", count("pointer"), { capture: true, passive: true });
-  on(doc, "keydown", count("key"), { capture: true, passive: true });
-  on(doc, "touchstart", count("touch"), { capture: true, passive: true });
+  // Input listeners: ahead of the page's own, never holding up a scroll.
+  const watch = { capture: true, passive: true };
+  on(doc, "pointerdown", count("pointer"), watch);
+  on(doc, "keydown", count("key"), watch);
+  on(doc, "touchstart", count("touch"), watch);
   on(win, "scroll", count("scroll"), { passive: true });
   // Mouse travel: counted only, no activity of its own (a resting hand
   // jitters), and as cheap as a handler can be: it fires on every frame.
@@ -1402,7 +1402,7 @@ export function start(
     (e) => {
       if ((e as PointerEvent).pointerType === "mouse") bump("move");
     },
-    { capture: true, passive: true },
+    watch,
   );
   // The wheel tells a person's scrolling from a script's. Activity of its
   // own: in a nested box or at the page's end no scroll event follows.
@@ -1415,7 +1415,7 @@ export function start(
       bump("wheel");
       pageInputs++;
     },
-    { capture: true, passive: true },
+    watch,
   );
   // A click by a script. The stack of one made inside Playwright's evaluate
   // holds its helper's frame (measured; Chromium only, WebKit names no
@@ -1448,7 +1448,7 @@ export function start(
         raise(limit || 0);
       }
     },
-    { capture: true, passive: true },
+    watch,
   );
   on(win, "focus", tick);
   on(win, "blur", tick);
@@ -1588,7 +1588,7 @@ export function start(
       t && t.closest ? (t.closest("a[href]") as HTMLAnchorElement) : null;
     if (!a) return;
     const u = new URL(a.href, loc.href);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return;
+    if (!/^https?:$/.test(u.protocol)) return;
     if (a.hasAttribute("download") || DOWNLOAD.test(u.pathname)) {
       record("download", { url: u.href });
     } else if (u.host !== loc.host) {
@@ -1674,7 +1674,7 @@ export function start(
   };
   // A thrown value's text; like its getters, the page's to throw in.
   const said = (v: unknown) =>
-    String(v && typeof v === "object" && "message" in v ? v.message : v);
+    String(isObj(v) && "message" in v ? v.message : v);
   on(
     win,
     "error",
@@ -1912,7 +1912,7 @@ export function start(
     // a non-writable window.trakk: custom events stay unavailable
   }
   function replay(a: unknown) {
-    if (a && typeof a === "object" && "length" in a) {
+    if (isObj(a) && "length" in a) {
       const args = a as ArrayLike<unknown>;
       event(args[0], args[1]);
     }

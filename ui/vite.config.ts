@@ -46,6 +46,7 @@ const TRACKER_PROPS = new RegExp(
       "errorKindsPerDocument",
       "stackFrames",
       "frameBytes",
+      "errorAgeMs",
       // Not stop: window.stop() is the browser's.
       "flush",
     ].join("|") +

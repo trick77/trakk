@@ -224,9 +224,10 @@ describe("the built script", () => {
     for (const p of props) expect(wire.has(p), p).toBe(false);
   });
 
-  // Every page loads it: gzipped at the default level, 9069 bytes with the
-  // unhook of a switched-off tag (8985 before, 8533 before the standard CLS
-  // and INP), a budget of that and about 40.
+  // Every page loads it: gzipped at the default level, 9014 bytes on macOS
+  // arm64 (9069 with the unhook of a switched-off tag, 8985 before, 8533
+  // before the standard CLS and INP). Node on Linux x64 (CI) measures about 54
+  // bytes more for the same file (another zlib): the budget holds on both.
   it("stays within its size budget", async () => {
     const gz = await new Response(
       new Response(code).body!.pipeThrough(new CompressionStream("gzip")),
