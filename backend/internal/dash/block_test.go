@@ -102,7 +102,8 @@ func TestBlockFact(t *testing.T) {
 		run.blocks = append(run.blocks, blockSusp{p, int64(50 + 10*i)})
 	}
 	f := blockFact(run, 1200, "AS64501 Example", "last 7 d")
-	if f.ID != "block:net:198.51.100.0/24+198.51.110.0/24" || f.Text != "Block candidate in AS64501 Example" {
+	if f.ID != "block:net:198.51.100.0/24+198.51.110.0/24" ||
+		f.Text != "Automation only, no humans, in AS64501 Example" {
 		t.Errorf("%s: %q", f.ID, f.Text)
 	}
 	if !slices.Equal(f.Parts, []insight.Part{{Label: "198.51.100.0/24", Figure: "50"},
@@ -111,12 +112,12 @@ func TestBlockFact(t *testing.T) {
 		{Label: "198.51.110.0/24", Figure: "100"}}) {
 		t.Errorf("parts %+v", f.Parts)
 	}
-	if got := blockText(run, ""); got != "Block candidate in AS64501" {
+	if got := blockText(run, ""); got != "Automation only, no humans, in AS64501" {
 		t.Errorf("%q", got)
 	}
 	// No network known: never "in AS0".
 	for _, c := range []blockCand{{kind: "addr", key: "192.0.2.1"}, {kind: "net", prefixes: run.prefixes}} {
-		if got := blockText(c, ""); got != "Block candidate" {
+		if got := blockText(c, ""); got != "Automation only, no humans" {
 			t.Errorf("%s: %q", c.kind, got)
 		}
 	}
@@ -127,7 +128,7 @@ func TestBlockFact(t *testing.T) {
 	}
 	one := blockFact(blockCand{kind: "addr", key: "192.0.2.1", asn: 64501, requests: 400, keys: 1}, 1000, "",
 		"last 24 h")
-	if one.Text != "Block candidate in AS64501" || one.Detail[0] != "1 address, unknown automated" ||
+	if one.Text != "Automation only, no humans, in AS64501" || one.Detail[0] != "1 address, unknown automated" ||
 		!slices.Equal(one.Parts, []insight.Part{{Label: "192.0.2.1", Figure: "400"}}) {
 		t.Errorf("%+v", one)
 	}
@@ -147,10 +148,44 @@ func TestBlockFact(t *testing.T) {
 		}
 	}
 	as := blockFact(blockCand{kind: "as", asn: 64500, requests: 1500, keys: 9}, 2000, "AS64500 Host", "last 30 d")
-	if as.ID != "block:as:64500" || as.Text != "Block candidate: AS64500 Host" || as.Parts != nil ||
+	if as.ID != "block:as:64500" || as.Text != "Automation only, no humans: AS64500 Host" || as.Parts != nil ||
 		as.Target.Panel != "log" ||
 		as.Target.Filter["asn"] != "64500" || as.Target.Filter["kind"] != "request" {
 		t.Errorf("%+v", as)
+	}
+}
+
+// A candidate names the client its suspect keys made the most requests under, as the visitor rows name it, and how
+// many others they used; a key it does not hold, or no suspect, counts for none.
+func TestBlockClients(t *testing.T) {
+	key := func(k string, n int64, ua string) blockKey {
+		b := sus(k, n, 64501)
+		b.ua = ua
+		return b
+	}
+	one := []blockKey{key("192.0.2.1", 250, "Exabot/3.0"), key("192.0.2.2", 150, "Mozilla/5.0 (compatible; Exabot/3.0)"),
+		key("203.0.113.1", 900, "curl/8.4.0"), {key: "192.0.2.3", requests: 5, asn: 64501, ua: "zgrab/0.x"}}
+	cs := blockCands(one, 1000, func(int64) bool { return false })
+	blockClients(cs, one, clientName)
+	i := slices.IndexFunc(cs, func(c blockCand) bool { return c.id() == "block:net:192.0.2.0/24" })
+	if i < 0 || cs[i].client != "Exabot/3.0" || cs[i].clients != 1 {
+		t.Fatalf("%+v", cs)
+	}
+	if d := blockFact(cs[i], 1000, "", "last 24 h").Detail; !slices.Equal(d, []string{
+		"2 unknown automated, 1 other non-human address", "client: Exabot/3.0", "no human seen there in the last 24 h",
+		"40 % of all requests"}) {
+		t.Errorf("%q", d)
+	}
+	many := []blockKey{key("192.0.2.1", 200, "python-requests/2.32.3"), key("192.0.2.2", 150, "curl/8.4.0"),
+		key("192.0.2.3", 150, "Go-http-client/1.1"), key("192.0.2.4", 100, "python-requests/2.32.3")}
+	cs = blockCands(many, 1000, func(int64) bool { return false })
+	blockClients(cs, many, clientName)
+	if len(cs) != 1 || blockClient(cs[0]) != "client: python-requests/2.32.3 and 2 others" {
+		t.Fatalf("%+v", cs)
+	}
+	two := blockCand{client: "curl/8.4.0", clients: 2}
+	if got := blockClient(two); got != "client: curl/8.4.0 and 1 other" {
+		t.Errorf("%q", got)
 	}
 }
 
@@ -269,7 +304,7 @@ func TestBlockCandidateOnNoteworthy(t *testing.T) {
 	if netSpike { // the run holds all of its network's requests: the network's spike is the candidate's
 		t.Errorf("a network spike the block candidate holds: %v", body["items"])
 	}
-	if !strings.HasPrefix(item["text"].(string), "Block candidate in AS64500") || item["figure"] != "450" ||
+	if !strings.HasPrefix(item["text"].(string), "Automation only, no humans, in AS64500") || item["figure"] != "450" ||
 		item["unit"] != "requests from" {
 		t.Errorf("%v", item)
 	}
@@ -277,7 +312,8 @@ func TestBlockCandidateOnNoteworthy(t *testing.T) {
 		t.Errorf("parts %s", parts)
 	}
 	detail := fmt.Sprint(item["detail"])
-	if detail != "[3 addresses, all unknown automated no human seen there in the last 24 h 100 % of all requests]" {
+	if detail != "[3 addresses, all unknown automated client: no user agent no human seen there in the last 24 h "+
+		"100 % of all requests]" {
 		t.Errorf("detail %s", detail)
 	}
 	target := item["target"].(map[string]any)

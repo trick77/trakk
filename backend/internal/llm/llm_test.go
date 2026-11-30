@@ -485,6 +485,11 @@ func TestPromptsOneFigureRule(t *testing.T) {
 			t.Errorf("%s prompt: %s", name, system)
 		}
 	}
+	// Block candidates are told by their id, not their text, and their line is no instruction.
+	if !strings.Contains(briefPrompt, "id starts with block:") || !strings.Contains(briefPrompt, "without its version") ||
+		strings.Contains(briefPrompt, "Block candidate") {
+		t.Errorf("briefing prompt: %s", briefPrompt)
+	}
 }
 
 func TestHelpers(t *testing.T) {
@@ -532,6 +537,10 @@ func TestHelpers(t *testing.T) {
 		"One in ten requests fails": false, "Twenty-one pages": false, "One hundred probes": false,
 		"One third of the traffic": false, "One fifth of requests": false, "one quarter of the probes": false,
 		"One tenth fails": false, "A fourth crawler": false,
+		// A client named from the model's own knowledge passes without its version, the version is a figure: the
+		// briefing prompt asks for the name alone.
+		"Exabot, the Exalead search crawler, reads every page":     true,
+		"Exabot/3.0, the Exalead search crawler, reads every page": false,
 	} {
 		if noFigures(text) != ok {
 			t.Errorf("noFigures(%q) = %v", text, !ok)
