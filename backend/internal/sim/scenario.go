@@ -706,26 +706,34 @@ func expectDeploy(w *World, sc *Scenario) []Expectation {
 func expectFlood(w *World, sc *Scenario) []Expectation {
 	s := w.Sites[w.firstFeed()].Domain
 	// Noteworthy drops an address's spike a block candidate names (the address, a run holding it, its hosting network)
-	// and a network's spike only for that network's candidate (played with the others, Kestrel's whole network).
+	// and a network's spike its network's candidates hold at least 80 % of (played with the others, Kestrel's whole
+	// network).
 	asID := "block:as:64506"
 	var ids []string
-	var block48 netip.Addr
+	// runAt is an address a block:net: run holding it takes the flood with, held the prefix the Says names.
+	var runAt netip.Addr
+	var held netip.Prefix
 	switch sc.Name {
 	case "flood-addr":
+		// Played with the others the address shares its /24 with the prober: their block's run holds it (its keys'
+		// summed time leaves Kestrel's whole network short of a candidate's pace).
 		ids = []string{"spike:addr:" + FloodAddr.String(), "block:addr:" + FloodAddr.String(), asID}
+		runAt, held = FloodAddr, netip.PrefixFrom(FloodAddr, 32)
 	case "flood-64":
 		key := ratelimit.Key(hostIn(Flood64, 1).String())
 		ids = []string{"spike:addr:" + key, "block:addr:" + key, asID}
-		block48 = netip.PrefixFrom(Flood64.Addr(), 48).Masked().Addr()
+		runAt = netip.PrefixFrom(Flood64.Addr(), 48).Masked().Addr()
+		held = netip.PrefixFrom(runAt, 48)
 	case "flood-48":
-		// Only a network candidate drops the network's spike.
+		// The /48's run holds the whole flood: it takes the network's spike.
 		ids = []string{"spike:net:64506", asID}
+		runAt, held = Flood48.Addr(), netip.PrefixFrom(Flood48.Addr(), 48)
 	}
 	says, check := strings.Join(ids, " or "), hasAnyFinding(ids...)
-	if block48.IsValid() {
-		says += " or a block:net: run holding " + netip.PrefixFrom(block48, 48).String()
+	if runAt.IsValid() {
+		says += " or a block:net: run holding " + held.String()
 		check = findingWhere(says, func(id string) bool {
-			return slices.Contains(ids, id) || blockRunHolds(id, block48)
+			return slices.Contains(ids, id) || blockRunHolds(id, runAt)
 		})
 	}
 	out := []Expectation{{Says: "Noteworthy lists the spike or its block candidate: " + says, Endpoint: "noteworthy",
@@ -764,24 +772,20 @@ func expectScrape(w *World, sc *Scenario) []Expectation {
 		visitor("the other scraper beside the person is unknown automated", s, "7d", ScrapeMixed[1].String(), "unknown"),
 		{Says: "Noteworthy has no block candidate for the /24 a person uses", Endpoint: "noteworthy",
 			Params: findings(s, "7d"), Check: lacksFinding("block:net:198.19.104.0/24")},
-		{Says: "the scrapers' /24 alone would pass a block candidate's tenth of the week's requests",
-			Endpoint: "status", Params: params(s, "7d"), Check: mixedBlockShare(w)},
+		{Says: "the scrapers' /24 alone would pass a block candidate's pace", Endpoint: "status",
+			Params: params(s, "7d"), Check: mixedBlockPace(w, sc)},
 	}
 }
 
-// mixedBlockShare checks that the mixed /24's scrapers send at least a block candidate's tenth of the week's server
-// requests: what the simulator sent from them against the status breakdown's total. That total spans the whole range,
-// its open part included, the candidates' only its closed part: a tenth of it is a tenth of theirs.
-func mixedBlockShare(w *World) func(map[string]any) error {
+// mixedBlockPace checks that the mixed /24's scrapers alone would pass a block candidate's pace: at least 300 requests,
+// a request each 10 s or faster over their window, from what the simulator sent; the answer is not read. Without it
+// the missing candidate would say nothing of the person.
+func mixedBlockPace(w *World, sc *Scenario) func(map[string]any) error {
 	sent := float64(len(ScrapeMixed) * w.scrapeRequests("scrape-mixed"))
-	return func(body map[string]any) error {
-		var total float64
-		for _, r := range items(body, "rows") {
-			v, _ := r["value"].(float64)
-			total += v
-		}
-		if total == 0 || sent < 0.1*total {
-			return fmt.Errorf("the scrapers' %.0f requests of %.0f, under a tenth", sent, total)
+	secs := sc.end(w.Anchor).Sub(sc.start(w.Anchor)).Seconds()
+	return func(map[string]any) error {
+		if sent < 300 || sent < 0.1*secs {
+			return fmt.Errorf("the scrapers' %.0f requests over %.0f s, under a block candidate's pace", sent, secs)
 		}
 		return nil
 	}

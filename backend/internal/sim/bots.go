@@ -315,35 +315,31 @@ func (w *World) automation(p *dayPlan, s *Site, d int64) {
 	}
 }
 
-// scrapeUnit is the requests a farm's address sends over its scenario's window: half a flood. Played together at
-// scale 1 the 7d closed part holds some 60,000 requests, up to 80,000 with the three floods in it too (an anchor
-// before noon: they lie past the last midnight otherwise): a cloud's /24 (3 units) keeps 12 % at the least, its
-// network (9) 37 %, the farm's run (4) 16 %, past the block candidates' tenth and fifth. A flood is 2 units, the mixed
-// /24's addresses 1.5 each, the walker some 800 requests: the cloud's network and the farm's run lead Noteworthy's
-// three whatever falls beside them.
-func (w *World) scrapeUnit() float64 { return 1800 + 800 + 700*w.Scale }
+// scrapeBeat is the time between one scrape address's requests, at any scale: a block candidate's pace is a
+// machine's (a request each 10 s over the active time), not a share of the site. A block's pace is its keys' summed
+// time's, their average: each address passes it by a quarter, alone as in a block. Played together the cloud's
+// network (6 addresses, some 97,200 requests over its window) and the farm's run (4, some 64,800) lead Noteworthy's
+// three block candidates, past a flood's 6,600.
+const scrapeBeat = 8 * time.Second
 
-// scrapeFleet is one scrape scenario's addresses and each one's requests over its window, in scrapeUnit.
-type scrapeFleet struct {
+// scrapeFleets are the scrape scenarios' addresses.
+var scrapeFleets = []struct {
 	name  string
 	addrs []netip.Addr
-	per   float64
+}{
+	{"scrape-farm", ScrapeFarm},
+	{"scrape-cloud", ScrapeCloud},
+	{"scrape-mixed", ScrapeMixed},
 }
 
-var scrapeFleets = []scrapeFleet{
-	{"scrape-farm", ScrapeFarm, 1},
-	{"scrape-cloud", ScrapeCloud, 1.5},
-	{"scrape-mixed", ScrapeMixed, 1.5},
-}
-
-// scrapeRequests is the requests each address of a scrape scenario sends over its window.
+// scrapeRequests is the requests each address of a scrape scenario sends over its window, 0 when it is not played;
+// at least 1 when played: a window shorter than a beat must not divide by zero in scrapers.
 func (w *World) scrapeRequests(name string) int {
-	for _, f := range scrapeFleets {
-		if f.name == name {
-			return int(math.Round(f.per * w.scrapeUnit()))
-		}
+	sc := w.scenario(name)
+	if sc == nil {
+		return 0
 	}
-	return 0
+	return max(1, int(sc.end(w.Anchor).Sub(sc.start(w.Anchor))/scrapeBeat))
 }
 
 // scrapers plans the day's scrapers on the first feed site: plain clients fetching content pages around the clock
