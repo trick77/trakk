@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -312,5 +314,76 @@ func TestSessionSecretFile(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
 	if _, err := sessionKey(Config{DataDir: ro}); err == nil || !strings.Contains(err.Error(), "BACKEND_DATA_DIR") {
 		t.Errorf("read-only directory: %v", err)
+	}
+}
+
+// A secret already there is read as it is; processes starting together on a fresh directory share one secret, none
+// reads another's half-written file, no temporary file stays behind.
+func TestSessionSecretShared(t *testing.T) {
+	dir := t.TempDir()
+	want := strings.Repeat("ab", 32)
+	if err := os.WriteFile(filepath.Join(dir, SessionSecretFile), []byte(want+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := loadSessionSecret(dir); err != nil || string(s) != want {
+		t.Fatalf("existing secret: %q %v", s, err)
+	}
+
+	for range 20 {
+		dir := t.TempDir()
+		const n = 8
+		got := make([][]byte, n)
+		errs := make([]error, n)
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() { got[i], errs[i] = loadSessionSecret(dir) })
+		}
+		wg.Wait()
+		for i := range n {
+			if errs[i] != nil || !bytes.Equal(got[i], got[0]) {
+				t.Fatalf("call %d: %q %v, call 0: %q", i, got[i], errs[i], got[0])
+			}
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 1 || entries[0].Name() != SessionSecretFile {
+			t.Fatalf("directory holds %v %v", entries, err)
+		}
+	}
+}
+
+// A filesystem without hard links (some SMB, CIFS or FUSE mounts) still gets its secret, created in place; one made
+// meanwhile by another process is read, no temporary file stays behind.
+func TestSessionSecretWithoutLinks(t *testing.T) {
+	prev := linkFile
+	t.Cleanup(func() { linkFile = prev })
+	linkFile = func(string, string) error { return &os.LinkError{Op: "link", Err: errors.ErrUnsupported} }
+
+	dir := t.TempDir()
+	s1, err := loadSessionSecret(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, SessionSecretFile)
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("secret file: %v %v", st, err)
+	}
+	if s2, err := loadSessionSecret(dir); err != nil || !bytes.Equal(s1, s2) {
+		t.Errorf("a restart made another secret: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("directory holds %v %v", entries, err)
+	}
+
+	// Another process creates the file between the failed link and the exclusive create: its secret is read.
+	dir = t.TempDir()
+	theirs := strings.Repeat("cd", 32)
+	linkFile = func(_, newname string) error {
+		if err := os.WriteFile(newname, []byte(theirs+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return &os.LinkError{Op: "link", Err: errors.ErrUnsupported}
+	}
+	if s, err := loadSessionSecret(dir); err != nil || string(s) != theirs {
+		t.Errorf("another process's secret: %q %v", s, err)
 	}
 }

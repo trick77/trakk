@@ -411,14 +411,20 @@ func (e *Engine) unheard(a *store.Alert, r alert.Rule, now time.Time) bool {
 func (e *Engine) enter(ctx context.Context, now time.Time, r alert.Rule, site int64, occ alert.Occurrence,
 	baseline bool) error {
 	st, nowMS := e.o.Store, now.UnixMilli()
-	if !baseline && !occ.Quiet && r.Cooldown > 0 {
-		// Back within the cooldown: the row it left reopens, quietly. Its clearing then stays quiet too (told is
-		// still clear): a flapping key is one message, not one per flap.
+	if !occ.Quiet {
 		prev, ok, err := st.LastAlert(ctx, r.Name, site, occ.Key)
 		if err != nil {
 			return err
 		}
-		if ok && prev.LeftAt != nil && prev.State != store.AlertBaseline && nowMS-*prev.LeftAt < r.Cooldown.Milliseconds() {
+		if ok && prev.LeftAt != nil && prev.State == store.AlertBaseline {
+			// A key of the baseline back, whatever the cooldown: older than the rule, no news. Its row reopens as one.
+			fill(&prev, occ)
+			prev.LeftAt, prev.LastAt = nil, nowMS
+			return st.UpdateAlert(ctx, &prev)
+		}
+		// Back within the cooldown: the row it left reopens, quietly. Its clearing then stays quiet too (told is
+		// still clear): a flapping key is one message, not one per flap.
+		if ok && !baseline && r.Cooldown > 0 && prev.LeftAt != nil && nowMS-*prev.LeftAt < r.Cooldown.Milliseconds() {
 			fill(&prev, occ)
 			prev.LeftAt, prev.LastAt = nil, nowMS
 			if prev.State == store.AlertCleared {

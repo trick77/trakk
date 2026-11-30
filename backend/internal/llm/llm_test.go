@@ -329,7 +329,7 @@ func TestBudgetAndFailures(t *testing.T) {
 	r.srv.SetReply(`not json at all`)
 	r.s.Labels(t.Context(), 1, "ua", []string{"curl/8"})
 	r.s.Drain(t.Context()) // fails: no JSON object; the call still counts
-	if u, b, spent := r.s.Usage(t.Context(), 1); u != 1 || b != 5 || spent {
+	if u, b, spent, _ := r.s.Usage(t.Context(), 1); u != 1 || b != 5 || spent {
 		t.Errorf("usage %d/%d spent %v", u, b, spent)
 	}
 	// Backed off: asking again queues nothing for a while.
@@ -343,7 +343,7 @@ func TestBudgetAndFailures(t *testing.T) {
 		r.s.Labels(t.Context(), 1, "ua", []string{ua})
 		r.s.Drain(t.Context())
 	}
-	if u, _, spent := r.s.Usage(t.Context(), 1); u != 4 || spent {
+	if u, _, spent, _ := r.s.Usage(t.Context(), 1); u != 4 || spent {
 		t.Errorf("labels used %d calls, want 4; spent %v with the briefing's call left", u, spent)
 	}
 	calls := len(r.srv.Requests())
@@ -353,7 +353,7 @@ func TestBudgetAndFailures(t *testing.T) {
 	if len(r.srv.Requests()) != calls+1 {
 		t.Error("the briefing found no budget left")
 	}
-	if _, _, spent := r.s.Usage(t.Context(), 1); !spent {
+	if _, _, spent, _ := r.s.Usage(t.Context(), 1); !spent {
 		t.Error("all calls used, budget not reported spent")
 	}
 	// Budget spent: the next job fails without a call.
@@ -387,14 +387,14 @@ func TestBudgetTokensSpent(t *testing.T) {
 	if err := r.st.AddUsage(t.Context(), book); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, spent := r.s.Usage(t.Context(), 1); spent {
+	if _, _, spent, _ := r.s.Usage(t.Context(), 1); spent {
 		t.Error("spent with a token left")
 	}
 	book = store.Usage{SiteID: 1, Day: r.s.day(), OutputTokens: 1}
 	if err := r.st.AddUsage(t.Context(), book); err != nil {
 		t.Fatal(err)
 	}
-	if u, b, spent := r.s.Usage(t.Context(), 1); u != 1 || b != 200 || !spent {
+	if u, b, spent, _ := r.s.Usage(t.Context(), 1); u != 1 || b != 200 || !spent {
 		t.Errorf("usage %d/%d spent %v, want 1/200 spent", u, b, spent)
 	}
 	r.srv.SetReply(`{"headline":"A quiet week","lines":[]}`)
@@ -409,7 +409,7 @@ func TestBudgetTokensSpent(t *testing.T) {
 // its own key.
 func TestFailedBounded(t *testing.T) {
 	r := newRig(t, 0) // no budget: every job fails without a call
-	if _, _, spent := r.s.Usage(t.Context(), 1); spent {
+	if _, _, spent, _ := r.s.Usage(t.Context(), 1); spent {
 		t.Error("a budget of zero reported spent")
 	}
 	for i := range 3 {

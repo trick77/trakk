@@ -63,16 +63,35 @@ func notifyCmd(ctx context.Context, cfg app.Config, test bool, out io.Writer) in
 
 // sendersFor are the senders a run sends with: the wired ones in a normal run on data the simulator did not write,
 // else rec's, which keeps every message: simulated traffic never reaches a real channel (-sim, -demo, a normal start
-// on a directory the simulator wrote). Said once in the log.
+// on a directory the simulator wrote). Without rec (nobody reads the messages) they are dropped: kept, they would
+// pile up for the process's life. Said once in the log.
 func sendersFor(cfg app.Config, mode runMode, c alert.Config, wired map[string]dispatch.Sender,
 	rec *dispatch.Recorder) map[string]dispatch.Sender {
 	if realChannels(cfg, mode) {
 		return wired
 	}
-	if len(c.Channels) > 0 {
-		slog.Info("Simulated traffic: alerts are recorded, no channel is sent to")
+	if rec != nil {
+		if len(c.Channels) > 0 {
+			slog.Info("Simulated traffic: alerts are recorded, no channel is sent to")
+		}
+		return rec.Senders(c)
 	}
-	return rec.Senders(c)
+	if len(c.Channels) > 0 {
+		slog.Info("Simulated traffic: alert messages are dropped, no channel is sent to")
+	}
+	out := map[string]dispatch.Sender{}
+	for _, ch := range c.Channels {
+		out[ch.Name] = dropped{channel: ch}
+	}
+	return out
+}
+
+// dropped takes a message and keeps nothing: a channel on simulated traffic nobody reads the messages of.
+type dropped struct{ channel alert.Channel }
+
+func (s dropped) Deliver(ctx context.Context, title, _ string, _ alert.Severity) []dispatch.Delivery {
+	slog.Debug("Simulated traffic: alert message dropped", "channel", s.channel.Name, "title", title)
+	return []dispatch.Delivery{{Service: s.channel.Service, Err: ctx.Err()}}
 }
 
 // realChannels reports whether this run sends to the real channels: a normal run on data the simulator did not

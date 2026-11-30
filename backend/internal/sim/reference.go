@@ -250,8 +250,12 @@ func WriteReference(dir string) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	if err := mark(filepath.Join(dir, RefMarkerFile), "the simulator's made-up reference data: a normal server "+
-		"discards it and fetches the real data"); err != nil {
+	b, err := json.MarshalIndent(refMarker{WrittenBy: "sim", What: "the simulator's made-up reference data: a " +
+		"normal server discards it and fetches the real data", World: worldVersion}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, RefMarkerFile), append(b, '\n'), 0o600); err != nil {
 		return err
 	}
 	for name, list := range worldLists {
@@ -307,15 +311,32 @@ func botList(list map[string]botService) ([]byte, error) {
 	return json.MarshalIndent(map[string]any{"services": list}, "", " ")
 }
 
-// staleWorld reports whether dir holds an earlier build's world reference: marked, its bot lists other than the
-// world's, and naming none but the world's services. A directory without the marker, or whose list names another
-// service (real data fetched into it since), is never rewritten. An earlier build's list lacked the AI vendor: its
-// roles would stay away, unseen.
+// worldVersion is the world reference's version, kept in RefMarkerFile. Bump it whenever WriteReference's content
+// changes (networks, countries, bot lists): a directory an earlier build wrote is written anew only so. Version 2
+// added the hosting networks AS64511 and AS64512 and the country SG.
+const worldVersion = 2
+
+// refMarker is RefMarkerFile's content; World is missing (0) in a directory written before it was kept.
+type refMarker struct {
+	WrittenBy string `json:"written_by"`
+	What      string `json:"what"`
+	World     int    `json:"world,omitempty"`
+}
+
+// staleWorld reports whether dir holds an earlier build's world reference: marked, naming none but the world's
+// services, and its marker of another world version or its bot lists other than the world's. A directory without the
+// marker, or whose list names another service (real data fetched into it since), is never rewritten. An earlier
+// build's list lacked the AI vendor, its networks the hosting ones: its roles would stay away, unseen.
 func staleWorld(dir string) (bool, error) {
 	if !SimulatedReference(dir) {
 		return false, nil
 	}
-	stale := false
+	b, err := os.ReadFile(filepath.Join(dir, RefMarkerFile)) //nolint:gosec // the directory the caller names
+	if err != nil {
+		return false, err
+	}
+	var m refMarker
+	stale := json.Unmarshal(b, &m) != nil || m.World != worldVersion
 	for name, list := range worldLists {
 		got, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the directory the caller names
 		if errors.Is(err, fs.ErrNotExist) {

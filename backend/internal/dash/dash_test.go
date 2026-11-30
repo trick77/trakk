@@ -3,6 +3,7 @@ package dash
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +39,7 @@ type fakeModel struct {
 	briefIns  []insight.BriefingInput
 	readIns   []insight.ReadingInput
 	urgentSet bool
+	usageErr  error
 }
 
 func (f *fakeModel) Configured() bool { return true }
@@ -69,7 +71,14 @@ func (f *fakeModel) Labels(_ context.Context, _ int64, _ string, values []string
 	}
 	return out
 }
-func (f *fakeModel) Usage(context.Context, int64) (int64, int64, bool) { return 3, 200, false }
+func (f *fakeModel) Usage(context.Context, int64) (int64, int64, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.usageErr != nil {
+		return 0, 200, false, f.usageErr
+	}
+	return 3, 200, false, nil
+}
 
 type rig struct {
 	s     *Server
@@ -1372,6 +1381,20 @@ func TestDomainAndSites(t *testing.T) {
 	if src["feed"] != true {
 		t.Errorf("feed site's sources say no feed: %v", src)
 	}
+	// A model usage not read shows no calls; the rest of the footer stays.
+	model := r.s.Model.(*fakeModel)
+	model.mu.Lock()
+	model.usageErr = errors.New("database is locked")
+	model.mu.Unlock()
+	code, body := r.get(t, "domain", p(feedSite, "range", "7d"))
+	if rules, _ := body["rules"].(map[string]any); code != http.StatusOK || rules == nil ||
+		rules["llm"].(map[string]any)["calls_today"] != float64(0) ||
+		rules["tz"] != "Europe/Zurich" || body["counters"] == nil || body["storage"] == nil {
+		t.Errorf("usage not read: %d %v", code, body)
+	}
+	model.mu.Lock()
+	model.usageErr = nil
+	model.mu.Unlock()
 	_, body = r.get(t, "domain", p(plainSite))
 	if src := body["sources"].(map[string]any); src["server"] != nil || src["feed"] != false {
 		t.Errorf("plain site's sources %v", src)

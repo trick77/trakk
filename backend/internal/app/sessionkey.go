@@ -38,7 +38,9 @@ func sessionKey(cfg Config) ([]byte, error) {
 }
 
 // loadSessionSecret reads dir's session secret, making it on the first start. A directory Trakk cannot write is a
-// start-up error, never a key per start: that would sign everyone out on every restart, silently.
+// start-up error, never a key per start: that would sign everyone out on every restart, silently. A new secret is
+// written whole to a temporary file and only then linked to its name: a process starting beside it never reads a
+// partial one (an empty file would read as broken, "delete it"). Without hard links it is created in place.
 func loadSessionSecret(dir string) ([]byte, error) {
 	path := filepath.Join(dir, SessionSecretFile)
 	s, err := readSessionSecret(path)
@@ -46,6 +48,41 @@ func loadSessionSecret(dir string) ([]byte, error) {
 		return s, err
 	}
 	s = []byte(hex.EncodeToString(auth.RandomKey()))
+	f, err := os.CreateTemp(dir, "."+SessionSecretFile+"-*") // owner-only
+	if err != nil {
+		return nil, fmt.Errorf("creating the session secret: %w (make BACKEND_DATA_DIR writable or set "+
+			"BACKEND_SESSION_SECRET)", err)
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	_, err = f.Write(append(s, '\n'))
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("writing the session secret: %w", err)
+	}
+	err = linkFile(tmp, path)
+	if errors.Is(err, fs.ErrExist) {
+		return readSessionSecret(path) // another process made it meanwhile
+	}
+	if err != nil {
+		// No hard links here (some SMB, CIFS or FUSE mounts): the secret is created in place, as before.
+		return createSessionSecret(path, s)
+	}
+	slog.Info("Session secret created", "file", path)
+	return s, nil
+}
+
+// linkFile publishes the written secret under its name; a variable for the tests of a filesystem without links.
+var linkFile = os.Link
+
+// createSessionSecret writes s to path, created exclusively: the way on a filesystem without hard links, where a
+// process starting beside it may still read it half written.
+func createSessionSecret(path string, s []byte) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a fixed name in the data dir
 	if errors.Is(err, fs.ErrExist) {
 		return readSessionSecret(path) // another process made it meanwhile

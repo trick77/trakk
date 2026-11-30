@@ -2,7 +2,9 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"path/filepath"
@@ -822,6 +824,7 @@ func TestEvalErrorsLevel(t *testing.T) {
 type budgetModel struct {
 	calls, budget int64
 	spent         bool
+	err           error
 }
 
 func (budgetModel) Configured() bool { return true }
@@ -832,8 +835,65 @@ func (budgetModel) Readings(context.Context, []insight.ReadingInput, bool) map[s
 	return nil
 }
 func (budgetModel) Labels(context.Context, int64, string, []string) map[string]string { return nil }
-func (m budgetModel) Usage(context.Context, int64) (int64, int64, bool) {
-	return m.calls, m.budget, m.spent
+func (m budgetModel) Usage(context.Context, int64) (int64, int64, bool, error) {
+	if m.err != nil {
+		return 0, m.budget, false, m.err
+	}
+	return m.calls, m.budget, m.spent, nil
+}
+
+// A usage not read holds the budget's open alert: no clearing, no second opening once it reads again.
+func TestEvalBudgetUsageFails(t *testing.T) {
+	r := newEvalRig(t)
+	c := alert.Parse([]byte(`{`+ops+`, "rules": [{"name": "b", "on": "llm.budget"}]}`),
+		alert.Known{Domains: []string{"example.com", "api.example.com"}, Products: []string{"Lens"}})
+	if len(c.Faults) > 0 {
+		t.Fatal(c.Faults)
+	}
+	m := &budgetModel{calls: 10, budget: 200}
+	v := NewEval(&dash.Server{DB: r.st, Sites: r.reg, RetentionMonths: 25}, c.Rules, time.Time{}, m)
+	rec := &Recorder{}
+	e := New(Options{Store: r.st, Sites: r.reg, Config: c, Senders: rec.Senders(c), Source: v,
+		PublicFQDN: "trakk.example.com", Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	now := r.now
+	step := func(d time.Duration, fails bool) {
+		t.Helper()
+		now = now.Add(d)
+		if err := e.Step(t.Context(), now); (err != nil) != fails {
+			t.Fatalf("step at %v: %v", now, err)
+		}
+	}
+	open := func() store.Alert {
+		t.Helper()
+		rows, err := r.st.InSet(t.Context(), "b", r.web.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].State != store.AlertOpen || rows[0].Due != "" {
+			t.Fatalf("rows %+v", rows)
+		}
+		return rows[0]
+	}
+	step(0, false) // the baseline: nothing spent
+	m.spent, m.calls = true, 200
+	step(5*time.Minute, false)
+	was := open()
+	if n := len(rec.Messages()); n != 1 {
+		t.Fatalf("%d messages on spending", n)
+	}
+	m.err = errors.New("database is locked")
+	step(5*time.Minute, true)
+	if a := open(); a.ID != was.ID {
+		t.Fatalf("row %d, was %d", a.ID, was.ID)
+	}
+	m.err = nil
+	step(5*time.Minute, false)
+	if a := open(); a.ID != was.ID {
+		t.Fatalf("row %d, was %d", a.ID, was.ID)
+	}
+	if n := len(rec.Messages()); n != 1 {
+		t.Fatalf("%d messages: the alert cleared or opened again", n)
+	}
 }
 
 // The model says when its budget is spent: tokens run out with calls to spare.
@@ -842,8 +902,8 @@ func TestEvalBudget(t *testing.T) {
 	for _, tc := range []struct {
 		m    insight.Model
 		want int
-	}{{nil, 0}, {budgetModel{10, 200, false}, 0}, {budgetModel{200, 200, true}, 1},
-		{budgetModel{150, 200, true}, 1}} {
+	}{{nil, 0}, {budgetModel{calls: 10, budget: 200}, 0}, {budgetModel{calls: 200, budget: 200, spent: true}, 1},
+		{budgetModel{calls: 150, budget: 200, spent: true}, 1}} {
 		v, c := r.eval(`{"name": "b", "on": "llm.budget"}`, time.Time{}, tc.m)
 		occ, ok := r.occ(v, c.Rules[0], r.web)
 		if !ok || len(occ) != tc.want {
