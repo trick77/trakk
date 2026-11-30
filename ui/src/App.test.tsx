@@ -33,6 +33,7 @@ import {
   fixtureFetch,
 } from "./fixtures";
 import { SEP, joinSep, pct, rawSince } from "./format";
+import { midCut } from "./Noteworthy";
 import { VitalHint, isDragClick } from "./ui";
 
 let calls: string[] = [];
@@ -675,26 +676,48 @@ describe("dashboard on a domain with a server feed", () => {
     start();
     const nw = await screen.findByRole("region", { name: "Noteworthy" });
     const rows = await within(nw).findAllByRole("button");
-    // Under the model's statement: the computed one, then the detail.
-    expect(rows[2].querySelector(".det")?.textContent).toBe(
-      `New probed path: GET /.env, and 1 related${SEP}212 probes of New probed path: GET /.env${SEP}71 probes of New probed path: GET /wp-login.php`,
+    // Merged probes: a chip per path, a long one cut in the middle, and no
+    // detail line (the chips name each).
+    const chips = [...rows[2].querySelectorAll(".chip")].map(
+      (c) => c.textContent,
     );
+    expect(chips).toEqual([
+      "GET /.env212",
+      "GET /wp-con…/font-awesome/js/regular.php71",
+      "GET /wp-login.php16",
+      "GET /cmd.php12",
+      "+2",
+    ]);
+    expect(rows[2].querySelector(".det")).toBeNull();
     expect(rows[2].querySelector(".to")).toHaveTextContent(
-      "Traffic › Probed paths",
+      "Show probed paths →",
     );
-    // Computed text alone: the detail only, unmarked.
+    // A block candidate: its prefixes whole, the facts below them.
+    expect(
+      [...rows[4].querySelectorAll(".chip")].map((c) => c.textContent),
+    ).toEqual(["198.51.100.0/231620", "198.51.102.0/24720"]);
     expect(rows[4].querySelector(".det")?.textContent).toBe(
       `3 addresses, all unknown automated${SEP}no human seen there in the last 7 d${SEP}88.5 % of all requests`,
     );
     expect(rows[4].querySelector(".det .gen")).toBeNull();
-    expect(rows[4].querySelector(".to")).toHaveTextContent(
-      "Visitors › By address",
-    );
+    expect(rows[4].querySelector(".to")).toHaveTextContent("Show visitors →");
     // A model line without detail: the computed statement alone.
     expect(rows[0].querySelector(".det")).toHaveTextContent(
       'New error: TypeError: cannot read "prefixes"',
     );
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("cuts a request path in the middle, keeping its last segments", () => {
+    expect(midCut("GET /.env")).toBe("GET /.env");
+    const long =
+      "GET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php";
+    expect(midCut(long)).toBe("GET /wp-con…/font-awesome/js/regular.php");
+    expect(midCut(long).length).toBeLessThanOrEqual(41);
+    const post =
+      "POST /wp-admin/admin-ajax.php?action=revslider_ajax_action&client_action=update_plugin";
+    expect(midCut(post).length).toBeLessThanOrEqual(41);
+    expect(midCut(post).startsWith("POST /")).toBe(true);
   });
 
   it("jumps from a finding to its panel or into the log", async () => {
@@ -705,43 +728,21 @@ describe("dashboard on a domain with a server feed", () => {
     expect(within(nw).getByText("1 more finding")).toBeInTheDocument();
     // The computed text where the model wrote none.
     expect(
-      within(nw).getByText(
-        "Block candidate: 198.51.100.0/23, 198.51.102.0/24 (AS64510 Example Cloud)",
-      ),
+      within(nw).getByText("Block candidate in AS64510 Example Cloud"),
     ).not.toHaveClass("gen");
     // A line over findings that add up shows their sum, one over findings
-    // that do not how many it covers; the detail names each.
+    // that do not how many it covers.
+    // Parts: the shown ones whole, the rest counted.
     expect(rows[2]).toHaveAccessibleName(
-      "283 probes of: Scanners look for secrets and logins, opens Traffic › Probed paths",
+      "327 probes of: Scanners look for secrets and logins. GET /.env, GET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php, GET /wp-login.php, GET /cmd.php, and 2 more. Show probed paths",
+    );
+    expect(rows[4].getAttribute("aria-label")).toContain(
+      ". 198.51.100.0/23, 198.51.102.0/24. Show visitors",
     );
     expect(rows[3]).toHaveAccessibleName(
-      "2 findings: Hacker News brought a wave of new people, opens Content › Referrers",
+      "2 findings: Hacker News brought a wave of new people. Show referrers",
     );
     expect(rows[3].querySelector("b")).toHaveTextContent("2");
-    // A detail line its row shows whole opens no tip.
-    fireEvent.mouseMove(rows[3], { clientX: 10, clientY: 10 });
-    expect(screen.queryByRole("tooltip")).toBeNull();
-    // Cut: the tip says it whole.
-    const cut = vi
-      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
-      .mockReturnValue(500);
-    onTestFinished(() => cut.mockRestore());
-    fireEvent.mouseMove(rows[3], { clientX: 10, clientY: 10 });
-    expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "New referrer: news.ycombinator.com, and 1 related",
-    );
-    expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "749 visitors from New referrer",
-    );
-    fireEvent.mouseLeave(rows[3]);
-    fireEvent.mouseMove(rows[4], { clientX: 10, clientY: 10 });
-    expect(screen.getByRole("tooltip")).toHaveTextContent("2340 requests from");
-    fireEvent.mouseLeave(rows[4]);
-    fireEvent.mouseMove(rows[1], { clientX: 10, clientY: 10 });
-    expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "6.2 % of all requests",
-    );
-    fireEvent.mouseLeave(rows[1]);
     // An address finding opens that visitor's detail.
     fireEvent.click(rows[4]);
     const detail = await screen.findByRole("region", { name: "Visitor" });
@@ -765,16 +766,92 @@ describe("dashboard on a domain with a server feed", () => {
   it("shows a block candidate with selectable prefixes", async () => {
     start();
     const nw = await screen.findByRole("region", { name: "Noteworthy" });
-    const say = await within(nw).findByText(
-      /^Block candidate: 198\.51\.100\.0\/23, 198\.51\.102\.0\/24/,
+    // A prefix is never cut: only request paths are.
+    const chip = await within(nw).findByText(
+      (_, el) =>
+        el?.classList.contains("chip") === true &&
+        el.firstChild?.textContent === "198.51.100.0/23",
     );
-    const row = say.closest<HTMLElement>('[role="button"]');
+    expect(chip).toHaveAttribute("data-full", "198.51.100.0/23");
+    const row = chip.closest<HTMLElement>('[role="button"]');
     // Not a <button>: its text can be selected and copied.
     expect(row).not.toBeNull();
     expect(row?.tagName).not.toBe("BUTTON");
     expect(row?.querySelector(".det")).toHaveTextContent(
       "no human seen there in the last 7 d",
     );
+    // A click on a chip selects it, the row does not open.
+    const at = window.location.href;
+    fireEvent.click(chip);
+    expect(window.location.href).toBe(at);
+  });
+
+  it("opens the row from its '+N' chip, not from a named one", async () => {
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    onTestFinished(() => {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    });
+    start();
+    const nw = await screen.findByRole("region", { name: "Noteworthy" });
+    const more = await within(nw).findByText("+2");
+    const row = more.closest<HTMLElement>('[role="button"]');
+    fireEvent.click(row!.querySelector(".chip[data-full]")!);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.click(more);
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect(scroll.mock.contexts.at(-1)).toHaveAttribute("id", "probed-panel");
+  });
+
+  it("copies a cut chip's whole label", async () => {
+    start();
+    const nw = await screen.findByRole("region", { name: "Noteworthy" });
+    const more = await within(nw).findByText("+2");
+    const row = more.closest<HTMLElement>('[role="button"]')!;
+    const chips = row.querySelectorAll<HTMLElement>(".chip[data-full]");
+    const copy = (range: Range) => {
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      const setData = vi.fn();
+      const kept = fireEvent.copy(chips[0], { clipboardData: { setData } });
+      sel.removeAllRanges();
+      return { setData, kept };
+    };
+    // Across chips: each its whole label, a line apiece, no figures.
+    const across = document.createRange();
+    across.setStartBefore(chips[0]);
+    across.setEndAfter(chips[1]);
+    const a = copy(across);
+    expect(a.kept).toBe(false);
+    expect(a.setData).toHaveBeenCalledWith(
+      "text/plain",
+      "GET /.env\nGET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php",
+    );
+    // Inside one cut chip: its label.
+    const inside = document.createRange();
+    inside.selectNodeContents(chips[1]);
+    expect(copy(inside).setData).toHaveBeenCalledWith(
+      "text/plain",
+      "GET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php",
+    );
+    // An uncut chip: its label without its figure.
+    const block = nw.querySelector<HTMLElement>(
+      '.chip[data-full="198.51.100.0/23"]',
+    )!;
+    const whole = document.createRange();
+    whole.selectNodeContents(block);
+    const w = copy(whole);
+    expect(w.kept).toBe(false);
+    expect(w.setData).toHaveBeenCalledWith("text/plain", "198.51.100.0/23");
+    // No chip touched: the browser's own copy.
+    const say = row.querySelector<HTMLElement>(".say")!;
+    const plain = document.createRange();
+    plain.selectNodeContents(say);
+    const p = copy(plain);
+    expect(p.kept).toBe(true);
+    expect(p.setData).not.toHaveBeenCalled();
   });
 
   it("lists visitors with sorts, filter, search, show all and the detail", async () => {
@@ -4375,7 +4452,7 @@ describe("the watch", () => {
     const lines = await within(nw).findAllByRole("button");
     expect(lines[0]).toHaveAttribute(
       "aria-label",
-      "4 addresses loaded: New script host: cdn.evil.example, opens Content › Script hosts",
+      "4 addresses loaded: New script host: cdn.evil.example. Show script hosts",
     );
     const s = await screen.findByRole("region", { name: "Script hosts" });
     await within(s).findByText("cdn.evil.example");

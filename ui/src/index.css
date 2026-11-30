@@ -949,7 +949,9 @@ table.t tbody tr.sel {
   box-shadow: 0 0 0 3px var(--color-panel);
 }
 
-/* Noteworthy: one row per finding, the kind as the coloured edge. */
+/* Noteworthy: one row per finding, the kind as the coloured edge. The
+   figure sits centred on rows of up to five lines; a wide one (+2230.8 %,
+   23×) narrows its caption, never runs over it. */
 .nw {
   list-style: none;
   margin: 0;
@@ -963,22 +965,32 @@ table.t tbody tr.sel {
   width: 100%;
   cursor: pointer;
   display: grid;
-  grid-template-columns: 76px 112px minmax(0, 1fr) 190px 18px;
-  align-items: baseline;
+  /* The figure's cell: 76 px figure, 12 px gap, 112 px caption. */
+  grid-template-columns: 200px minmax(0, 1fr) auto;
+  align-items: center;
   gap: 12px;
   padding: 12px 16px;
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.028);
   box-shadow: inset 3px 0 0 var(--c);
   @media (max-width: 1099px) {
-    grid-template-columns: 76px 104px minmax(0, 1fr) 18px;
+    grid-template-columns: 192px minmax(0, 1fr) auto;
   }
 }
 .nw-row:hover,
 .nw-row:focus-visible {
   background: var(--color-active);
 }
+.nw .fig {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+/* Never cut: the caption gives way. */
 .nw b {
+  flex: none;
+  min-width: 76px;
   font: 500 22px/1 var(--font-serif);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -986,11 +998,16 @@ table.t tbody tr.sel {
   white-space: nowrap;
 }
 .nw small {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
+  line-height: 1.25;
   color: var(--color-muted);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* Three lines: a 140-character model line needs them at 1100-1200 px, two
    cut it (one lost half of most lines in a narrow column). */
@@ -1004,26 +1021,65 @@ table.t tbody tr.sel {
   line-clamp: 3;
   overflow: hidden;
 }
+/* Two lines: one cut most details in half. */
 .nw .det {
-  display: block;
   margin-top: 2px;
   font-size: 12.5px;
   color: var(--color-faint);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+/* A finding's members, each selectable whole. A request path comes cut in
+   the middle; the end ellipsis only catches what still does not fit. */
+.nw .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.nw .chip {
+  font-size: 12px;
+  color: var(--color-muted);
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  padding: 1px 6px;
   white-space: nowrap;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: all;
+  cursor: text;
 }
+/* "+N" opens the row like the rest of it: nothing to select. */
+.nw .chip.more {
+  user-select: none;
+  cursor: inherit;
+}
+.nw .chip i {
+  font-style: normal;
+  color: var(--color-faint);
+  margin-left: 5px;
+}
+/* Never cut: the column takes what it needs. */
 .nw .to {
   font-size: 12.5px;
   color: var(--color-muted);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: right;
   @media (max-width: 1099px) {
-    display: none;
+    .lbl {
+      display: none;
+    }
   }
 }
-.nw em {
+.nw-row:hover .to,
+.nw-row:focus-visible .to {
+  color: var(--color-ink);
+}
+.nw .to i {
   font-style: normal;
   color: var(--color-faint);
 }

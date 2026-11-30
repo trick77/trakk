@@ -1,5 +1,7 @@
+import type { ClipboardEvent } from "react";
 import {
   api,
+  type Finding,
   type FindingKind,
   type Noteworthy as NW,
   type Panel as PanelKey,
@@ -15,9 +17,7 @@ import {
   GenText,
   Panel,
   Skeleton,
-  Tip,
   useDash,
-  useTip,
 } from "./ui";
 
 const KIND: Record<FindingKind, { label: string; color: string }> = {
@@ -26,34 +26,119 @@ const KIND: Record<FindingKind, { label: string; color: string }> = {
   people: { label: "people", color: "var(--color-s1)" },
 };
 
-// Where a finding's line leads, in the names the page shows: the section,
-// then the card. "Content" is the website's section, an API's is "API";
-// errors without a feed sit outside any section.
+// What a click on a finding's line does, as an action: a location
+// ("Traffic › Probed paths") read as a breadcrumb and its separator as cut.
 const TARGET: Record<PanelKey, string> = {
-  errors: "Traffic › Errors",
-  visitors: "Visitors › By address",
-  referrers: "Content › Referrers",
-  probed: "Traffic › Probed paths",
-  events: "Content › Events",
-  endpoints: "API › Endpoints",
-  failures: "API › Failures",
-  domain: "This domain",
-  log: "Log",
-  scripts: "Content › Script hosts",
+  errors: "Show errors",
+  visitors: "Show visitors",
+  referrers: "Show referrers",
+  probed: "Show probed paths",
+  events: "Show events",
+  endpoints: "Show endpoints",
+  failures: "Show failures",
+  domain: "Show this domain",
+  log: "Open the log",
+  scripts: "Show script hosts",
 };
 
-function targetLabel(p: PanelKey, isApi: boolean, feed: boolean): string {
-  if (p === "errors" && !feed) return "Errors";
-  const t = TARGET[p] ?? "";
-  return isApi ? t.replace(/^Content ›/, "API ›") : t;
+function targetLabel(p: PanelKey): string {
+  return TARGET[p] ?? "";
+}
+
+// The chips a row shows at most; the rest as "+N".
+const CHIPS = 4;
+
+// A request path cut in the middle: the method and the path's start, then
+// the tail from a "/" so its last segments survive (they tell one probe
+// from another). At most max + 1 characters.
+export function midCut(s: string, max = 40): string {
+  if (s.length <= max) return s;
+  const sp = s.indexOf(" ") + 1;
+  const keepEnd = max - sp - 1 - 6;
+  let tail = s.slice(s.length - keepEnd);
+  const slash = tail.indexOf("/");
+  if (slash > 0 && slash < tail.length - 8) tail = tail.slice(slash);
+  const headLen = Math.max(sp + 6, max - tail.length - 1);
+  return s.slice(0, headLen) + "…" + tail;
+}
+
+// Only request paths are cut in the middle: an address or a prefix cut
+// there reads as another one.
+const isRequest = (label: string) => /^[A-Z]+ \//.test(label);
+
+// A copy over chips takes their whole labels without their figures (a
+// prefix with its count glued on is no use in a firewall rule): the
+// selection as the browser would copy it, each chip's text swapped for its
+// label. A selection touching no chip copies as the browser does.
+function copyChips(e: ClipboardEvent<HTMLElement>) {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  const touched = [
+    ...e.currentTarget.querySelectorAll<HTMLElement>(".chip[data-full]"),
+  ].some((c) => range.intersectsNode(c));
+  if (!touched) return;
+  // Within one chip (a click selects it whole) the clone holds no chip.
+  const anc = range.commonAncestorContainer;
+  const own = (
+    anc instanceof Element ? anc : anc.parentElement
+  )?.closest<HTMLElement>(".chip[data-full]");
+  let text: string;
+  if (own) text = own.dataset.full ?? "";
+  else {
+    const frag = range.cloneContents();
+    // A line per chip: they sit side by side with nothing between them.
+    for (const c of frag.querySelectorAll<HTMLElement>(".chip[data-full]"))
+      c.replaceWith(document.createTextNode(`${c.dataset.full ?? ""}\n`));
+    text = (frag.textContent ?? "").replace(/\n+$/, "");
+  }
+  e.clipboardData.setData("text/plain", text);
+  e.preventDefault();
+}
+
+// A click on a chip selects it; the row does not open.
+const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+
+// The parts as the row's name says them: the shown ones whole, the rest
+// counted.
+function partsLabel(parts: { label: string }[]): string {
+  const rest = parts.length - CHIPS;
+  const shown = parts.slice(0, CHIPS).map((p) => p.label);
+  return shown.join(", ") + (rest > 0 ? `, and ${num(rest)} more` : "");
+}
+
+function Chips({
+  parts,
+  hang,
+}: {
+  parts: NonNullable<Finding["parts"]>;
+  hang: boolean;
+}) {
+  const rest = parts.length - CHIPS;
+  return (
+    <span className={`chips ${hang ? "pl-4" : ""}`}>
+      {parts.slice(0, CHIPS).map((p, i) => (
+        <span
+          key={`${i}:${p.label}`}
+          className="chip"
+          data-full={p.label}
+          onClick={stop}
+        >
+          {isRequest(p.label) ? midCut(p.label) : p.label}
+          <i>{p.figure}</i>
+        </span>
+      ))}
+      {/* Opens the row like the rest of it. */}
+      {rest > 0 && <span className="chip more">+{num(rest)}</span>}
+    </span>
+  );
 }
 
 // The briefing: one headline, at most five one-row findings. The figure
 // is computed, the statement the model's (✦) or the computed text; below
-// it the detail, and where the whole line jumps to.
+// it the detail or the finding's parts, and where the whole line jumps to.
 export function Noteworthy() {
-  const { scope, goPanel, site: info, feed } = useDash();
-  const isApi = info.kind === "api" && info.feed;
+  const { scope, goPanel } = useDash();
   const { site, range } = scope;
   // The backend compares with the previous period whatever the comparison
   // setting (and for every audience): a change of either is no new query.
@@ -62,7 +147,6 @@ export function Noteworthy() {
     (s) => api.noteworthy(scope, s),
     site,
   );
-  const { tip, show, hide } = useTip();
   return (
     <Panel
       id="noteworthy"
@@ -98,61 +182,62 @@ export function Noteworthy() {
           {nw.data.items.length === 0 ? (
             <Empty>Nothing stands out in this range.</Empty>
           ) : (
-            <ul className="nw">
+            <ul className="nw" onCopy={copyChips}>
               {nw.data.items.slice(0, 5).map((f, _, shown) => {
                 // The lines share the mark's margin when one has the mark.
                 const hangItems = shown.some((x) => x.gen);
+                // Starts where the statement's text does.
+                const pad = hangItems ? "pl-4" : "";
                 // A line over findings whose figures do not add up has
                 // none: it shows how many findings it covers.
                 const figure = f.figure || num(f.ids.length);
                 const unit = f.figure ? f.unit : "findings";
-                // Under the model's statement the computed one leads.
-                const det = (f.gen ? [f.text, ...f.detail] : f.detail).join(
-                  SEP,
-                );
-                const to = targetLabel(f.target.panel, isApi, feed);
+                const to = targetLabel(f.target.panel);
+                const parts = f.parts?.length ? f.parts : null;
+                const merged = f.ids.length > 1;
+                let body;
+                if (parts && merged) {
+                  // The chips name each member: no text or detail line.
+                  body = <Chips parts={parts} hang={hangItems} />;
+                } else if (parts) {
+                  const det = f.detail.join(SEP);
+                  body = (
+                    <>
+                      {f.gen && <span className={`det ${pad}`}>{f.text}</span>}
+                      <Chips parts={parts} hang={hangItems} />
+                      {det && <span className={`det ${pad}`}>{det}</span>}
+                    </>
+                  );
+                } else {
+                  // Under the model's statement the computed one leads.
+                  const det = (f.gen ? [f.text, ...f.detail] : f.detail).join(
+                    SEP,
+                  );
+                  body = det && <span className={`det ${pad}`}>{det}</span>;
+                }
                 return (
                   <li key={f.id}>
                     <Clickable
                       as="div"
                       className="nw-row"
                       style={{ ["--c" as string]: KIND[f.kind]?.color }}
-                      aria-label={`${figure} ${unit}: ${f.gen ?? f.text}${to ? `, opens ${to}` : ""}`}
-                      onClick={() => {
-                        hide();
-                        goPanel(f.target.panel, f.target.filter);
-                      }}
-                      // The detail whole, only where its line cuts it.
-                      onMouseMove={(e) => {
-                        const d =
-                          e.currentTarget.querySelector<HTMLElement>(".det");
-                        if (!d || d.scrollWidth <= d.clientWidth) {
-                          hide();
-                          return;
-                        }
-                        show(
-                          e,
-                          f.gen ? f.text : `${figure} ${unit}`,
-                          f.detail.map((d) => [d, ""] as [string, string]),
-                        );
-                      }}
-                      onMouseLeave={hide}
+                      aria-label={`${figure} ${unit}: ${f.gen ?? f.text}. ${parts ? `${partsLabel(parts)}. ` : ""}${to}`}
+                      onClick={() => goPanel(f.target.panel, f.target.filter)}
                     >
-                      <b>{figure}</b>
-                      <small>{unit}</small>
+                      <span className="fig">
+                        <b>{figure}</b>
+                        <small>{unit}</small>
+                      </span>
                       <span className="min-w-0">
                         <span className="say">
                           <GenText hang={hangItems} gen={f.gen} text={f.text} />
                         </span>
-                        {/* Starts where the statement's text does. */}
-                        {det && (
-                          <span className={`det ${hangItems ? "pl-4" : ""}`}>
-                            {det}
-                          </span>
-                        )}
+                        {body}
                       </span>
-                      <span className="to">{to}</span>
-                      <em>→</em>
+                      <span className="to">
+                        <span className="lbl">{to} </span>
+                        <i>→</i>
+                      </span>
                     </Clickable>
                   </li>
                 );
@@ -172,7 +257,6 @@ export function Noteworthy() {
           </div>
         </>
       )}
-      <Tip tip={tip} />
     </Panel>
   );
 }

@@ -144,6 +144,9 @@ export type Finding = {
   gen: string | null;
   text: string;
   detail: string[];
+  // One per member when a finding names several of one sort (merged probes,
+  // a block candidate's prefixes); absent otherwise.
+  parts?: { label: string; figure: string }[];
   target: { panel: Panel; filter: Record<string, string> };
 };
 
