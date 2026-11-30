@@ -37,17 +37,23 @@ import (
 // day without rows in the audience's parts counted no session: age retention takes a day's per-address rows with
 // its raw, its other rows stay.
 func (s *Server) actors(ctx context.Context, q *query, from, to time.Time) (map[string]*actor, error) {
-	out, _, err := s.actorsRead(ctx, q, from, to)
+	out, _, err := s.actorsRead(ctx, q, from, to, false)
 	return out, err
 }
 
 // actorsRead is actors, and the pieces it read nothing of although their day has an agg_day row (it held events):
 // no clean aggregates and the raw gone, a rebuild under way while read and the raw gone, raw cut off its grain. A
-// piece of a day without a row (nothing there) or of the future is read.
-func (s *Server) actorsRead(ctx context.Context, q *query, from, to time.Time) (map[string]*actor, int, error) {
+// piece of a day without a row (nothing there) or of the future is read. spans: each key's active time and days
+// too (actor.activeMS, dayMask; bit 0 is from's UTC day).
+func (s *Server) actorsRead(ctx context.Context, q *query, from, to time.Time, spans bool) (map[string]*actor, int,
+	error) {
 	pl, err := s.planOf(ctx, q)
 	if err != nil {
 		return nil, 0, err
+	}
+	base := noSpans
+	if spans {
+		base = ms(from) / dayMS
 	}
 	unread := 0
 	out := map[string]*actor{}
@@ -60,20 +66,20 @@ func (s *Server) actorsRead(ctx context.Context, q *query, from, to time.Time) (
 		raw := func() error {
 			wasRaw = true
 			if !prevAgg || !counted.Equal(pc[0]) {
-				return s.actorPiece(ctx, q, pc[0], pc[1], sessions, out)
+				return s.actorPiece(ctx, q, pc[0], pc[1], base, sessions, out)
 			}
 			if pl.rawOK(ms(pc[0])/dayMS - 1) {
 				if err := s.actorSessions(ctx, q, pc[0].Add(-readSpan), pc[0], sessions, nil); err != nil {
 					return err
 				}
-				return s.actorPiece(ctx, q, pc[0], pc[1], sessions, out)
+				return s.actorPiece(ctx, q, pc[0], pc[1], base, sessions, out)
 			}
 			carried, err := s.carriedOn(ctx, q, q.aud, ms(pc[0])/dayMS, "")
 			if err != nil {
 				return err
 			}
 			piece := map[string]*actor{}
-			if err := s.actorPiece(ctx, q, pc[0], pc[1], sessions, piece); err != nil {
+			if err := s.actorPiece(ctx, q, pc[0], pc[1], base, sessions, piece); err != nil {
 				return err
 			}
 			for k, a := range piece {
@@ -86,7 +92,7 @@ func (s *Server) actorsRead(ctx context.Context, q *query, from, to time.Time) (
 			err = raw()
 		} else {
 			err = pl.read(ctx, pc[0], pc[1], readSpan, !q.p.agg, func() (bool, error) {
-				ok, n, err := s.actorDay(ctx, q, ms(pc[0])/dayMS, stitch(counted, pc[0]), out)
+				ok, n, err := s.actorDay(ctx, q, ms(pc[0])/dayMS, stitch(counted, pc[0]), base, out)
 				wasAgg, held = ok, n
 				return ok, err
 			}, raw)
@@ -151,19 +157,42 @@ func headCut(from time.Time, pl *plan) bool {
 	return true
 }
 
-// actorPiece adds one raw piece's sums per key to out.
-func (s *Server) actorPiece(ctx context.Context, q *query, from, to time.Time, sessions map[uint64]struct{},
-	out map[string]*actor) error {
+// noSpans is actorPiece's and actorDay's base when no active time is asked for.
+const noSpans = int64(-1)
+
+// spanned sets a piece's active time and day bit, base the read's first UTC day (noSpans: none): the piece's latest
+// event less its earliest (every source, the audience's, as an aggregate day's first_ts and last_ts), its day's bit
+// when it holds a request.
+func (a *actor) spanned(base, day, first int64) {
+	if base == noSpans {
+		return
+	}
+	a.activeMS = a.last - first
+	if i := day - base; a.requests > 0 && i >= 0 && i < 64 {
+		a.dayMask = 1 << i
+	}
+}
+
+// actorPiece adds one raw piece's sums per key to out; base: the read's first UTC day for each key's active time,
+// noSpans for none.
+func (s *Server) actorPiece(ctx context.Context, q *query, from, to time.Time, base int64,
+	sessions map[uint64]struct{}, out map[string]*actor) error {
 	if err := s.actorSessions(ctx, q, from, to, sessions, out); err != nil {
 		return err
 	}
 	// One MAX only: SQLite then takes the bare columns (ua, asn, country, cls) from the row holding it, the key's
-	// latest event. A second MIN or MAX would make that row arbitrary.
+	// latest event. A second MIN or MAX would make that row arbitrary, so the key's earliest event (active time
+	// only) is a subquery: one seek on event_site_actor (site_id, ip_key, ts) per key, in the same statement.
+	first := "0"
+	if base != noSpans {
+		first = `(SELECT MIN(f.ts) FROM event f WHERE f.site_id = ?1 AND f.ip_key = event.ip_key AND f.ts >= ?2
+			AND f.ts < ?3 AND ` + audWhere(q.aud) + `)`
+	}
 	rows, err := s.query(ctx, `SELECT ip_key,
 		SUM(kind = 'page_view'), SUM(source = 'server'), SUM(source = 'server' AND status >= 400),
 		SUM(source = 'browser' AND `+eventKinds+`), MAX(ts), ua, asn, country, cls,
-		SUM(source = 'browser') > 0, SUM(cls = 1) > 0, SUM(cls != `+strconv.Itoa(store.ClsUnknown)+`) > 0
-		FROM event WHERE site_id = ? AND ts >= ? AND ts < ? AND `+audWhere(q.aud)+` GROUP BY ip_key`,
+		SUM(source = 'browser') > 0, SUM(cls = 1) > 0, SUM(cls != `+strconv.Itoa(store.ClsUnknown)+`) > 0, `+first+`
+		FROM event WHERE site_id = ?1 AND ts >= ?2 AND ts < ?3 AND `+audWhere(q.aud)+` GROUP BY ip_key`,
 		q.site.ID, ms(from), ms(to))
 	if err != nil {
 		return err
@@ -171,10 +200,12 @@ func (s *Server) actorPiece(ctx context.Context, q *query, from, to time.Time, s
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var a actor
+		var firstTS int64
 		if err := rows.Scan(&a.key, &a.views, &a.requests, &a.refused, &a.events, &a.last, &a.ua,
-			&a.asn, &a.country, &a.cls, &a.browser, &a.human, &a.other); err != nil {
+			&a.asn, &a.country, &a.cls, &a.browser, &a.human, &a.other, &firstTS); err != nil {
 			return err
 		}
+		a.spanned(base, ms(from)/dayMS, firstTS)
 		actorOf(out, a.key).add(&a)
 	}
 	return rows.Err()
@@ -183,6 +214,8 @@ func (s *Server) actorPiece(ctx context.Context, q *query, from, to time.Time, s
 // add adds one piece's sums of the key; the latest event's client, network and country win, as the visitor detail
 // shows them (a piece without a network or country keeps the earlier one's).
 func (g *actor) add(a *actor) {
+	g.activeMS += a.activeMS
+	g.dayMask |= a.dayMask
 	g.views += a.views
 	g.requests += a.requests
 	g.refused += a.refused
@@ -263,7 +296,7 @@ func dayActor(parts []addrRow, stitch bool) *actor {
 
 // actorDay adds one day's agg_addr rows (the audience's parts) to out, ok false when the day is not clean in the
 // statement's snapshot; held is whether it had any.
-func (s *Server) actorDay(ctx context.Context, q *query, day int64, stitch bool,
+func (s *Server) actorDay(ctx context.Context, q *query, day int64, stitch bool, base int64,
 	out map[string]*actor) (ok, held bool, err error) {
 	rows, err := s.query(ctx, `SELECT d.ok, `+addrCols+aggFrom("agg_addr", "t.day = ?2"+partCond(q.aud)),
 		q.site.ID, day)
@@ -288,7 +321,10 @@ func (s *Server) actorDay(ctx context.Context, q *query, day int64, stitch bool,
 		return false, false, err
 	}
 	for key, parts := range byKey {
-		actorOf(out, key).add(dayActor(parts, stitch))
+		a := dayActor(parts, stitch)
+		// One span per key-day across its parts, as a raw piece's over the day's events.
+		a.spanned(base, day, a.first)
+		actorOf(out, key).add(a)
 	}
 	return true, len(byKey) > 0, nil
 }

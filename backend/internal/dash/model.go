@@ -69,6 +69,14 @@ type actor struct {
 	// other: an event of the key carries a class other than unknown (a raw piece's every event; an aggregate day's
 	// latest event per part only, so a class the key left within a part of that day is missed).
 	other bool
+	// activeMS is the time the key was active: per piece (a UTC day at most), its latest event less its earliest,
+	// summed; read only when asked (actorsRead's spans). Known limit: a key seen at 00:05 and 23:55 spans that day,
+	// its pace reads low (toward fewer block candidates). dayMask holds a bit per UTC day with a request of it, bit 0
+	// the read's first day: block windows are 31 days at most (24h, 7d, 30d, the 30 days of 90d and 12mo), a day
+	// past bit 63 is not marked. A mask, not a count, so a run's or a network's keys add up to the union of their
+	// days.
+	activeMS int64
+	dayMask  uint64
 }
 
 // humanKey is an address key a person used, and its network.

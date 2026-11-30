@@ -487,6 +487,7 @@ func TestPromptsOneFigureRule(t *testing.T) {
 	}
 	// Block candidates are told by their id, not their text, and their line is no instruction.
 	if !strings.Contains(briefPrompt, "id starts with block:") || !strings.Contains(briefPrompt, "without its version") ||
+		!strings.Contains(briefPrompt, "contains digits, describe it without spelling the name") ||
 		strings.Contains(briefPrompt, "Block candidate") {
 		t.Errorf("briefing prompt: %s", briefPrompt)
 	}
@@ -541,6 +542,10 @@ func TestHelpers(t *testing.T) {
 		// briefing prompt asks for the name alone.
 		"Exabot, the Exalead search crawler, reads every page":     true,
 		"Exabot/3.0, the Exalead search crawler, reads every page": false,
+		// A name with digits trips the figure rule however it is meant: the prompt has the model describe it
+		// without spelling it.
+		"MJ12bot crawls for a backlink index": false, "360Spider crawls every page": false,
+		"A backlink index crawler reads every page": true,
 	} {
 		if noFigures(text) != ok {
 			t.Errorf("noFigures(%q) = %v", text, !ok)
