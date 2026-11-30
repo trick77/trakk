@@ -348,7 +348,7 @@ func (s *Server) findings(ctx context.Context, q *query, tiles []tile, th Thresh
 			p := t.Change["pct"].(float64)
 			if math.Abs(p) >= th.TrendVisitorsPct {
 				// The direction is part of the id: a line written for a rise never sits beside a fall.
-				add(insight.Fact{ID: "trend:visitors:" + upDown(p), Kind: "people", Figure: signed(p) + " %", Unit: "visitors",
+				add(insight.Fact{ID: "trend:visitors:" + upDown(p), Kind: "people", Figure: changePct(p), Unit: "visitors",
 					Text:  fmt.Sprintf("Visitors %s against the %s (%s, was %s)", upDown(p), q.p.prevL, num(t.Value), num(*t.Prev)),
 					Score: 100 + math.Abs(p), Target: insight.Target{Panel: "log",
 						Filter: map[string]string{"kind": "page_view"}}, Value: t.Value, Change: p})
@@ -363,7 +363,7 @@ func (s *Server) findings(ctx context.Context, q *query, tiles []tile, th Thresh
 			}
 		case t.Key == "calls" && t.Change != nil && t.Change["pct"] != nil && t.Value >= th.TrendCalls:
 			if p := t.Change["pct"].(float64); math.Abs(p) >= th.TrendCallsPct {
-				add(insight.Fact{ID: "trend:calls:" + upDown(p), Kind: "automation", Figure: signed(p) + " %", Unit: "calls",
+				add(insight.Fact{ID: "trend:calls:" + upDown(p), Kind: "automation", Figure: changePct(p), Unit: "calls",
 					Text:  fmt.Sprintf("Calls %s against the %s (%s, was %s)", upDown(p), q.p.prevL, num(t.Value), num(*t.Prev)),
 					Score: 100 + math.Abs(p), Target: insight.Target{Panel: "endpoints"}, Value: t.Value, Change: p})
 			}
@@ -834,6 +834,18 @@ func signed(f float64) string {
 	return num(f)
 }
 
+// changePct formats a percent change: from +1000 % as a whole factor ("23×"), from +100 % without decimals, smaller
+// ones as signed. The thresholds compare the rounded percent, so 999.6 reads "11×", never "+1000 %".
+func changePct(p float64) string {
+	switch r := math.Round(p); {
+	case r >= 1000:
+		return strconv.Itoa(int(math.Round(1+p/100))) + "×"
+	case r >= 100:
+		return "+" + strconv.Itoa(int(r)) + " %"
+	}
+	return signed(p) + " %"
+}
+
 // num formats a figure for text: no decimals for whole numbers, one otherwise.
 func num(f float64) string {
 	if f == math.Trunc(f) {
@@ -849,7 +861,7 @@ func changeText(c change) string {
 	case c["new"] == true:
 		return "new"
 	case c["pct"] != nil:
-		return signed(c["pct"].(float64)) + " %"
+		return changePct(c["pct"].(float64))
 	case c["pp"] != nil:
 		return signed(c["pp"].(float64)) + " pp"
 	}
