@@ -55,3 +55,17 @@ func TestMergedItemParts(t *testing.T) {
 		t.Errorf("mixed group parts %+v, want nil", it.Parts)
 	}
 }
+
+func TestChangePct(t *testing.T) {
+	for _, c := range []struct {
+		p    float64
+		want string
+	}{
+		{2230.8, "23×"}, {1000, "11×"}, {999.6, "11×"}, {412.3, "+412 %"}, {100, "+100 %"}, {99.96, "+100 %"},
+		{99.4, "+99.4 %"}, {24, "+24 %"}, {-35.2, "-35.2 %"}, {0, "0 %"},
+	} {
+		if got := changePct(c.p); got != c.want {
+			t.Errorf("changePct(%v) = %q, want %q", c.p, got, c.want)
+		}
+	}
+}
