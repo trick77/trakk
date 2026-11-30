@@ -50,10 +50,12 @@ var networks = []network{
 	{64508, "Uptimely Ltd", "GB", "hosting", []string{"198.51.100.128/25"}, 0},
 	{64509, "Harbour Office Networks", "DE", "business", []string{"198.19.32.0/20"}, 3},
 	{64510, "Example AI Inc", "US", "hosting", []string{"198.19.64.0/20"}, 0},
+	{64511, "Grayline Hosting", "SG", "hosting", []string{"198.19.96.0/20"}, 0},
+	{64512, "Copperfield Cloud", "US", "hosting", []string{"198.19.112.0/20"}, 0},
 }
 
 var countryNames = map[string]string{"CH": "Switzerland", "DE": "Germany", "US": "United States", "FR": "France",
-	"GB": "United Kingdom", "NL": "Netherlands", "JP": "Japan"}
+	"GB": "United Kingdom", "NL": "Netherlands", "JP": "Japan", "SG": "Singapore"}
 
 // v6Block is a network's IPv6 /40.
 func v6Block(i int) netip.Prefix {

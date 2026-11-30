@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"math"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -81,6 +82,13 @@ var catalogue = []Scenario{
 		From: -9 * h, To: -8 * h, expect: expectFlood},
 	{Name: "flood-48", Story: "A /48 floods the start page for an hour from 200 /64s, none of them large alone.",
 		From: -12 * h, To: -11 * h, expect: expectFlood},
+	// Out of the last 24 hours: the floods' spikes there stay the only automation.
+	{Name: "scrape-farm", Story: "Four hosting addresses over two adjacent /24s fetch content pages around the clock " +
+		"for a day and a half.", From: -66 * h, To: -30 * h, expect: expectScrape},
+	{Name: "scrape-cloud", Story: "Six addresses in three /24s apart of one cloud network fetch content pages around " +
+		"the clock for a day and a half.", From: -66 * h, To: -30 * h, expect: expectScrape},
+	{Name: "scrape-mixed", Story: "Two hosting addresses in one /24 fetch content pages for a day and a half; a " +
+		"person browses the site from the same /24.", From: -66 * h, To: -30 * h, expect: expectScrape},
 	{Name: "feed-outage", Story: "The product's feed emitter is down for six hours, then recovers; its records " +
 		"of that time are lost.", From: -20 * h, To: -14 * h, expect: expectOutage},
 	{Name: "late-feed", Story: "A site's feed is set up three days before the anchor: its script delivered all " +
@@ -246,6 +254,54 @@ func hasFinding(id string) func(map[string]any) error {
 			return nil
 		}
 		return fmt.Errorf("no finding %s among %v (and %v more)", id, ids, body["more"])
+	}
+}
+
+// hasAnyFinding checks a Noteworthy answer for any of the finding ids.
+func hasAnyFinding(ids ...string) func(map[string]any) error {
+	return findingWhere(strings.Join(ids, " or "), func(id string) bool { return slices.Contains(ids, id) })
+}
+
+// findingWhere checks a Noteworthy answer for a finding id ok accepts; want says which in the error.
+func findingWhere(want string, ok func(id string) bool) func(map[string]any) error {
+	return func(body map[string]any) error {
+		ids := findingIDs(body)
+		if slices.ContainsFunc(ids, ok) {
+			return nil
+		}
+		return fmt.Errorf("none of %s among %v (and %v more)", want, ids, body["more"])
+	}
+}
+
+// blockRunHolds says whether id is a run's block candidate ("block:net:<first>" or "block:net:<first>+<last>",
+// contiguous from first's start to last's end) that holds the address a.
+func blockRunHolds(id string, a netip.Addr) bool {
+	run, ok := strings.CutPrefix(id, "block:net:")
+	if !ok {
+		return false
+	}
+	firstS, lastS, _ := strings.Cut(run, "+")
+	first, err := netip.ParsePrefix(firstS)
+	if err != nil {
+		return false
+	}
+	last := first
+	if lastS != "" {
+		if last, err = netip.ParsePrefix(lastS); err != nil {
+			return false
+		}
+	}
+	return first.Contains(a) || last.Contains(a) || (first.Addr().Less(a) && a.Less(last.Addr()))
+}
+
+// lacksFinding checks a Noteworthy answer for the absence of a finding id. Asked with findings(), the answer holds
+// them all.
+func lacksFinding(id string) func(map[string]any) error {
+	return func(body map[string]any) error {
+		if ids := findingIDs(body); slices.Contains(ids, id) {
+			return fmt.Errorf("finding %s among %v", id, ids)
+		}
+		return nil
 	}
 }
 
@@ -649,10 +705,31 @@ func expectDeploy(w *World, sc *Scenario) []Expectation {
 
 func expectFlood(w *World, sc *Scenario) []Expectation {
 	s := w.Sites[w.firstFeed()].Domain
-	id := map[string]string{"flood-addr": "spike:addr:" + FloodAddr.String(),
-		"flood-64": "spike:addr:" + ratelimit.Key(hostIn(Flood64, 1).String()), "flood-48": "spike:net:64506"}[sc.Name]
-	out := []Expectation{{Says: "Noteworthy lists the spike " + id, Endpoint: "noteworthy", Params: findings(s, "24h"),
-		Check: hasFinding(id)}}
+	// Noteworthy drops an address's spike a block candidate names (the address, a run holding it, its hosting network)
+	// and a network's spike only for that network's candidate (played with the others, Kestrel's whole network).
+	asID := "block:as:64506"
+	var ids []string
+	var block48 netip.Addr
+	switch sc.Name {
+	case "flood-addr":
+		ids = []string{"spike:addr:" + FloodAddr.String(), "block:addr:" + FloodAddr.String(), asID}
+	case "flood-64":
+		key := ratelimit.Key(hostIn(Flood64, 1).String())
+		ids = []string{"spike:addr:" + key, "block:addr:" + key, asID}
+		block48 = netip.PrefixFrom(Flood64.Addr(), 48).Masked().Addr()
+	case "flood-48":
+		// Only a network candidate drops the network's spike.
+		ids = []string{"spike:net:64506", asID}
+	}
+	says, check := strings.Join(ids, " or "), hasAnyFinding(ids...)
+	if block48.IsValid() {
+		says += " or a block:net: run holding " + netip.PrefixFrom(block48, 48).String()
+		check = findingWhere(says, func(id string) bool {
+			return slices.Contains(ids, id) || blockRunHolds(id, block48)
+		})
+	}
+	out := []Expectation{{Says: "Noteworthy lists the spike or its block candidate: " + says, Endpoint: "noteworthy",
+		Params: findings(s, "24h"), Check: check}}
 	if sc.Name == "flood-addr" {
 		out = append(out,
 			Expectation{Says: "an alert reports the address's spike", Endpoint: "alerts", Params: alerts(s),
@@ -661,6 +738,53 @@ func expectFlood(w *World, sc *Scenario) []Expectation {
 				Endpoint: "alerts", Params: alerts(s), Check: hasAlert("level.requests", "", "cleared")})
 	}
 	return out
+}
+
+// expectScrape: a farm's run is one block candidate, its two /24s' cover; a cloud's three blocks apart its whole
+// network; a person in the mixed /24 rules that block out.
+func expectScrape(w *World, sc *Scenario) []Expectation {
+	s := w.Sites[w.firstFeed()].Domain
+	switch sc.Name {
+	case "scrape-farm":
+		return []Expectation{
+			visitor("a farm address is unknown automated", s, "7d", ScrapeFarm[0].String(), "unknown"),
+			{Says: "Noteworthy has the farm's two /24s as one block candidate", Endpoint: "noteworthy",
+				Params: findings(s, "7d"), Check: hasFinding("block:net:198.19.100.0/23")},
+		}
+	case "scrape-cloud":
+		return []Expectation{
+			visitor("a cloud address is unknown automated", s, "7d", ScrapeCloud[0].String(), "unknown"),
+			{Says: "Noteworthy has the cloud's whole network as a block candidate", Endpoint: "noteworthy",
+				Params: findings(s, "7d"), Check: hasFinding("block:as:64512")},
+		}
+	}
+	return []Expectation{
+		visitor("the person among the scrapers is a person", s, "7d", ScrapeMixedPerson.String(), "human"),
+		visitor("a scraper beside the person is unknown automated", s, "7d", ScrapeMixed[0].String(), "unknown"),
+		visitor("the other scraper beside the person is unknown automated", s, "7d", ScrapeMixed[1].String(), "unknown"),
+		{Says: "Noteworthy has no block candidate for the /24 a person uses", Endpoint: "noteworthy",
+			Params: findings(s, "7d"), Check: lacksFinding("block:net:198.19.104.0/24")},
+		{Says: "the scrapers' /24 alone would pass a block candidate's tenth of the week's requests",
+			Endpoint: "status", Params: params(s, "7d"), Check: mixedBlockShare(w)},
+	}
+}
+
+// mixedBlockShare checks that the mixed /24's scrapers send at least a block candidate's tenth of the week's server
+// requests: what the simulator sent from them against the status breakdown's total. That total spans the whole range,
+// its open part included, the candidates' only its closed part: a tenth of it is a tenth of theirs.
+func mixedBlockShare(w *World) func(map[string]any) error {
+	sent := float64(len(ScrapeMixed) * w.scrapeRequests("scrape-mixed"))
+	return func(body map[string]any) error {
+		var total float64
+		for _, r := range items(body, "rows") {
+			v, _ := r["value"].(float64)
+			total += v
+		}
+		if total == 0 || sent < 0.1*total {
+			return fmt.Errorf("the scrapers' %.0f requests of %.0f, under a tenth", sent, total)
+		}
+		return nil
+	}
 }
 
 func expectOutage(w *World, sc *Scenario) []Expectation {
