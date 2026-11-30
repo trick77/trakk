@@ -25,6 +25,7 @@ const (
 	blockASMinShare      = 0.20
 	blockASMinCandidates = 3
 	maxBlockFindings     = 3
+	blockCoversNet       = 0.8 // the least part of a network spike's requests its network's candidates hold to take it
 )
 
 // blockKey is one address key's requests over the range as the block candidates read them. suspect: its class is
@@ -482,23 +483,30 @@ func (set blockSet) covers(k string) bool {
 }
 
 // dropCoveredSpikes drops the spikes a block candidate already names: an address it covers, and a network a whole
-// network candidate names (an address's or a run's leaves its network's spike standing).
+// network candidate names or whose candidates together hold most (blockCoversNet) of the spike's requests. A network
+// spike mostly made of other traffic (a declared crawler in the same network) stands.
 func dropCoveredSpikes(facts []insight.Fact, set blockSet) []insight.Fact {
 	if len(set.cands) == 0 {
 		return facts
 	}
-	nets := map[string]bool{}
+	whole := map[string]bool{}
+	held := map[string]int64{}
 	for _, c := range set.cands {
+		k := strconv.FormatInt(c.asn, 10)
 		if c.kind == "as" {
-			nets[strconv.FormatInt(c.asn, 10)] = true
+			whole[k] = true
 		}
+		held[k] += c.requests
+	}
+	covered := func(k string, requests float64) bool {
+		return whole[k] || (requests > 0 && float64(held[k]) >= blockCoversNet*requests)
 	}
 	return slices.DeleteFunc(facts, func(f insight.Fact) bool {
 		if k, ok := strings.CutPrefix(f.ID, "spike:addr:"); ok {
 			return set.covers(k)
 		}
 		if k, ok := strings.CutPrefix(f.ID, "spike:net:"); ok {
-			return nets[k]
+			return covered(k, f.Value)
 		}
 		return false
 	})

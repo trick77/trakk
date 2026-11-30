@@ -186,21 +186,25 @@ func TestBlockRunParts(t *testing.T) {
 
 func TestDropCoveredSpikes(t *testing.T) {
 	set := blockSet{asn: map[string]int64{"192.0.2.1": 64501, "203.0.113.4": 64500, "198.51.100.7": 64502},
-		cands: []blockCand{{kind: "addr", key: "192.0.2.1", asn: 64501},
-			{kind: "net", asn: 64502, prefixes: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}},
-			{kind: "as", asn: 64500}}}
+		cands: []blockCand{{kind: "addr", key: "192.0.2.1", asn: 64501, requests: 300},
+			{kind: "net", asn: 64502, prefixes: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")},
+				requests: 6257},
+			{kind: "as", asn: 64500, requests: 100}}}
+	value := map[string]float64{"spike:net:64500": 5000, "spike:net:64501": 1000, "spike:net:64502": 6257,
+		"spike:net:64503": 500}
 	var facts []insight.Fact
 	for _, id := range []string{"spike:addr:192.0.2.1", "spike:addr:192.0.2.2", "spike:addr:198.51.100.7",
 		"spike:addr:203.0.113.4", "spike:net:64500", "spike:net:64501", "spike:net:64502", "spike:net:64503",
 		"block:as:64500"} {
-		facts = append(facts, insight.Fact{ID: id})
+		facts = append(facts, insight.Fact{ID: id, Value: value[id]})
 	}
 	var got []string
 	for _, f := range dropCoveredSpikes(facts, set) {
 		got = append(got, f.ID)
 	}
-	// An address's or a run's network keeps its spike; only a whole network candidate takes it.
-	if !slices.Equal(got, []string{"spike:addr:192.0.2.2", "spike:net:64501", "spike:net:64502", "spike:net:64503",
+	// A whole network candidate takes its network's spike whatever it holds; a run holding all of 64502's requests
+	// takes its spike too; an address holding 30 % of 64501's leaves it standing.
+	if !slices.Equal(got, []string{"spike:addr:192.0.2.2", "spike:net:64501", "spike:net:64503",
 		"block:as:64500"}) {
 		t.Errorf("%v", got)
 	}
@@ -243,7 +247,7 @@ func mustPrefix(t *testing.T, s string) netip.Prefix {
 }
 
 // Three unknown automated addresses of one /24 make it a block candidate on Noteworthy, naming the block and its
-// largest address; their spikes are the candidate's. The alert rules never see one.
+// largest address; their spikes and their network's are the candidate's. The alert rules never see one.
 func TestBlockCandidateOnNoteworthy(t *testing.T) {
 	r := blockRig(t, 2*time.Hour)
 	_, body := r.get(t, "noteworthy", p(feedSite, "range", "24h", "findings", "all"))
@@ -262,8 +266,8 @@ func TestBlockCandidateOnNoteworthy(t *testing.T) {
 	if item == nil {
 		t.Fatalf("no block candidate: %v", body["items"])
 	}
-	if !netSpike { // a run's network keeps its spike
-		t.Errorf("no network spike: %v", body["items"])
+	if netSpike { // the run holds all of its network's requests: the network's spike is the candidate's
+		t.Errorf("a network spike the block candidate holds: %v", body["items"])
 	}
 	if !strings.HasPrefix(item["text"].(string), "Block candidate in AS64500") || item["figure"] != "450" ||
 		item["unit"] != "requests from" {
