@@ -71,11 +71,7 @@ const LOG_REACH: [Range, number][] = [
 
 // The smallest log range that holds an alert's start, back further still,
 // null when none does: the log would open empty there.
-export function logRange(
-  firstAt: string,
-  now = Date.now(),
-  back = 0,
-): Range | null {
+function logRange(firstAt: string, now = Date.now(), back = 0): Range | null {
   const age = now - Date.parse(firstAt) + back;
   for (const [r, reach] of LOG_REACH) if (age <= reach) return r;
   return null;

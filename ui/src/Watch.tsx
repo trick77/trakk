@@ -7,14 +7,18 @@ import type { Watch, WatchHost } from "./api";
 import { date, dateTime, num } from "./format";
 import type { Loaded } from "./hooks";
 import { type Col, TableHead, TableRow } from "./lists";
-import { CardHead, Empty, ErrorBox, Panel, Skeleton, useDash } from "./ui";
+import {
+  CardHead,
+  Empty,
+  ErrorBox,
+  mono,
+  Panel,
+  Skeleton,
+  useDash,
+} from "./ui";
 
 // Rows the card shows before "Show all".
 const SHOWN = 6;
-
-const mono = (s: string) => (
-  <span className="font-mono text-[12.5px] wrap-anywhere">{s}</span>
-);
 
 const NewPill = () => (
   <span className="pill ml-1.5 !border-ochre/45 !text-ochre">new</span>

@@ -10,7 +10,7 @@ import { SEP } from "./format";
 export const RANGES: Range[] = ["24h", "7d", "30d", "90d", "12mo"];
 export const AUDIENCES: Audience[] = ["all", "humans", "bots"];
 export const COMPARES: Compare[] = ["prev", "yoy", "off"];
-export const LOG_KEYS = [
+const LOG_KEYS = [
   "addr",
   "asn",
   "path",
@@ -26,7 +26,7 @@ export const LOG_KEYS = [
   "service",
 ] as const;
 
-export type Page = "dash" | "log" | "alerts";
+type Page = "dash" | "log" | "alerts";
 
 // A view as the URL says it: site and range null where it does not.
 export type View = {

@@ -16,6 +16,7 @@ import {
   Clickable,
   Empty,
   ErrorBox,
+  mono,
   Panel,
   Skeleton,
   useDash,
@@ -47,7 +48,7 @@ const ORIGIN: Record<ErrorOrigin, [string, string]> = {
 };
 
 // Where an error happened, in a line.
-export function whereText(w: ErrorWhere): string {
+function whereText(w: ErrorWhere): string {
   return w.place || ORIGIN[w.origin][0];
 }
 
@@ -110,10 +111,6 @@ function Breakdown({
     </div>
   );
 }
-
-const mono = (s: string) => (
-  <span className="font-mono text-[12.5px]">{s}</span>
-);
 
 // One script error: whose it is, where it happens, whom it hits. Raw events
 // only, so it may begin later than the range.
@@ -220,10 +217,14 @@ function Body({ d, since }: { d: Detail; since: string | null }) {
           <Breakdown
             title="Where"
             of={d.places}
-            label={(r) => mono(r.where ? whereText(r.where) : r.key)}
+            label={(r) => mono(r.where ? whereText(r.where) : r.key, false)}
             className="col-span-full"
           />
-          <Breakdown title="Page" of={d.pages} label={(r) => mono(r.key)} />
+          <Breakdown
+            title="Page"
+            of={d.pages}
+            label={(r) => mono(r.key, false)}
+          />
           <Breakdown
             title="Client"
             of={d.clients}

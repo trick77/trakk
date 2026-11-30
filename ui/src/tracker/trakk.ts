@@ -225,7 +225,7 @@ export function utf8Len(s: string): number {
 // A JSON text's length once the collector has decoded and encoded it again:
 // its UTF-8 length, but U+2028 and U+2029, which JSON.stringify leaves as
 // they are, escaped (six bytes, not three). Never less than utf8Len.
-export function goLen(json: string): number {
+function goLen(json: string): number {
   let n = utf8Len(json);
   for (let i = 0; i < json.length; i++) {
     const c = json.charCodeAt(i);
@@ -264,7 +264,7 @@ const URL_KEY = /^(url|ref|src|href)$/;
 // "%" is escaped and one cut in half by the clip is dropped. A browser
 // leaves "|" and "^" in a path as they are; Go then escapes the whole path
 // again, up to three times as long as sent: they go escaped.
-export function clipURL(v: unknown): string {
+function clipURL(v: unknown): string {
   return clip(
     clip(v, LIMITS.urlBytes)
       .replace(/#(?![/!])[^]*$/, "")
@@ -282,7 +282,7 @@ let budget = 0;
 // maps and arrays cut, too deep a container null, anything not JSON null.
 // key is the name the value is checked under, depth where the collector
 // counts it (0 for an event's p and for each ctx value).
-export function bound(v: unknown, key: string, depth: number): unknown {
+function bound(v: unknown, key: string, depth: number): unknown {
   if (--budget < 0) return null;
   if (typeof v === "string")
     return URL_KEY.test(key) ? clipURL(v) : clip(v, LIMITS.strBytes);

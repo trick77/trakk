@@ -42,7 +42,7 @@ export type Tick = {
 export type Axis = { ticks: Tick[]; weekends: [number, number][] };
 
 // What a chart's points are, the same for every tile drawn on it.
-export type Frame = Axis & {
+type Frame = Axis & {
   // What a point of the chart covers ("3 hours"), and the moving mean's
   // window ("24 h").
   slot: string;
@@ -55,7 +55,7 @@ export type Frame = Axis & {
   first: number | null;
 };
 
-export type Period = Frame & {
+type Period = Frame & {
   from: string;
   to: string;
   prev_label: string;
@@ -116,7 +116,7 @@ export const frameOf = (p: Period, t: Tile | undefined): Frame =>
 
 // Model text with the computed text beside it: gen is null when no model
 // wrote any, and the UI falls back to text.
-export type Gen = { gen: string | null; text: string };
+type Gen = { gen: string | null; text: string };
 
 export type FindingKind = "problem" | "automation" | "people";
 export type Panel =
@@ -157,7 +157,7 @@ export type Noteworthy = {
   more: number;
 };
 
-export type ClassRow = {
+type ClassRow = {
   class: ClassKey;
   requests: number;
   share: number;
@@ -285,7 +285,7 @@ export type Experience = {
   vitals: ExperienceVital[];
 };
 
-export type StatusRow = { class: string; value: number; share: number };
+type StatusRow = { class: string; value: number; share: number };
 export type Status = { rows: StatusRow[] };
 
 export type ShareRow = { key: string; value: number; share: number };
@@ -347,7 +347,7 @@ export type TrailItem = {
   continued: boolean;
 };
 
-export type Reading = {
+type Reading = {
   verdict: string;
   suspicious: boolean;
   evidence: string[];
@@ -592,10 +592,11 @@ export class ApiError extends Error {
 // The fetch the client goes through: the browser's, or the fixture router
 // in the dev fixture mode and in tests.
 type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
-let fetcher: Fetcher = (url, init) => fetch(url, init);
+const browserFetch: Fetcher = (url, init) => fetch(url, init);
+let fetcher = browserFetch;
 
 export function setFetcher(f: Fetcher | null) {
-  fetcher = f ?? ((url, init) => fetch(url, init));
+  fetcher = f ?? browserFetch;
 }
 
 // A session that expires while the page is open: the app swaps to the
@@ -629,7 +630,7 @@ async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
 }
 
 // The viewer's time zone: the backend cuts buckets there.
-export function viewerZone(): string {
+function viewerZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 

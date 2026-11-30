@@ -3,16 +3,12 @@ import type { ListRow, Watch } from "./api";
 import { ms, num, pct } from "./format";
 import type { Loaded } from "./hooks";
 import { type Col, TopList, changeCol } from "./lists";
-import { AllClasses, AllTrafficCards, SectionHead, useDash } from "./ui";
+import { AllClasses, AllTrafficCards, mono, SectionHead, useDash } from "./ui";
 import { ScriptHosts } from "./Watch";
 
 // A site's calls: server requests but 404s and refusals without a route, per endpoint (route and
 // operation), account and reason to fail. Always over every class: an API's
 // callers are programs, and a website's failure is one whoever called.
-
-const mono = (s: string) => (
-  <span className="font-mono text-[12.5px] wrap-anywhere">{s}</span>
-);
 
 const failed: Col = {
   head: "Failed",
