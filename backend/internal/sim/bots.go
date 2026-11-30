@@ -19,7 +19,23 @@ var (
 	Flood64         = netip.MustParsePrefix("2001:db8:b07:7::/64")
 	Flood48         = netip.MustParsePrefix("2001:db8:b03::/48")
 	scannerPrefixes = []netip.Prefix{netip.MustParsePrefix("198.19.128.0/18"), netip.MustParsePrefix("198.19.192.0/19")}
+	// The scrapers: a farm over two adjacent /24s of Grayline's (64511), a cloud over three apart of Copperfield's
+	// (64512), and two in another /24 of Grayline's where a person browses too.
+	ScrapeFarm  = addrs("198.19.100.23", "198.19.100.187", "198.19.101.41", "198.19.101.210")
+	ScrapeCloud = addrs("198.19.112.15", "198.19.112.90", "198.19.115.7", "198.19.115.200", "198.19.118.33",
+		"198.19.118.144")
+	ScrapeMixed       = addrs("198.19.104.11", "198.19.104.12")
+	ScrapeMixedPerson = netip.MustParseAddr("198.19.104.50")
 )
+
+// addrs parses literal addresses.
+func addrs(ss ...string) []netip.Addr {
+	out := make([]netip.Addr, len(ss))
+	for i, s := range ss {
+		out[i] = netip.MustParseAddr(s)
+	}
+	return out
+}
 
 // User agents of the unknown automation.
 const (
@@ -28,6 +44,7 @@ const (
 	HammerUA   = "python-httpx/0.28.1"
 	HeadlessUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/142.0.0.0 Safari/537.36"
 	FloodUA    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+	ScraperUA  = "Mozilla/5.0 (compatible; GraylineFetcher/1.0)"
 )
 
 // The operator's own probe: an uptime monitor on no list, named in the world's probes file (OwnProbesFile) by its
@@ -258,6 +275,7 @@ func (w *World) automation(p *dayPlan, s *Site, d int64) {
 			}
 		}
 	}
+	w.scrapers(p, s, d)
 	if sc := w.scenario("headless"); sc != nil && s.Script && s.Kind != "api" {
 		r := newRng(w.Seed, 23, int64(s.idx), d)
 		bot := &person{addr: HeadlessAddr, prof: &uaProfile{ua: HeadlessUA, chromium: true, brand: "HeadlessChrome",
@@ -293,6 +311,79 @@ func (w *World) automation(p *dayPlan, s *Site, d int64) {
 				b.events = append(b.events, event{t: at, k: "custom", n: "ping"})
 			}
 			p.batches = append(p.batches, b)
+		}
+	}
+}
+
+// scrapeUnit is the requests a farm's address sends over its scenario's window: half a flood. Played together at
+// scale 1 the 7d closed part holds some 60,000 requests, up to 80,000 with the three floods in it too (an anchor
+// before noon: they lie past the last midnight otherwise): a cloud's /24 (3 units) keeps 12 % at the least, its
+// network (9) 37 %, the farm's run (4) 16 %, past the block candidates' tenth and fifth. A flood is 2 units, the mixed
+// /24's addresses 1.5 each, the walker some 800 requests: the cloud's network and the farm's run lead Noteworthy's
+// three whatever falls beside them.
+func (w *World) scrapeUnit() float64 { return 1800 + 800 + 700*w.Scale }
+
+// scrapeFleet is one scrape scenario's addresses and each one's requests over its window, in scrapeUnit.
+type scrapeFleet struct {
+	name  string
+	addrs []netip.Addr
+	per   float64
+}
+
+var scrapeFleets = []scrapeFleet{
+	{"scrape-farm", ScrapeFarm, 1},
+	{"scrape-cloud", ScrapeCloud, 1.5},
+	{"scrape-mixed", ScrapeMixed, 1.5},
+}
+
+// scrapeRequests is the requests each address of a scrape scenario sends over its window.
+func (w *World) scrapeRequests(name string) int {
+	for _, f := range scrapeFleets {
+		if f.name == name {
+			return int(math.Round(f.per * w.scrapeUnit()))
+		}
+	}
+	return 0
+}
+
+// scrapers plans the day's scrapers on the first feed site: plain clients fetching content pages around the clock
+// from hosting addresses, no script run.
+func (w *World) scrapers(p *dayPlan, s *Site, d int64) {
+	if !s.Feed || s.idx != w.firstFeed() {
+		return
+	}
+	for k, f := range scrapeFleets {
+		sc := w.scenario(f.name)
+		if sc == nil {
+			continue
+		}
+		from, to := sc.start(w.Anchor), sc.end(w.Anchor)
+		n := w.scrapeRequests(f.name)
+		for i, addr := range f.addrs {
+			r := newRng(w.Seed, 31, int64(k), int64(i))
+			// Each address on a beat of its own, offset from the others'.
+			off := time.Duration(r.Int64N(int64(to.Sub(from)) / int64(n)))
+			for j := range n {
+				at := from.Add(off + to.Sub(from)*time.Duration(j)/time.Duration(n))
+				path, dur := s.paths.page(r), int64(6+r.IntN(30))
+				if dayOf(at) == d {
+					p.records[s.idx] = append(p.records[s.idx], record{t: at, ip: addr, ua: ScraperUA, method: "GET",
+						path: path, status: 200, dur: dur, bytes: 4200})
+				}
+			}
+		}
+		if f.name != "scrape-mixed" {
+			continue
+		}
+		// The person in the scrapers' block: three visits over the window, the script running.
+		per := w.newPerson(newRng(w.Seed, 32))
+		per.addr, per.blocked = ScrapeMixedPerson, false
+		for i := range 3 {
+			r := newRng(w.Seed, 33, int64(i))
+			at := from.Add(time.Duration(r.Int64N(int64(to.Sub(from) - maxVisit))))
+			if dayOf(at) == d {
+				w.visit(p, s, per, at, "", "", r)
+			}
 		}
 	}
 }
