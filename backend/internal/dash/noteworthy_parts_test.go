@@ -47,6 +47,20 @@ func TestMergedItemParts(t *testing.T) {
 		t.Errorf("colon parts %+v, want %+v", it.Parts, want)
 	}
 
+	// Block candidates of one network share their whole text: their own parts pool, in group order.
+	blocks := []insight.Fact{
+		{ID: "block:addr:192.0.2.1", Kind: "automation", Figure: "400", Unit: "requests from",
+			Text: "Block candidate in AS64501 Example", Parts: []insight.Part{{Label: "192.0.2.1", Figure: "400"}}},
+		{ID: "block:net:198.51.100.0/24+198.51.102.0/24", Kind: "automation", Figure: "700", Unit: "requests from",
+			Text: "Block candidate in AS64501 Example", Parts: []insight.Part{{Label: "198.51.100.0/24", Figure: "300"},
+				{Label: "198.51.102.0/24", Figure: "400"}}},
+	}
+	want = []insight.Part{{Label: "192.0.2.1", Figure: "400"}, {Label: "198.51.100.0/24", Figure: "300"},
+		{Label: "198.51.102.0/24", Figure: "400"}}
+	if it := mergedItem(blocks, "gen"); !reflect.DeepEqual(it.Parts, want) {
+		t.Errorf("block parts %+v, want %+v", it.Parts, want)
+	}
+
 	mixed := []insight.Fact{
 		{ID: "ref:1", Kind: "people", Figure: "9", Unit: "visitors from", Text: "New referrer: a.example.com"},
 		{ID: "trend:visitors", Kind: "people", Figure: "+40%", Text: "Visitors up"},

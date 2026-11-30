@@ -25,7 +25,6 @@ const (
 	blockASMinShare      = 0.20
 	blockASMinCandidates = 3
 	maxBlockFindings     = 3
-	maxBlockPrefixes     = 4 // the most prefixes a run's text names
 )
 
 // blockKey is one address key's requests over the range as the block candidates read them. suspect: its class is
@@ -40,15 +39,35 @@ type blockKey struct {
 
 // blockCand is one block candidate: an address ("addr"), a run of contiguous blocks of one network ("net") or a whole
 // network ("as"). requests and keys are its suspect keys' requests and count, others the other non-human keys in it
-// (known bots, monitors, pending); key is the address, a run's largest.
+// (known bots, monitors, pending); key is the address, a run's largest. blocks are a run's blocks with their suspect
+// requests, for each prefix's own figure.
 type blockCand struct {
 	kind     string
 	key      string
 	prefixes []netip.Prefix
+	blocks   []blockSusp
 	asn      int64
 	requests int64
 	keys     int
 	others   int
+}
+
+// blockSusp is one block of a run and its suspect keys' requests.
+type blockSusp struct {
+	p    netip.Prefix
+	susp int64
+}
+
+// prefixSums are the suspect requests in each of a run's prefixes, in prefix order: every block lies in exactly one,
+// so they add up to the run's requests.
+func (c blockCand) prefixSums() []int64 {
+	out := make([]int64, len(c.prefixes))
+	for _, b := range c.blocks {
+		if i := slices.IndexFunc(c.prefixes, func(p netip.Prefix) bool { return p.Contains(b.p.Addr()) }); i >= 0 {
+			out[i] += b.susp
+		}
+	}
+	return out
 }
 
 // passes: requests at least min and at least share of total.
@@ -190,6 +209,7 @@ func blockCands(keys []blockKey, total int64, hosting func(asn int64) bool) []bl
 		var top int64
 		for _, b := range cands[i:j] {
 			run.requests += b.susp
+			run.blocks = append(run.blocks, blockSusp{b.p, b.susp})
 			run.keys += b.suspects
 			run.others += b.others
 			if run.key == "" || b.top > top || (b.top == top && b.topKey < run.key) {
@@ -276,31 +296,37 @@ func (c blockCand) id() string {
 	return "block:as:" + strconv.FormatInt(c.asn, 10)
 }
 
-// blockText is the candidate's line: never a list of addresses. name is its network's, "" for none.
+// blockText is the candidate's line: its network only, the address or prefixes are its parts. name is the network's,
+// "" for none.
 func blockText(c blockCand, name string) string {
-	var what string
+	as := name
+	if as == "" && c.asn != 0 {
+		as = "AS" + strconv.FormatInt(c.asn, 10)
+	}
+	switch {
+	case c.kind == "as":
+		return "Block candidate: " + cmp.Or(as, "AS"+strconv.FormatInt(c.asn, 10))
+	case as == "":
+		return "Block candidate"
+	}
+	return "Block candidate in " + as
+}
+
+// blockParts are what the candidate names, each with its own suspect requests: the address, or every prefix of a
+// run; none for a whole network.
+func blockParts(c blockCand) []insight.Part {
 	switch c.kind {
 	case "addr":
-		what = c.key
+		return []insight.Part{{Label: c.key, Figure: num(float64(c.requests))}}
 	case "net":
-		var ps []string
-		for _, p := range c.prefixes[:min(len(c.prefixes), maxBlockPrefixes)] {
-			ps = append(ps, p.String())
+		sums := c.prefixSums()
+		out := make([]insight.Part, len(c.prefixes))
+		for i, p := range c.prefixes {
+			out[i] = insight.Part{Label: p.String(), Figure: num(float64(sums[i]))}
 		}
-		what = strings.Join(ps, ", ")
-		switch n := len(c.prefixes) - maxBlockPrefixes; {
-		case n == 1:
-			what += " and 1 more prefix"
-		case n > 1:
-			what += fmt.Sprintf(" and %d more prefixes", n)
-		}
-	default:
-		return "Block candidate: " + cmp.Or(name, "AS"+strconv.FormatInt(c.asn, 10))
+		return out
 	}
-	if name != "" {
-		what += " (" + name + ")"
-	}
-	return "Block candidate: " + what
+	return nil
 }
 
 // blockFact is the candidate's finding; rangeL names the range ("last 7 d").
@@ -325,7 +351,7 @@ func blockFact(c blockCand, total int64, name, rangeL string) insight.Fact {
 	return insight.Fact{ID: c.id(), Kind: "automation", Figure: num(float64(c.requests)), Unit: "requests from",
 		Text: blockText(c, name), Detail: []string{addrs, "no human seen there in the " + rangeL,
 			fmt.Sprintf("%s %% of all requests", num(round1(pct(float64(c.requests), float64(total)))))},
-		Score: 700 + share*100, Target: target, Value: float64(c.requests), Share: share}
+		Parts: blockParts(c), Score: 700 + share*100, Target: target, Value: float64(c.requests), Share: share}
 }
 
 // rangeLabel names a range as its comparison's label does: "last 7 d", "last 24 h", "last 12 mo".

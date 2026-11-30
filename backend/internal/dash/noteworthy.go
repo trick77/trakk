@@ -128,6 +128,11 @@ func mergedItem(group []insight.Fact, gen string) noteItem {
 		for _, f := range group {
 			it.Parts = append(it.Parts, insight.Part{Label: strings.TrimPrefix(f.Text, prefix), Figure: f.Figure})
 		}
+	} else {
+		// No shared label: members that carry their own parts (block candidates of one network) pool them.
+		for _, f := range group {
+			it.Parts = append(it.Parts, f.Parts...)
+		}
 	}
 	return it
 }
