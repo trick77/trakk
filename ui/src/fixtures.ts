@@ -395,6 +395,20 @@ function overview(
   };
 }
 
+// The merged probe line's members: more than its row shows as chips, one
+// long enough to be cut in the middle.
+const PROBES: [string, string][] = [
+  ["GET /.env", "212"],
+  [
+    "GET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php",
+    "71",
+  ],
+  ["GET /wp-login.php", "16"],
+  ["GET /cmd.php", "12"],
+  ["GET /tmp/pwn.php", "10"],
+  ["GET /.git/config", "6"],
+];
+
 function noteworthy(site: string, watchFirst = false): Noteworthy {
   const feed = SITES.find((s) => s.site === site)?.server != null;
   // The backend's ids, units and texts; the briefing's lines (gen) first,
@@ -426,16 +440,16 @@ function noteworthy(site: string, watchFirst = false): Noteworthy {
     },
     {
       id: "probe:GET /.env",
-      ids: ["probe:GET /.env", "probe:GET /wp-login.php"],
+      ids: PROBES.map(([path]) => `probe:${path}`),
       kind: "automation",
-      figure: "283",
+      figure: "327",
       unit: "probes of",
       gen: "Scanners look for secrets and logins",
-      text: "New probed path: GET /.env, and 1 related",
-      detail: [
-        "212 probes of New probed path: GET /.env",
-        "71 probes of New probed path: GET /wp-login.php",
-      ],
+      text: "New probed path: GET /.env, and 5 related",
+      detail: PROBES.map(
+        ([path, n]) => `${n} probes of New probed path: ${path}`,
+      ),
+      parts: PROBES.map(([label, figure]) => ({ label, figure })),
       target: { panel: "probed", filter: {} },
     },
     {
@@ -459,7 +473,11 @@ function noteworthy(site: string, watchFirst = false): Noteworthy {
       figure: "2340",
       unit: "requests from",
       gen: null,
-      text: "Block candidate: 198.51.100.0/23, 198.51.102.0/24 (AS64510 Example Cloud)",
+      text: "Block candidate in AS64510 Example Cloud",
+      parts: [
+        { label: "198.51.100.0/23", figure: "1620" },
+        { label: "198.51.102.0/24", figure: "720" },
+      ],
       detail: [
         "3 addresses, all unknown automated",
         "no human seen there in the last 7 d",
