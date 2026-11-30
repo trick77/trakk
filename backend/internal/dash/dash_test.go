@@ -1768,7 +1768,7 @@ func TestPeriod(t *testing.T) {
 			t.Errorf("verdict(%v, %v) = %s", tt.c, tt.upBad, got)
 		}
 	}
-	if median([]float64{3, 1, 2, 4}) != 2.5 || median(nil) != 0 {
+	if Median([]float64{3, 1, 2, 4}) != 2.5 || Median(nil) != 0 {
 		t.Error("median")
 	}
 	if num(2) != "2" || num(2.25) != "2.3" || signed(-1) != "-1" || changeText(change{"pp": 1.5}) != "+1.5 pp" ||

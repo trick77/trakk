@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/trick77/ship/kit/httpx"
 	"github.com/trick77/ship/kit/ratelimit"
@@ -363,7 +362,7 @@ func (c *Collector) browserEvents(site *sites.Site, b *browserBatch, r *http.Req
 		return nil, 0, errNoAddr
 	}
 	ipKey := ratelimit.Key(addr.String())
-	ua := truncate(r.UserAgent(), maxString)
+	ua := apix.Clip(r.UserAgent(), maxString)
 	visitor := b.VID
 	if visitor == "" {
 		visitor = anonVisitor(ipKey, ua)
@@ -372,7 +371,7 @@ func (c *Collector) browserEvents(site *sites.Site, b *browserBatch, r *http.Req
 	hdrLen := len("{}")
 	for _, name := range browserHeaders {
 		if vals := r.Header.Values(name); len(vals) > 0 {
-			v := truncate(strings.Join(vals, ", "), maxHeader)
+			v := apix.Clip(strings.Join(vals, ", "), maxHeader)
 			// Kept in the list's order while the encoded whole stays within its bound.
 			if n := len(encodeJSON(name)) + len(encodeJSON(v)) + len(":,"); hdrLen+n <= maxHeaders {
 				hdr[name] = v
@@ -485,17 +484,17 @@ func eventName(e browserEvent, p map[string]any) string {
 		return e.N
 	case "outbound_click", "download":
 		if h := hostOf(str("url")); h != "" {
-			return truncate(h, 200)
+			return apix.Clip(h, 200)
 		}
-		return truncate(str("url"), 200)
+		return apix.Clip(str("url"), 200)
 	case "js_error":
-		return truncate(str("msg"), 200)
+		return apix.Clip(str("msg"), 200)
 	case "resource_error":
-		return truncate(stripQuery(str("url")), 200)
+		return apix.Clip(stripQuery(str("url")), 200)
 	case "vital":
-		return truncate(str("name"), 16)
+		return apix.Clip(str("name"), 16)
 	case "form":
-		return truncate(str("phase"), 16)
+		return apix.Clip(str("phase"), 16)
 	}
 	return ""
 }
@@ -725,7 +724,7 @@ func feedToken(s string) string {
 			return r
 		}
 		return '_'
-	}, truncate(s, feedName))
+	}, apix.Clip(s, feedName))
 }
 
 // feedEvents turns a feed batch into rows: strings clipped to their limits, events without a usable address or
@@ -748,7 +747,7 @@ func (c *Collector) feedEvents(site *sites.Site, in []json.RawMessage) ([]store.
 		}{{&e.UA, maxString}, {&e.Method, feedMethod}, {&e.Path, maxURL}, {&e.Route, feedRoute}, {&e.Ref, maxURL},
 			{&e.Lang, maxString}, {&e.SFSite, feedSF}, {&e.SFMode, feedSF}, {&e.SFDest, feedSF},
 			{&e.ChUA, maxString}, {&e.SigAgent, feedSigAgent}, {&e.Account, feedAccount}} {
-			*f.v = truncate(*f.v, f.limit)
+			*f.v = apix.Clip(*f.v, f.limit)
 		}
 		addr, ok := storedAddr(e.IP)
 		if !ok || e.Status < 0 || e.Status > 999 || e.DurMS < 0 || e.Bytes < 0 {
@@ -820,15 +819,4 @@ func stripQuery(raw string) string {
 		return raw[:i]
 	}
 	return raw
-}
-
-// truncate cuts s to at most n bytes on a rune boundary: a clipped string stays valid UTF-8.
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
 }

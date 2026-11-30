@@ -7,7 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
-	"unicode/utf8"
+
+	"github.com/trick77/trakk/backend/internal/apix"
 )
 
 // compiled is one rule ready to match.
@@ -173,15 +174,8 @@ func Heuristic(path string) string {
 		out = append(out, segment(s))
 	}
 	t := "/" + strings.Join(out, "/")
-	if len(t) > maxTemplate {
-		// Cut on a character boundary: a split character would not survive the dashboard's round trip.
-		n := maxTemplate
-		for n > 0 && !utf8.RuneStart(t[n]) {
-			n--
-		}
-		t = t[:n]
-	}
-	return t
+	// Cut on a character boundary: a split character would not survive the dashboard's round trip.
+	return apix.Clip(t, maxTemplate)
 }
 
 // hashedFileRE is a build tool's file name: a name, a content hash, an extension (index-a41cB3xZ.js).

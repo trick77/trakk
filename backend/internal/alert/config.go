@@ -1,7 +1,6 @@
 package alert
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/trick77/trakk/backend/internal/apix"
 )
 
 // FileName is the notify file's name in the conf directory.
@@ -162,7 +163,7 @@ func Parse(b []byte, k Known) Config {
 		Defaults json.RawMessage            `json:"defaults"`
 		Rules    []json.RawMessage          `json:"rules"`
 	}
-	if err := strict(b, &f); err != nil {
+	if err := apix.DecodeStrict(b, &f); err != nil {
 		c.Faults = append(c.Faults, "notify file: "+jsonFault(err))
 		return defaulted(c)
 	}
@@ -233,19 +234,6 @@ func DefaultRules() []Rule {
 	return out
 }
 
-// strict decodes b into v refusing unknown fields and anything after the value.
-func strict(b []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	if dec.More() {
-		return errors.New("more than one JSON value")
-	}
-	return nil
-}
-
 // jsonFault is a decoding error as a fault: Go's messages name fields and types, never a value.
 func jsonFault(err error) string {
 	var se *json.SyntaxError
@@ -267,7 +255,7 @@ func parseChannel(name string, raw json.RawMessage) (Channel, error) {
 			MinSeverity string `json:"min_severity"`
 			MaxPerHour  *int   `json:"max_per_hour"`
 		}
-		if err := strict(raw, &o); err != nil {
+		if err := apix.DecodeStrict(raw, &o); err != nil {
 			return ch, fmt.Errorf("a URL or {\"url\", \"min_severity\", \"max_per_hour\"}: %s", jsonFault(err))
 		}
 		u = o.URL
@@ -310,7 +298,7 @@ func (d *ruleDefaults) parse(raw json.RawMessage, c *Config) error {
 		Cooldown *string  `json:"cooldown"`
 		Severity *string  `json:"severity"`
 	}
-	if err := strict(raw, &o); err != nil {
+	if err := apix.DecodeStrict(raw, &o); err != nil {
 		return errors.New(jsonFault(err))
 	}
 	var errs []error
@@ -387,7 +375,7 @@ const maxWindow = 24 * time.Hour
 
 func parseRule(raw json.RawMessage, def ruleDefaults, c *Config, k Known) (Rule, []error) {
 	var j ruleJSON
-	if err := strict(raw, &j); err != nil {
+	if err := apix.DecodeStrict(raw, &j); err != nil {
 		return Rule{}, []error{errors.New(jsonFault(err))}
 	}
 	r := Rule{Name: j.Name, Enabled: j.Enabled == nil || *j.Enabled, Sites: j.Sites, Products: j.Products,

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/trick77/trakk/backend/internal/alert"
 	"github.com/trick77/trakk/backend/internal/apix"
 )
 
@@ -62,7 +61,7 @@ func Client(ua string) string {
 		}
 		return m[1]
 	}
-	return alert.ClipKey(ua, 40)
+	return apix.Clip(ua, 40)
 }
 
 // ParseUA reads browser, operating system and device class from a user agent, coarse on purpose.

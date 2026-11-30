@@ -417,19 +417,25 @@ func parseNetworks(r io.Reader) (*Networks, error) {
 	for i, e := range entries {
 		n.AS = append(n.AS, AS{ASN: e.ASN, Handle: e.Metadata.Handle, Name: e.Metadata.Description,
 			Country: e.Metadata.CountryCode, Category: e.Metadata.Category})
-		for _, c := range slices.Concat(e.Prefixes.IPv4, e.Prefixes.IPv6) {
-			pfx, err := netip.ParsePrefix(c)
-			switch {
-			case err != nil:
-			case !plausible(pfx, netMinV4, netMinV6):
-				n.Rejected.add(fmt.Sprintf("AS%d %s", e.ASN, pfx))
-			default:
-				n.table.Insert(pfx, int32(i))
-			}
-		}
+		insertPrefixes(&n.table, &n.Rejected, fmt.Sprintf("AS%d", e.ASN), int32(i), e.Prefixes.IPv4, e.Prefixes.IPv6)
 	}
 	n.table.Build()
 	return n, nil
+}
+
+// insertPrefixes adds every readable, plausible prefix of v4 and v6 to t as v. An implausibly broad one goes to rej
+// under label; an unreadable one is skipped.
+func insertPrefixes(t *PrefixTable, rej *Rejected, label string, v int32, v4, v6 []string) {
+	for _, s := range slices.Concat(v4, v6) {
+		pfx, err := netip.ParsePrefix(s)
+		switch {
+		case err != nil:
+		case !plausible(pfx, netMinV4, netMinV6):
+			rej.add(label + " " + pfx.String())
+		default:
+			t.Insert(pfx, v)
+		}
+	}
 }
 
 type geoEntry struct {
@@ -458,16 +464,7 @@ func parseCountries(r io.Reader) (*Countries, error) {
 		if e.Country != "" {
 			c.Names[code] = e.Country
 		}
-		for _, p := range slices.Concat(e.Prefixes.IPv4, e.Prefixes.IPv6) {
-			pfx, err := netip.ParsePrefix(p)
-			switch {
-			case err != nil:
-			case !plausible(pfx, netMinV4, netMinV6):
-				c.Rejected.add(code + " " + pfx.String())
-			default:
-				c.table.Insert(pfx, idx)
-			}
-		}
+		insertPrefixes(&c.table, &c.Rejected, code, idx, e.Prefixes.IPv4, e.Prefixes.IPv6)
 		return nil
 	})
 	if err != nil {
