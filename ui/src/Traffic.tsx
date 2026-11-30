@@ -29,7 +29,7 @@ import {
 
 // Who is asking: every class's share of all requests, whatever the
 // audience switch says (server only).
-export function WhoIsAsking({ classes }: { classes: Loaded<Classes> }) {
+function WhoIsAsking({ classes }: { classes: Loaded<Classes> }) {
   const { apiClients } = useDash();
   const c = classes.data;
   const listed = c?.rows.filter((r) => r.class !== "api" || apiClients) ?? [];
@@ -214,7 +214,8 @@ function TrafficPanels({ classes }: { classes: Loaded<Classes> }) {
         lead={`Who is asking: people, ${apiClients ? "signed-in API clients, " : ""}known bots from the ipverse list, uptime probes, and automation nobody announced.`}
         sources={["server"]}
       />
-      <div className="grid grid-cols-1 gap-3 min-[1000px]:grid-cols-2">
+      <WhoIsAsking classes={classes} />
+      <div className="mt-3 grid grid-cols-1 gap-3 min-[1000px]:grid-cols-2">
         <Panel
           label="Requests by class"
           className="card"

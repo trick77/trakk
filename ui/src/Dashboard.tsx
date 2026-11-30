@@ -25,7 +25,6 @@ import { Noteworthy } from "./Noteworthy";
 import { Origin } from "./Origin";
 import { OverviewSection } from "./Overview";
 import {
-  AUDIENCES,
   COMPARES,
   PRODUCT,
   RANGES,
@@ -40,8 +39,10 @@ import {
   type Shown,
   type View,
 } from "./state";
-import { ErrorsPanel, Traffic, WhoIsAsking } from "./Traffic";
+import { ErrorsPanel, Traffic } from "./Traffic";
 import {
+  AllTrafficFrame,
+  AudienceFrame,
   DashContext,
   ErrorBox,
   Seg,
@@ -52,11 +53,6 @@ import {
 } from "./ui";
 import { Visitors } from "./Visitors";
 
-const AUD_LABEL: Record<Audience, string> = {
-  all: "All",
-  humans: "Humans",
-  bots: "Bots",
-};
 const CMP_LABEL: Record<Compare, string> = {
   prev: "vs previous period",
   yoy: "vs last year",
@@ -257,6 +253,10 @@ export default function Dashboard({ me }: { me: Me }) {
   );
 
   const set = (patch: Partial<View>) => go({ ...view, ...patch });
+  const onAud = (a: Audience) => {
+    storeAudience(a);
+    set({ aud: a });
+  };
 
   const dash: Dash | null =
     site && scope
@@ -387,13 +387,8 @@ export default function Dashboard({ me }: { me: Me }) {
               view={shown}
               overview={ov.data}
               busy={ov.loading}
-              isApi={isApi}
               onSite={(s) => set({ site: s, range: storedRange(s) })}
               onRange={(r) => set({ range: r })}
-              onAud={(a) => {
-                storeAudience(a);
-                set({ aud: a });
-              }}
               onCmp={(c) => set({ cmp: c })}
             />
             {view.page === "log" ? (
@@ -406,27 +401,47 @@ export default function Dashboard({ me }: { me: Me }) {
               />
             ) : (
               <>
-                <OverviewSection
-                  data={ov.data}
-                  error={ov.error}
-                  busy={ov.loading}
+                <AudienceFrame
                   aud={aud}
-                  api={isApi}
-                />
-                {/* Side by side only from 1200 px: an iPad across (up to
-                    1194 px) left Noteworthy's text ~250 px. */}
-                <div className="mt-3 grid grid-cols-1 gap-3 min-[1200px]:grid-cols-2">
-                  <Noteworthy />
-                  {feed ? <WhoIsAsking classes={classes} /> : <ErrorsPanel />}
-                </div>
-                {feed && <Traffic classes={classes} />}
-                <Visitors aud={aud} />
-                {isApi ? (
-                  <ApiSection watch={watch} />
-                ) : (
-                  <Content watch={watch} />
-                )}
-                <Origin aud={aud} api={isApi} />
+                  onAud={onAud}
+                  label="Audience"
+                  plain={isApi}
+                >
+                  <OverviewSection
+                    data={ov.data}
+                    error={ov.error}
+                    busy={ov.loading}
+                    aud={aud}
+                    api={isApi}
+                  />
+                </AudienceFrame>
+                <AllTrafficFrame aud={aud} plain={isApi}>
+                  <div className="mt-3">
+                    <Noteworthy />
+                  </div>
+                  {feed ? (
+                    <Traffic classes={classes} />
+                  ) : (
+                    // A grid: an opened error's detail is a cell of its own.
+                    <div className="mt-3 grid grid-cols-1 gap-3">
+                      <ErrorsPanel />
+                    </div>
+                  )}
+                </AllTrafficFrame>
+                <AudienceFrame
+                  aud={aud}
+                  onAud={onAud}
+                  label="Audience for Visitors to Origin"
+                  plain={isApi}
+                >
+                  <Visitors aud={aud} />
+                  {isApi ? (
+                    <ApiSection watch={watch} />
+                  ) : (
+                    <Content watch={watch} />
+                  )}
+                  <Origin aud={aud} api={isApi} />
+                </AudienceFrame>
                 <DomainFooter />
               </>
             )}
@@ -442,20 +457,16 @@ function FilterBar({
   view,
   overview,
   busy,
-  isApi,
   onSite,
   onRange,
-  onAud,
   onCmp,
 }: {
   sites: SiteInfo[];
   view: Shown;
   overview: Overview | null;
   busy: boolean;
-  isApi: boolean;
   onSite: (s: string) => void;
   onRange: (r: Range) => void;
-  onAud: (a: Audience) => void;
   onCmp: (c: Compare) => void;
 }) {
   const { site } = useDash();
@@ -498,14 +509,6 @@ function FilterBar({
           options={RANGES.map((r) => ({ key: r, label: r }))}
           value={view.range}
           onChange={onRange}
-        />
-      )}
-      {dash && !isApi && (
-        <Seg
-          label="Audience"
-          options={AUDIENCES.map((a) => ({ key: a, label: AUD_LABEL[a] }))}
-          value={view.aud}
-          onChange={onAud}
         />
       )}
       {p && dash && (

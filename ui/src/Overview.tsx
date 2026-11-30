@@ -7,7 +7,7 @@ import {
   frameOf,
 } from "./api";
 import { MainChart, Spark, isCount } from "./charts";
-import { SEP, num, rawSince } from "./format";
+import { num, rawSince } from "./format";
 import { Delta, ErrorBox, Panel, SectionHead, Skeleton } from "./ui";
 
 export const AUD_NOTE: Record<Audience, string> = {
@@ -109,8 +109,6 @@ export function OverviewSection({
                 <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
                   <h3 className="m-0 text-[15px] font-medium">
                     {sel.label} per {f.slot}
-                    {SEP}
-                    {aud}
                   </h3>
                   <div className="legend ml-auto">
                     <span>

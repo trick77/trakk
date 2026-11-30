@@ -3,6 +3,7 @@
 import {
   type CSSProperties,
   type ReactNode,
+  Fragment,
   createContext,
   useCallback,
   useContext,
@@ -22,6 +23,7 @@ import type {
   Verdict,
 } from "./api";
 import { SEP, SEP_BREAK, SEP_LEAD, changeText } from "./format";
+import { AUDIENCES } from "./state";
 
 // What every section needs: the query scope, the site and what it has,
 // and the page-wide jumps (into the log, to a panel).
@@ -90,6 +92,93 @@ export function AsAudience({
     <DashContext.Provider value={{ ...d, scope: { ...d.scope, aud } }}>
       {children}
     </DashContext.Provider>
+  );
+}
+
+export const AUD_LABEL: Record<Audience, string> = {
+  all: "All",
+  humans: "Humans",
+  bots: "Bots",
+};
+
+// What a frame's figures cover, in words.
+const AUD_SAY: Record<Audience, string> = {
+  all: "humans and bots together",
+  humans: "humans only",
+  bots: "bots only",
+};
+
+// Sections that follow the audience switch, under a sticky head that
+// carries it: whatever the scroll position, the switch and what it says
+// are in view. plain: no switch here (an API), the sections bare. Plain
+// keeps the wrapper: a switch between a website and an API would remount
+// every section inside and drop its state.
+export function AudienceFrame({
+  aud,
+  onAud,
+  label,
+  plain = false,
+  children,
+}: {
+  aud: Audience;
+  onAud: (a: Audience) => void;
+  label: string;
+  plain?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      className={plain ? undefined : "frame"}
+      data-aud={plain ? undefined : aud}
+    >
+      {!plain && (
+        <div className="frame-head">
+          <span className="eyebrow">Audience</span>
+          <Seg
+            label={label}
+            options={AUDIENCES.map((a) => ({ key: a, label: AUD_LABEL[a] }))}
+            value={aud}
+            onChange={onAud}
+          />
+          <span>
+            This frame shows <b>{AUD_SAY[aud]}</b>
+          </span>
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+// Sections the audience switch does not apply to, between the frames
+// that follow it.
+export function AllTrafficFrame({
+  aud,
+  plain = false,
+  children,
+}: {
+  aud: Audience;
+  plain?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section className={plain ? undefined : "frame all"}>
+      {!plain && (
+        <div className="frame-head">
+          <span className="eyebrow">All traffic</span>
+          <span className="text-muted">
+            Everything the site and the server saw. The audience switch does not
+            apply here.
+          </span>
+          {aud !== "all" && (
+            <span className="frame-chip" data-aud={aud}>
+              above and below: {AUD_SAY[aud]}
+            </span>
+          )}
+        </div>
+      )}
+      {children}
+    </section>
   );
 }
 
@@ -164,7 +253,7 @@ export function Panel({
       id={id}
       aria-label={label}
       aria-busy={busy || undefined}
-      className={`panel scroll-mt-[70px] ${className}`}
+      className={`panel scroll-mt-[120px] ${className}`}
     >
       {children}
     </section>
@@ -188,18 +277,80 @@ export function RowButton({
   );
 }
 
-// The sources a panel's data comes from, shown only on a domain with both.
-export function Sources({ of }: { of: ("browser" | "server")[] }) {
+type Source = "browser" | "server";
+
+const SOURCE_WORD: Record<Source, string> = {
+  browser: "page script",
+  server: "server log",
+};
+
+const SOURCE_TIP: Record<Source, ReactNode> = {
+  browser: (
+    <>
+      <b>Page script</b>: what trakk.js reports from visitors' browsers: page
+      views, clicks, JS errors, load times. Only browsers that run scripts.
+    </>
+  ),
+  server: (
+    <>
+      <b>Server log</b>: every request the web server forwarded: bots, probes,
+      API calls and errors included.
+    </>
+  ),
+};
+
+function SourceIcon({ of }: { of: Source }) {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {of === "browser" ? (
+        <>
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M3 9h18" />
+        </>
+      ) : (
+        <>
+          <rect x="4" y="3" width="16" height="7" rx="1.5" />
+          <rect x="4" y="14" width="16" height="7" rx="1.5" />
+          <path d="M8 6.5h.01M8 17.5h.01" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+// The sources a panel's data comes from, shown only on a domain with both;
+// hover or focus says what each one sees.
+export function Sources({ of }: { of: Source[] }) {
   const { both } = useDash();
+  const id = useId();
   if (!both) return null;
   return (
-    <>
-      {of.map((s) => (
-        <span key={s} className={`src ${s === "server" ? "srv" : ""}`}>
-          {s}
-        </span>
+    <span className="from" tabIndex={0} aria-describedby={id}>
+      {of.map((s, i) => (
+        <Fragment key={s}>
+          {i > 0 && <span aria-hidden="true">+</span>}
+          <SourceIcon of={s} />
+          <span>{SOURCE_WORD[s]}</span>
+        </Fragment>
       ))}
-    </>
+      {/* Read as the label's description (hidden content counts there),
+          not a second time on its own. */}
+      <span id={id} role="tooltip" aria-hidden="true" className="from-tip">
+        {of.map((s) => (
+          <span key={s}>{SOURCE_TIP[s]}</span>
+        ))}
+      </span>
+    </span>
   );
 }
 
@@ -242,7 +393,7 @@ export function SectionHead({
   return (
     <div
       id={id}
-      className="mt-[30px] mb-3 flex scroll-mt-[70px] flex-wrap items-baseline gap-3"
+      className="mt-[30px] mb-3 flex scroll-mt-[120px] flex-wrap items-baseline gap-3"
     >
       <h2 className="m-0 font-serif text-[21px] font-medium">{title}</h2>
       {lead && <p className="m-0 text-[13px] text-muted">{lead}</p>}
