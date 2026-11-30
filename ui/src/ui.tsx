@@ -97,7 +97,7 @@ export function AsAudience({
   );
 }
 
-export const AUD_LABEL: Record<Audience, string> = {
+const AUD_LABEL: Record<Audience, string> = {
   all: "All",
   humans: "Humans",
   bots: "Bots",
@@ -158,6 +158,18 @@ export function AllTrafficCards({ children }: { children: ReactNode }) {
     <AllTrafficCard.Provider value={true}>{children}</AllTrafficCard.Provider>
   );
 }
+
+// A value in the monospace face at table size: a host, a route, a file.
+// Long ones wrap anywhere unless wrap is off.
+export const mono = (s: string, wrap = true) => (
+  <span
+    className={
+      wrap ? "font-mono text-[12.5px] wrap-anywhere" : "font-mono text-[12.5px]"
+    }
+  >
+    {s}
+  </span>
+);
 
 export const CLASSES: { key: ClassKey; label: string; color: string }[] = [
   { key: "human", label: "Humans", color: "var(--color-s1)" },
@@ -426,7 +438,7 @@ function SourceIcon({ of }: { of: Source }) {
 
 // The sources a panel's data comes from, shown only on a domain with both;
 // hover or focus (a tap, on touch) says what each one sees.
-export function Sources({ of }: { of: Source[] }) {
+function Sources({ of }: { of: Source[] }) {
   const { both } = useDash();
   const id = useId();
   // Opens to the left where opening to the right would leave the window.
@@ -640,7 +652,7 @@ export function Empty({ children }: { children: ReactNode }) {
 
 // A tooltip that follows the pointer: fixed, flipped to
 // the left near the window's right edge.
-export type TipData = {
+type TipData = {
   x: number;
   y: number;
   title: string;
@@ -695,7 +707,7 @@ type VitalInfo = {
   says: string;
 };
 
-export type Rating = "good" | "needs improvement" | "poor";
+type Rating = "good" | "needs improvement" | "poor";
 
 export const VITALS: Record<string, VitalInfo> = {
   LCP: {

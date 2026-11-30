@@ -6,6 +6,7 @@ import { useApi, useMore } from "./hooks";
 import { scopeKey } from "./lists";
 import {
   CardHead,
+  CLASSES,
   ClassPill,
   Clickable,
   Empty,
@@ -19,11 +20,7 @@ import {
 
 const CLASS_OPTS: [string, string][] = [
   ["", "Class: any"],
-  ["human", "Humans"],
-  ["bot", "Known bots"],
-  ["monitor", "Uptime probes"],
-  ["unknown", "Unknown automated"],
-  ["api", "API clients"],
+  ...CLASSES.map((c): [string, string] => [c.key, c.label]),
 ];
 const BROWSER_KINDS = [
   "page_view",

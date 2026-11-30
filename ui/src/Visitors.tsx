@@ -26,6 +26,7 @@ import { scopeKey } from "./lists";
 import { evidenceText, signalGroups, signalTexts } from "./signals";
 import {
   CardHead,
+  CLASSES,
   ClassPill,
   Clickable,
   Empty,
@@ -45,12 +46,13 @@ import {
 
 type Sort = "requests" | "refused" | "events" | "views";
 
-const CLASS_FILTER = [
+// Uptime probes are no visitors.
+const CLASS_FILTER: { key: string; label: string }[] = [
   { key: "", label: "All" },
-  { key: "human", label: "Humans" },
-  { key: "bot", label: "Known bots" },
-  { key: "unknown", label: "Unknown automated" },
-  { key: "api", label: "API clients" },
+  ...CLASSES.filter((c) => c.key !== "monitor").map(({ key, label }) => ({
+    key,
+    label,
+  })),
 ];
 
 const TOP = 7;

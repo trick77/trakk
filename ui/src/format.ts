@@ -86,14 +86,19 @@ export function changeText(c: Change): string {
   return `${arrow} ${num(abs, t < 10 && t !== Math.round(t) ? 1 : 0)}${unit}`;
 }
 
-export function date(iso: string | null | undefined, tz?: string): string {
+// A moment in the viewer's zone (tz), the fields as opts name them. Every
+// field is named, so no locale default adds one.
+function local(
+  iso: string | null | undefined,
+  tz: string | undefined,
+  opts: Intl.DateTimeFormatOptions,
+): string {
   if (!iso) return "–";
-  return new Date(iso).toLocaleDateString(LOCALE, {
-    day: "numeric",
-    month: "numeric",
-    year: "numeric",
-    timeZone: tz,
-  });
+  return new Date(iso).toLocaleString(LOCALE, { ...opts, timeZone: tz });
+}
+
+export function date(iso: string | null | undefined, tz?: string): string {
+  return local(iso, tz, { day: "numeric", month: "numeric", year: "numeric" });
 }
 
 // The date raw events reach back to, as an answer's detail_since has it:
@@ -118,31 +123,18 @@ export function dayMonth(
   if (!iso) return "–";
   const full = date(iso, tz);
   if (full.slice(-4) !== date(now.toISOString(), tz).slice(-4)) return full;
-  const d = new Date(iso).toLocaleDateString(LOCALE, {
-    day: "numeric",
-    month: "numeric",
-    timeZone: tz,
-  });
+  const d = local(iso, tz, { day: "numeric", month: "numeric" });
   return d.endsWith(".") ? d : `${d}.`;
 }
 
+const HM: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+
 export function clock(iso: string | null | undefined, tz?: string): string {
-  if (!iso) return "–";
-  return new Date(iso).toLocaleTimeString(LOCALE, {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: tz,
-  });
+  return local(iso, tz, HM);
 }
 
-export function clockSec(iso: string | null | undefined, tz?: string): string {
-  if (!iso) return "–";
-  return new Date(iso).toLocaleTimeString(LOCALE, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    timeZone: tz,
-  });
+function clockSec(iso: string | null | undefined, tz?: string): string {
+  return local(iso, tz, { ...HM, second: "2-digit" });
 }
 
 // A moment relative to now as the log and the trail show it: the time

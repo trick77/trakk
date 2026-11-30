@@ -11,7 +11,7 @@ import { useWidth } from "./hooks";
 import { Tip, useTip } from "./ui";
 
 type Ring = number[];
-export type Topology = {
+type Topology = {
   transform: { scale: [number, number]; translate: [number, number] };
   objects: {
     countries: {
@@ -25,10 +25,10 @@ export type Topology = {
   arcs: [number, number][][];
 };
 
-export type Country = { id: string; polygons: [number, number][][][] };
+type Country = { id: string; polygons: [number, number][][][] };
 
 // Delta-decoded arcs stitched into rings, lon/lat.
-export function decode(topo: Topology): Country[] {
+function decode(topo: Topology): Country[] {
   const [sx, sy] = topo.transform.scale;
   const [tx, ty] = topo.transform.translate;
   const arcs = topo.arcs.map((a) => {
@@ -57,7 +57,7 @@ export function decode(topo: Topology): Country[] {
   });
 }
 
-export function pathOf(c: Country, W: number, H: number): string {
+function pathOf(c: Country, W: number, H: number): string {
   const px = ([lon, lat]: [number, number]) =>
     `${(((lon + 180) / 360) * W).toFixed(1)} ${(((84 - lat) / 142) * H).toFixed(1)}`;
   return c.polygons
