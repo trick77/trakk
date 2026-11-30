@@ -1032,7 +1032,8 @@ table.t tbody tr.sel {
   line-clamp: 2;
   overflow: hidden;
 }
-/* A finding's members, each selectable whole. A request path comes cut in
+/* A finding's members, each one's label selectable whole, never its figure
+   or the chip around it. A request path comes cut in
    the middle; the end ellipsis only catches what still does not fit. */
 .nw .chips {
   display: flex;
@@ -1050,6 +1051,11 @@ table.t tbody tr.sel {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: none;
+  cursor: default;
+}
+/* Only the label selects: a figure glued to a prefix breaks a firewall rule. */
+.nw .chip .chip-lbl {
   user-select: all;
   cursor: text;
 }
@@ -1062,6 +1068,8 @@ table.t tbody tr.sel {
   font-style: normal;
   color: var(--color-faint);
   margin-left: 5px;
+  user-select: none;
+  cursor: default;
 }
 /* Never cut: the column takes what it needs. */
 .nw .to {

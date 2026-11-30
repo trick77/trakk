@@ -73,12 +73,25 @@ const isRequest = (label: string) => /^[A-Z]+ \//.test(label);
 function copyChips(e: ClipboardEvent<HTMLElement>) {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
-  const range = sel.getRangeAt(0);
+  // Firefox splits a drag at each chip's unselectable figure, a range per
+  // piece: one range from the first one's start to the last one's end.
+  const parts = Array.from({ length: sel.rangeCount }, (_, i) =>
+    sel.getRangeAt(i),
+  );
+  let first = parts[0];
+  let last = parts[0];
+  for (const r of parts) {
+    if (r.compareBoundaryPoints(Range.START_TO_START, first) < 0) first = r;
+    if (r.compareBoundaryPoints(Range.END_TO_END, last) > 0) last = r;
+  }
+  const range = document.createRange();
+  range.setStart(first.startContainer, first.startOffset);
+  range.setEnd(last.endContainer, last.endOffset);
   const touched = [
     ...e.currentTarget.querySelectorAll<HTMLElement>(".chip[data-full]"),
   ].some((c) => range.intersectsNode(c));
   if (!touched) return;
-  // Within one chip (a click selects it whole) the clone holds no chip.
+  // Within one chip (a click selects its label) the clone holds no chip.
   const anc = range.commonAncestorContainer;
   const own = (
     anc instanceof Element ? anc : anc.parentElement
@@ -87,6 +100,7 @@ function copyChips(e: ClipboardEvent<HTMLElement>) {
   if (own) text = own.dataset.full ?? "";
   else {
     const frag = range.cloneContents();
+    for (const f of frag.querySelectorAll(".chip i")) f.remove();
     // A line per chip: they sit side by side with nothing between them.
     for (const c of frag.querySelectorAll<HTMLElement>(".chip[data-full]"))
       c.replaceWith(document.createTextNode(`${c.dataset.full ?? ""}\n`));
@@ -96,7 +110,7 @@ function copyChips(e: ClipboardEvent<HTMLElement>) {
   e.preventDefault();
 }
 
-// A click on a chip selects it; the row does not open.
+// A click on a chip selects its label; the row does not open.
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
 // The parts as the row's name says them: the shown ones whole, the rest
@@ -124,7 +138,9 @@ function Chips({
           data-full={p.label}
           onClick={stop}
         >
-          {isRequest(p.label) ? midCut(p.label) : p.label}
+          <span className="chip-lbl">
+            {isRequest(p.label) ? midCut(p.label) : p.label}
+          </span>
           <i>{p.figure}</i>
         </span>
       ))}
