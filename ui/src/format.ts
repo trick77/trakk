@@ -49,7 +49,9 @@ export function num(x: number | null | undefined, digits = 0): string {
 // A percentage the backend computed (0–100), to a tenth below 10.
 export function pct(x: number | null | undefined): string {
   if (x == null || !Number.isFinite(x)) return "–";
-  const d = Math.abs(x) < 10 && x !== Math.round(x) ? 1 : 0;
+  // The digits of the value as shown: 9.96 is "10 %", not "10.0 %".
+  const t = Math.round(x * 10) / 10;
+  const d = Math.abs(t) < 10 && t !== Math.round(t) ? 1 : 0;
   return `${num(x, d)} %`;
 }
 
@@ -79,7 +81,9 @@ export function changeText(c: Change): string {
   const unit = "pct" in c ? " %" : " pp";
   const arrow = v > 0 ? "↑" : v < 0 ? "↓" : "→";
   const abs = Math.abs(v);
-  return `${arrow} ${num(abs, abs < 10 && abs !== Math.round(abs) ? 1 : 0)}${unit}`;
+  // Digits from the value as shown: 9.97 is "10 %", not "10.0 %".
+  const t = Math.round(abs * 10) / 10;
+  return `${arrow} ${num(abs, t < 10 && t !== Math.round(t) ? 1 : 0)}${unit}`;
 }
 
 export function date(iso: string | null | undefined, tz?: string): string {
@@ -180,7 +184,7 @@ export function seconds(s: number | null | undefined): string {
   if (s < 60) {
     // The digits of the value as shown: 9.96 is "10 s", not "10.0 s".
     const t = Math.round(s * 10) / 10;
-    return `${num(t, t < 10 && t !== Math.round(t) ? 1 : 0)} s`;
+    return `${num(s, t < 10 && t !== Math.round(t) ? 1 : 0)} s`;
   }
   if (s < 3600) return `${num(s / 60, 0)} min`;
   return `${num(s / 3600, 1)} h`;

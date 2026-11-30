@@ -72,6 +72,11 @@ describe("format", () => {
     expect(num(NaN)).toBe("–");
     expect(pct(44)).toBe("44 %");
     expect(pct(0.6)).toBe("0.6 %");
+    // Digits from the value as shown, not the raw one.
+    expect(pct(9.96)).toBe("10 %");
+    expect(pct(9.94)).toBe("9.9 %");
+    expect(pct(10.2)).toBe("10 %");
+    expect(pct(10.46)).toBe("10 %");
     expect(pct(null)).toBe("–");
     expect(value(12.4, "rate")).toBe("12 %");
     expect(value(2211, "sum")).toMatch(/^2['’]211$/);
@@ -82,6 +87,7 @@ describe("format", () => {
     expect(seconds(0.8)).toBe("0.8 s");
     // The digits follow the rounded value.
     expect(seconds(9.96)).toBe("10 s");
+    expect(seconds(10.46)).toBe("10 s");
     expect(seconds(4.02)).toBe("4 s");
     expect(minSec(9960)).toBe("10 s");
     expect(seconds(90)).toBe("2 min");
@@ -160,6 +166,11 @@ describe("format", () => {
     expect(changeText({ pct: -0.7 })).toBe("↓ 0.7 %");
     expect(changeText({ pp: -2.2 })).toBe("↓ 2.2 pp");
     expect(changeText({ pct: 0 })).toBe("→ 0 %");
+    expect(changeText({ pct: 9.96 })).toBe("↑ 10 %");
+    expect(changeText({ pct: 9.97 })).toBe("↑ 10 %");
+    expect(changeText({ pct: 12.47 })).toBe("↑ 12 %");
+    expect(changeText({ pct: -9.94 })).toBe("↓ 9.9 %");
+    expect(changeText({ pp: 10.2 })).toBe("↑ 10 pp");
     expect(changeText({ new: true })).toBe("new");
     expect(changeText(null)).toBe("");
   });
