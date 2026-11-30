@@ -411,7 +411,7 @@ describe("dashboard on a domain with a server feed", () => {
       "Origin and clients",
       "This domain",
     ]);
-    expect(screen.getAllByText("server").length).toBeGreaterThan(2);
+    expect(screen.getAllByText("server log").length).toBeGreaterThan(2);
     // Tiles in the contract's order, the server ones included.
     const tiles = within(panel("Overview"))
       .getAllByRole("button", { pressed: false })
@@ -439,10 +439,10 @@ describe("dashboard on a domain with a server feed", () => {
   it("switches the main chart with a tile", async () => {
     start();
     const ov = await screen.findByRole("region", { name: "Overview" });
-    await within(ov).findByText(`Unique visitors per hour${SEP}all`, asIs);
+    await within(ov).findByText(`Unique visitors per hour`, asIs);
     fireEvent.click(within(ov).getByRole("button", { name: /Page views/ }));
     expect(
-      within(ov).getByText(`Page views per hour${SEP}all`, asIs),
+      within(ov).getByText(`Page views per hour`, asIs),
     ).toBeInTheDocument();
     const hit = within(ov).getByTestId("chart-hit");
     fireEvent.pointerMove(hit, { clientX: 500, clientY: 100 });
@@ -464,11 +464,11 @@ describe("dashboard on a domain with a server feed", () => {
   it("runs every range to now: 24h ends at the minute, nothing filling", async () => {
     start();
     const ov = await screen.findByRole("region", { name: "Overview" });
-    await within(ov).findByText(`Unique visitors per hour${SEP}all`, asIs);
+    await within(ov).findByText(`Unique visitors per hour`, asIs);
     expect(screen.queryByText(/excluded/)).toBeNull();
     expect(ov.querySelector('[fill^="url(#hatch"]')).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "24h" }));
-    await within(ov).findByText(`Unique visitors per 10 min${SEP}all`, asIs);
+    await within(ov).findByText(`Unique visitors per 10 min`, asIs);
     expect(screen.queryByText(/excluded/)).toBeNull();
     expect(ov.querySelector('[fill^="url(#hatch"]')).toBeNull();
     // The last point and the last hour.
@@ -489,7 +489,7 @@ describe("dashboard on a domain with a server feed", () => {
   it("draws no comparison with the comparison off", async () => {
     start("/dashboard/?cmp=off");
     const ov = await screen.findByRole("region", { name: "Overview" });
-    await within(ov).findByText(`Unique visitors per hour${SEP}all`, asIs);
+    await within(ov).findByText(`Unique visitors per hour`, asIs);
     // The backend sends an empty previous series, not none.
     expect(lastCall("/api/dash/overview").get("cmp")).toBe("off");
     fireEvent.pointerMove(within(ov).getByTestId("chart-hit"), {
@@ -516,7 +516,12 @@ describe("dashboard on a domain with a server feed", () => {
     await waitFor(() =>
       expect(lastCall("/api/dash/overview").get("cmp")).toBe("yoy"),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Bots" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Audience" })).getByRole(
+        "button",
+        { name: "Bots" },
+      ),
+    );
     await waitFor(() =>
       expect(lastCall("/api/dash/overview").get("aud")).toBe("bots"),
     );
@@ -527,17 +532,22 @@ describe("dashboard on a domain with a server feed", () => {
 
   it("keeps range, audience and comparison in the URL", async () => {
     start();
-    await screen.findByText(`Unique visitors per hour${SEP}all`, asIs);
+    await screen.findByText(`Unique visitors per hour`, asIs);
     fireEvent.click(screen.getByRole("button", { name: "30d" }));
     expect(window.location.search).toContain("range=30d");
     await waitFor(() =>
       expect(lastCall("/api/dash/overview").get("range")).toBe("30d"),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Bots" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Audience" })).getByRole(
+        "button",
+        { name: "Bots" },
+      ),
+    );
     expect(window.location.search).toContain("aud=bots");
     expect(localStorage.getItem("app.aud")).toBe("bots");
     expect(
-      await screen.findByText(`Addresses per 3 hours${SEP}bots`, asIs),
+      await screen.findByText(`Addresses per 3 hours`, asIs),
     ).toBeInTheDocument();
     // Traffic and the errors show every class whatever the switch says.
     await waitFor(() =>
@@ -588,6 +598,43 @@ describe("dashboard on a domain with a server feed", () => {
     expect(
       await screen.findAllByRole("button", { name: "By change" }),
     ).not.toHaveLength(0);
+  });
+
+  it("frames what the audience switch applies to and what it does not", async () => {
+    start();
+    const nw = await screen.findByRole("region", { name: "Noteworthy" });
+    const who = await screen.findByRole("region", { name: "Who is asking" });
+    const all = nw.closest(".frame.all");
+    expect(all).not.toBeNull();
+    expect(all!.contains(who)).toBe(true);
+    expect(all).toContainElement(
+      screen.getByRole("heading", { name: "Traffic", level: 2 }),
+    );
+    expect(
+      within(all as HTMLElement).queryByRole("group", { name: /^Audience/ }),
+    ).toBeNull();
+    const first = screen.getByRole("group", { name: "Audience" });
+    const second = screen.getByRole("group", {
+      name: "Audience for Visitors to Origin",
+    });
+    expect(first.closest(".frame")).toContainElement(
+      screen.getByRole("region", { name: "Overview" }),
+    );
+    expect(second.closest(".frame")).toContainElement(
+      screen.getByRole("heading", { name: "Visitors", level: 2 }),
+    );
+    const pressed = (g: HTMLElement) =>
+      within(g)
+        .getAllByRole("button", { pressed: true })
+        .map((b) => b.textContent);
+    expect(pressed(first)).toEqual(["All"]);
+    fireEvent.click(within(second).getByRole("button", { name: "Humans" }));
+    expect(pressed(first)).toEqual(["Humans"]);
+    expect(pressed(second)).toEqual(["Humans"]);
+    expect(window.location.search).toContain("aud=humans");
+    expect(
+      within(all as HTMLElement).getByText("above and below: humans only"),
+    ).toBeInTheDocument();
     await waitFor(() =>
       expect(lastCall("/api/dash/overview").get("cmp")).toBe("prev"),
     );
@@ -1397,7 +1444,7 @@ describe("where raw events end", () => {
     const v = panel("Visitors by address");
     await within(v).findByText(/Top 7 of 17 addresses/);
     // The range's start is in (the overview's live count shows).
-    await screen.findByText(/humans/);
+    await within(screen.getByRole("banner")).findByText(/humans/);
     for (const p of [d, pages, v]) expect(p.textContent).not.toMatch(noted);
   });
 
@@ -1514,7 +1561,7 @@ describe("where raw events end", () => {
     const log30 = await screen.findByRole("region", { name: "Log" });
     await within(log30).findByText("100 of 250 events in this range", asIs);
     // The range's start is in (the overview's live count shows).
-    await screen.findByText(/humans/);
+    await within(screen.getByRole("banner")).findByText(/humans/);
     expect(log30.textContent).not.toMatch(noted);
   });
 });
@@ -1552,7 +1599,7 @@ describe("while an answer is on its way", () => {
   it("keeps the same domain's answer dimmed, without paging from it", async () => {
     startHeld("/dashboard/");
     const ov = await screen.findByRole("region", { name: "Overview" });
-    await within(ov).findByText(`Unique visitors per hour${SEP}all`, asIs);
+    await within(ov).findByText(`Unique visitors per hour`, asIs);
     const v = panel("Visitors by address");
     await within(v).findByText("198.51.100.7");
     const mainChart = () => within(ov).getByTestId("chart-hit").closest("svg");
@@ -2597,7 +2644,7 @@ describe("dashboard on a domain without a server feed", () => {
       .map((h) => h.textContent);
     expect(heads).not.toContain("Traffic");
     expect(screen.queryByText("Who is asking")).toBeNull();
-    // Errors sit beside Noteworthy, JS errors only.
+    // Errors sit under Noteworthy, JS errors only.
     const errors = screen.getByRole("region", { name: "Errors" });
     expect(
       await within(errors).findByText("JavaScript errors"),
@@ -2605,7 +2652,7 @@ describe("dashboard on a domain without a server feed", () => {
     await within(errors).findByText(/Unhandled rejection/);
     expect(within(errors).queryByText("500 Internal Server Error")).toBeNull();
     // No source labels with one source, no server tiles or columns.
-    expect(screen.queryByText("server")).toBeNull();
+    expect(screen.queryByText("server log")).toBeNull();
     const ov = screen.getByRole("region", { name: "Overview" });
     expect(within(ov).queryByText("Requests")).toBeNull();
     const v = screen.getByRole("region", { name: "Visitors by address" });
@@ -3517,7 +3564,7 @@ describe("an API", () => {
       },
     );
     const ov = await screen.findByRole("region", { name: "Overview" });
-    await within(ov).findByText(`Calls per 10 min${SEP}all`, asIs);
+    await within(ov).findByText(`Calls per 10 min`, asIs);
     // Two grids: the bar names neither, the chart's heading its own.
     expect(screen.queryByText(/one point per/)).toBeNull();
     expect(screen.getByText(/compared with the/)).toBeInTheDocument();
@@ -3527,7 +3574,7 @@ describe("an API", () => {
     fireEvent.pointerLeave(hit());
     fireEvent.click(within(ov).getByRole("button", { name: /^Accounts/ }));
     expect(
-      within(ov).getByText(`Accounts per 30 min${SEP}all`, asIs),
+      within(ov).getByText(`Accounts per 30 min`, asIs),
     ).toBeInTheDocument();
     expect(within(ov).getByText("3 h average")).toBeInTheDocument();
     fireEvent.pointerMove(hit(), { clientX: 5000, clientY: 100 });
