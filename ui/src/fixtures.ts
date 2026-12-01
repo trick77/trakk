@@ -894,9 +894,8 @@ const LISTS: Record<string, ListRow[]> = {
     row("a91k2m4p", 1620, 6, { pct: 8 }, "good", { failed: 1.2 }),
     row("b03x7q1z", 730, 3, { pct: 40 }, "good", { failed: 14.5 }),
   ],
-  // The bot list's names: an agent with the service behind it, a purpose
-  // only declared where the service's addresses serve several, what its
-  // clients say in Signature-Agent. A change is no verdict either way.
+  // The bot list's names: an agent with the service behind it and its
+  // purpose, "other" shown as none. A change is no verdict either way.
   services: [
     row("Googlebot", 1904, 6, { pct: 4 }, "flat", {
       sub: "bot",
@@ -907,7 +906,6 @@ const LISTS: Record<string, ListRow[]> = {
       sub: "bot",
       service: "OpenAI",
       category: "ai-training",
-      declared: true,
     }),
     row("UptimeRobot", 720, 12, { pct: 0 }, "flat", {
       sub: "monitor",
@@ -917,18 +915,19 @@ const LISTS: Record<string, ListRow[]> = {
       sub: "bot",
       service: "OpenAI",
       category: "ai-search",
-      declared: true,
     }),
     row("ChatGPT-User", 96, 31, { pct: -12 }, "flat", {
       sub: "bot",
       service: "OpenAI",
       category: "ai-assistant",
-      declared: true,
-      says: "chatgpt.com",
     }),
     // A service whose agents differ in purpose but share its group.
     row("Perplexity", 61, 5, { pct: 8 }, "flat", { sub: "bot" }),
-    row("MJ12bot", 44, 3, { pct: -30 }, "flat", { sub: "bot" }),
+    // A purpose the list calls "other": no purpose shown.
+    row("MJ12bot", 44, 3, { pct: -30 }, "flat", {
+      sub: "bot",
+      category: "other",
+    }),
   ],
   agents: [
     row("lens-cli/2.0.1", 1480, 8, { pct: 6 }, "good", { failed: 3.1 }),

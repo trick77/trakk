@@ -2268,7 +2268,7 @@ describe("known bots by service", () => {
     new URL(calls.filter((c) => c.includes("dim=services")).at(-1)!, "http://x")
       .searchParams;
 
-  it("names each one's service, purpose, declaration and claim", async () => {
+  it("names each one's service and purpose", async () => {
     start("/dashboard/?site=lens.example.com&aud=bots");
     const gpt = await rowOf("GPTBot");
     expect(
@@ -2277,36 +2277,17 @@ describe("known bots by service", () => {
         .map((h) => h.textContent),
     ).toEqual(["Service", "Requests", "Addresses", "Change"]);
     // The name, then in a muted line what the bot list says of it.
-    expect(gpt.cells[0].textContent).toBe(
-      `GPTBotOpenAI${SEP}ai-trainingdeclared`,
-    );
-    expect(within(gpt).getByText("declared")).toHaveAttribute(
-      "title",
-      "The service's addresses serve several purposes; this one is what the client's user agent declares.",
-    );
-    // A border that holds on the hovered row's background.
-    expect(within(gpt).getByText("declared")).toHaveClass(
-      "!border-elevated-border",
-    );
+    expect(gpt.cells[0].textContent).toBe(`GPTBotOpenAI${SEP}ai-training`);
     expect(gpt).toHaveTextContent("1'240");
     expect(gpt).toHaveTextContent("18");
     const user = await rowOf("ChatGPT-User");
-    expect(within(user).getByText(/says it is/)).toHaveAttribute(
-      "title",
-      "From the Signature-Agent header. Not verified.",
-    );
     expect(user.cells[0].textContent).toBe(
-      `ChatGPT-UserOpenAI${SEP}ai-assistantdeclared${SEP}says it is chatgpt.com`,
+      `ChatGPT-UserOpenAI${SEP}ai-assistant`,
     );
     // A rise or a fall, no verdict either way.
     for (const r of [gpt, user])
       expect(r.querySelector(".delta")).toHaveClass("flat");
-    // A long host breaks anywhere rather than widen the table.
-    expect(within(user).getByText("chatgpt.com")).toHaveClass(
-      "font-mono",
-      "wrap-anywhere",
-    );
-    // Nothing declared, said, behind it or listed is nothing shown.
+    // Nothing behind it or listed is nothing shown.
     expect((await rowOf("Googlebot")).cells[0].textContent).toBe(
       `GooglebotGoogle${SEP}search`,
     );
@@ -2364,7 +2345,10 @@ describe("known bots by service", () => {
     const dlg = screen.getByRole("dialog", {
       name: `Known bots by service${SEP}All`,
     });
-    await within(dlg).findByText("MJ12bot");
+    // The purpose "other" says nothing: not shown, no muted line left.
+    const mj = (await within(dlg).findByText("MJ12bot")).closest("tr")!;
+    expect(mj.cells[0].textContent).toBe("MJ12bot");
+    expect(mj.querySelector(".text-muted")).toBeNull();
     fireEvent.change(within(dlg).getByRole("textbox"), {
       target: { value: "openai" },
     });
