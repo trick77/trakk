@@ -1,5 +1,7 @@
 package store
 
+import "time"
+
 // Class codes of event.cls. Pending events wait for the classifier's next pass (every few minutes); the dashboard
 // counts them as unknown automated until then, a person being shown, never assumed. A key with a human event (a
 // beacon is human at once) counts its pending events as the person's where a figure is per key (live, the visitor
@@ -339,4 +341,40 @@ type Usage struct {
 	Calls        int64
 	InputTokens  int64
 	OutputTokens int64
+}
+
+// Abuser is one prefix of the abusers list: live while ExpiredAt is zero. A zero time is NULL.
+//
+// Table: abuser
+type Abuser struct {
+	Prefix   string // masked CIDR
+	ASN      int64
+	Rule     string // scraper or prober
+	Evidence string // JSON, package abuse's
+	Strikes  int
+	// DecidedAt is this strike's listing, ServedAt its first fetch (the TTL's start), UntilAt its end once served,
+	// ExpiredAt when it ended.
+	DecidedAt, ServedAt, UntilAt, ExpiredAt time.Time
+}
+
+// Live reports whether the prefix is listed.
+func (a Abuser) Live() bool { return a.ExpiredAt.IsZero() }
+
+// AbuserFetch is one address that fetched the abusers list.
+//
+// Table: abuser_fetch
+type AbuserFetch struct {
+	Addr            string
+	FirstAt, LastAt time.Time
+	Fetches         int64
+}
+
+// SelfAddr is one public address of this host or of a list fetcher.
+//
+// Table: self_addr
+type SelfAddr struct {
+	Addr, Source string // source: iface, lookup, dns or fetcher
+	ASN          int64
+	Prefix       string // announced prefix holding Addr, "" when unknown
+	SeenAt       time.Time
 }

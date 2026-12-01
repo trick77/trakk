@@ -2,7 +2,46 @@
 
 # Database schema
 
-20 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+23 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+
+## abuser
+
+Go types:
+
+- `store.Abuser` (internal/store): Abuser is one prefix of the abusers list: live while ExpiredAt is zero. A zero time is NULL.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `prefix` | TEXT | yes |  | 1 |
+| `asn` | INTEGER | no | `0` |  |
+| `rule` | TEXT | no |  |  |
+| `evidence` | TEXT | no | `'{}'` |  |
+| `strikes` | INTEGER | no | `1` |  |
+| `decided_at` | INTEGER | no |  |  |
+| `served_at` | INTEGER | yes |  |  |
+| `until_at` | INTEGER | yes |  |  |
+| `expired_at` | INTEGER | yes |  |  |
+
+Indexes:
+
+- `abuser_live` (`expired_at`)
+
+Checks:
+
+- `CHECK (rule IN ('scraper', 'prober'))`
+
+## abuser_fetch
+
+Go types:
+
+- `store.AbuserFetch` (internal/store): AbuserFetch is one address that fetched the abusers list.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `addr` | TEXT | no |  | 1 |
+| `first_at` | INTEGER | no |  |  |
+| `last_at` | INTEGER | no |  |  |
+| `fetches` | INTEGER | no | `0` |  |
 
 ## actor_class
 
@@ -433,6 +472,24 @@ Indexes:
 
 - `script_host_found` (`site_id`, `found_at`)
 
+## self_addr
+
+Go types:
+
+- `store.SelfAddr` (internal/store): SelfAddr is one public address of this host or of a list fetcher.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `addr` | TEXT | no |  | 1 |
+| `source` | TEXT | no |  |  |
+| `asn` | INTEGER | no | `0` |  |
+| `prefix` | TEXT | no | `''` |  |
+| `seen_at` | INTEGER | no |  |  |
+
+Checks:
+
+- `CHECK (source IN ('iface', 'lookup', 'dns', 'fetcher'))`
+
 ## site
 
 Go types:
@@ -534,6 +591,23 @@ In `internal/dash`. live counts the address keys seen in the last five minutes, 
 
 ```mermaid
 erDiagram
+    abuser {
+        TEXT prefix PK
+        INTEGER asn
+        TEXT rule
+        TEXT evidence
+        INTEGER strikes
+        INTEGER decided_at
+        INTEGER served_at
+        INTEGER until_at
+        INTEGER expired_at
+    }
+    abuser_fetch {
+        TEXT addr PK
+        INTEGER first_at
+        INTEGER last_at
+        INTEGER fetches
+    }
     actor_class {
         INTEGER site_id PK, FK
         TEXT ip_key PK
@@ -744,6 +818,13 @@ erDiagram
         INTEGER nets
         INTEGER found_at
         INTEGER found_first
+    }
+    self_addr {
+        TEXT addr PK
+        TEXT source
+        INTEGER asn
+        TEXT prefix
+        INTEGER seen_at
     }
     site {
         INTEGER id PK
