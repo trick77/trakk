@@ -31,7 +31,7 @@ under `/api`, dashboard under `/dashboard`. `backend/`: Go on ship's kit, embeds
   off the page), so an MCP client with a good key read as a known bot.
 - Bot list: no code per service (owner). Only the name is stored, frozen per built day (a rename in the list splits a
   service's history); purpose, group and an agent's parent service join today's list at read: no permanent
-  vocabulary.
+  vocabulary. One word fixed: the catch-all purpose `other` is never shown (owner: it says nothing).
 - Sites never self-register: a browser can name any host.
 - Own prefix table, JSON sites file: `gaissmai/bart` (173 stars) and `yaml/go-yaml` (571) failed the 1k-star rule.
   AS prefixes nest across owners: one sorted level per prefix length, never flat ranges.
