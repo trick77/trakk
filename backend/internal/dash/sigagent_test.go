@@ -161,15 +161,13 @@ func TestServicesList(t *testing.T) {
 			t.Fatalf("%v: %v", src, body)
 		}
 		cb := rows["ClaudeBot"]
-		// An agent of a service named otherwise, its purpose only what it declares; its clients' claims, the most
-		// frequent one's host.
+		// An agent of a service named otherwise; no claim on the row.
 		if num64(cb["value"]) != 30 || num64(cb["second"]) != 2 || cb["sub"] != "bot" || cb["category"] != "ai-training" ||
-			cb["service"] != "Anthropic" || cb["declared"] != true || cb["says"] != "anthropic.example.com" {
+			cb["service"] != "Anthropic" || cb["declared"] != nil || cb["says"] != nil {
 			t.Errorf("%v ClaudeBot %v", src, cb)
 		}
-		// An agent named like its service; a claim that is no https URL is none.
-		if s := rows["Searchy"]; s["category"] != "search-engine" || s["service"] != nil || s["declared"] != nil ||
-			s["says"] != nil || num64(s["value"]) != 12 {
+		// An agent named like its service.
+		if s := rows["Searchy"]; s["category"] != "search-engine" || s["service"] != nil || num64(s["value"]) != 12 {
 			t.Errorf("%v Searchy %v", src, s)
 		}
 		// A purpose no code knows, verbatim; a probe.
@@ -177,7 +175,7 @@ func TestServicesList(t *testing.T) {
 			t.Errorf("%v Quirky %v", src, q)
 		}
 		// A name the list no longer knows: no purpose.
-		if g := rows["Gone"]; g == nil || g["category"] != nil || g["service"] != nil || g["declared"] != nil {
+		if g := rows["Gone"]; g == nil || g["category"] != nil || g["service"] != nil {
 			t.Errorf("%v Gone %v", src, g)
 		}
 		if g := fmt.Sprint(body["groups"]); g != "[ai quantum search]" {
@@ -383,7 +381,7 @@ func TestServicesGroupSearch(t *testing.T) {
 		return fmt.Sprint(ks)
 	}
 	all := list()
-	if a := rowsByKey(all)["Anthropic"]; a == nil || a["category"] != nil || a["declared"] != nil || a["group"] != nil {
+	if a := rowsByKey(all)["Anthropic"]; a == nil || a["category"] != nil || a["group"] != nil {
 		t.Errorf("Anthropic %v", a)
 	}
 	if g := fmt.Sprint(all["groups"]); g != "[ai quantum search]" {
@@ -450,7 +448,7 @@ func TestVisitorSaysNotRead(t *testing.T) {
 	}
 }
 
-// The claims' statements: a day each, on an index, the newest days only.
+// The claims' statements: a day each, on an index, the newest days only; the services list reads none.
 func TestSaysPlans(t *testing.T) {
 	r := servicesRig(t, nil)
 	seen := map[string][][]any{}
@@ -460,27 +458,19 @@ func TestSaysPlans(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { traceSQL = nil })
-	_, list := r.get(t, "list", p(feedSite, "dim", "services", "range", "12mo", "limit", "2"))
+	r.get(t, "list", p(feedSite, "dim", "services", "range", "12mo", "limit", "2"))
+	if len(seen) != 0 {
+		t.Fatalf("the services list read %d claim statements", len(seen))
+	}
 	r.get(t, "visitor", p(feedSite, "key", "192.0.2.1", "range", "12mo"))
 	traceSQL = nil
-	if len(seen) != 2 {
+	if len(seen) != 1 {
 		t.Fatalf("%d statements", len(seen))
 	}
-	var shown []any
-	for _, row := range listRows(list) {
-		shown = append(shown, row["key"])
-	}
-	named := 0
 	for q, calls := range seen {
-		// Only the rows shown, only props that mention a claim parsed.
+		// Only props that mention a claim parsed.
 		if !strings.Contains(q, "instr(props, 'sig_agent')") {
 			t.Errorf("no claim pre-filter: %s", strings.Join(strings.Fields(q), " "))
-		}
-		if strings.Contains(q, "svc IN") {
-			named++
-			if len(shown) != 2 || fmt.Sprint(calls[0][1:len(calls[0])-2]) != fmt.Sprint(shown) {
-				t.Errorf("names read %v, rows %v", calls[0], shown)
-			}
 		}
 		if len(calls) > sayDays {
 			t.Errorf("%d reads: %s", len(calls), strings.Join(strings.Fields(q), " "))
@@ -497,8 +487,5 @@ func TestSaysPlans(t *testing.T) {
 				t.Errorf("a statement over %d ms: %s", hi-lo, strings.Join(strings.Fields(q), " "))
 			}
 		}
-	}
-	if named != 1 {
-		t.Errorf("%d statements read by the rows' names, want the services list's", named)
 	}
 }
