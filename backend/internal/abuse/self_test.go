@@ -1,0 +1,361 @@
+package abuse
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/trick77/trakk/backend/internal/refdata"
+	"github.com/trick77/trakk/backend/internal/store"
+)
+
+// fakeNet routes the lookup services' hosts to httptest servers and records the network each was dialled on.
+type fakeNet struct {
+	mu     sync.Mutex
+	routes map[string]string // host → listener address
+	dialed map[string]string // host → network
+	v6Down bool
+}
+
+func (f *fakeNet) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, _, _ := net.SplitHostPort(addr)
+	f.mu.Lock()
+	f.dialed[host] = network
+	to, ok := f.routes[host]
+	down := f.v6Down && network == "tcp6"
+	f.mu.Unlock()
+	if down {
+		return nil, &net.OpError{Op: "dial", Net: network, Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}
+	}
+	if !ok {
+		return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("no such host")}
+	}
+	return (&net.Dialer{}).DialContext(ctx, "tcp", to)
+}
+
+// serve starts a service at host answering body, or status when not 200.
+func (f *fakeNet) serve(t *testing.T, host string, status int, body *string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		b := *body
+		f.mu.Unlock()
+		w.WriteHeader(status)
+		_, _ = fmt.Fprint(w, b)
+	}))
+	t.Cleanup(srv.Close)
+	f.routes[host] = srv.Listener.Addr().String()
+}
+
+func (f *fakeNet) set(p *string, v string) {
+	f.mu.Lock()
+	*p = v
+	f.mu.Unlock()
+}
+
+func newFakeNet(t *testing.T) (*fakeNet, *string) {
+	f := &fakeNet{routes: map[string]string{}, dialed: map[string]string{}}
+	v4 := "203.0.113.9\n"
+	v6, garbage, fail := "2001:db8::9\n", "<html>nope</html>", "203.0.113.66"
+	f.serve(t, "v4.test", 200, &v4)
+	f.serve(t, "v6.test", 200, &v6)
+	f.serve(t, "garbage.test", 200, &garbage)
+	f.serve(t, "fail.test", 500, &fail)
+	return f, &v4
+}
+
+// networks loads AS data holding the given AS → v4 prefix, named "Example <asn>".
+func networks(t *testing.T, as map[int64][]string) *refdata.Networks {
+	t.Helper()
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for asn, ps := range as {
+		body := fmt.Sprintf(`{"asn":%d,"metadata":{"handle":"EX","description":"Example %d","category":"isp"},
+			"prefixes":{"ipv4":["%s"]}}`, asn, asn, strings.Join(ps, `","`))
+		if err := tw.WriteHeader(&tar.Header{Name: fmt.Sprintf("as/%d/aggregated.json", asn), Mode: 0o644,
+			Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "as-ip-blocks.tar.gz"), buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := refdata.New(refdata.Options{Dir: dir, Log: slog.New(slog.DiscardHandler)})
+	d.LoadCached()
+	n := d.Networks()
+	if n == nil {
+		t.Fatal("AS data not loaded")
+	}
+	return n
+}
+
+func openStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func addrs(s ...string) []netip.Addr {
+	out := make([]netip.Addr, len(s))
+	for i, v := range s {
+		out[i] = netip.MustParseAddr(v)
+	}
+	return out
+}
+
+func byAddr(rows []store.SelfAddr) map[string]store.SelfAddr {
+	m := map[string]store.SelfAddr{}
+	for _, r := range rows {
+		m[r.Addr] = r
+	}
+	return m
+}
+
+func TestSelf_Refresh(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	f, v4 := newFakeNet(t)
+	at := time.UnixMilli(1_700_000_000_000)
+	for _, a := range []string{"192.0.2.77", "203.0.113.9", "10.1.1.1"} {
+		if err := st.NoteAbuserFetch(ctx, a, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nets := networks(t, map[int64][]string{64500: {"203.0.113.0/24", "198.51.100.0/24"}})
+	var mu sync.Mutex
+	dns := addrs("203.0.113.9", "2001:db8::53")
+	var buf bytes.Buffer
+	s := NewSelf(SelfOptions{
+		FQDN:   "example.com",
+		Lookup: true,
+		// The first of each family fails: a 500, then garbage.
+		V4URLs: []string{"http://fail.test/", "http://v4.test/"},
+		V6URLs: []string{"http://garbage.test/", "http://v6.test/"},
+		Dial:   f.dial,
+		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if host != "example.com" {
+				return nil, errors.New("unknown host")
+			}
+			return dns, nil
+		},
+		// Container interfaces: private, loopback, link-local, and one public.
+		Interfaces: func() ([]netip.Addr, error) {
+			return addrs("10.0.0.5", "127.0.0.1", "::1", "fe80::1", "198.51.100.4"), nil
+		},
+		Networks:  func() *refdata.Networks { mu.Lock(); defer mu.Unlock(); return nets },
+		Log:       slog.New(slog.NewTextHandler(&buf, nil)),
+		Now:       func() time.Time { return at.Add(time.Hour) },
+		AllowDocs: true,
+	})
+	rows, err := s.Refresh(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byAddr(rows)
+	want := map[string]store.SelfAddr{
+		"192.0.2.77":   {Source: "fetcher"},
+		"198.51.100.4": {Source: "iface", ASN: 64500, Prefix: "198.51.100.0/24"},
+		"2001:db8::53": {Source: "dns"},
+		"2001:db8::9":  {Source: "lookup"},
+		"203.0.113.9":  {Source: "lookup", ASN: 64500, Prefix: "203.0.113.0/24"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("rows %+v", rows)
+	}
+	for a, w := range want {
+		g, ok := got[a]
+		if !ok || g.Source != w.Source || g.ASN != w.ASN || g.Prefix != w.Prefix {
+			t.Errorf("%s = %+v, want %+v", a, g, w)
+		}
+	}
+	if !got["192.0.2.77"].SeenAt.Equal(at) || !got["203.0.113.9"].SeenAt.Equal(at.Add(time.Hour)) {
+		t.Errorf("seen %+v", rows)
+	}
+	if f.dialed["fail.test"] != "tcp4" || f.dialed["v4.test"] != "tcp4" || f.dialed["garbage.test"] != "tcp6" ||
+		f.dialed["v6.test"] != "tcp6" {
+		t.Errorf("dialled %v", f.dialed)
+	}
+	log := buf.String()
+	if n := strings.Count(log, `msg="Own address" `); n != 5 {
+		t.Errorf("%d first-run lines:\n%s", n, log)
+	}
+	for _, l := range []string{
+		`level=INFO msg="Own address" addr=203.0.113.9 source=lookup asn=64500 prefix=203.0.113.0/24 network="Example 64500"`,
+		`level=INFO msg="Own address" addr=192.0.2.77 source=fetcher asn=0 prefix="" network=""`,
+	} {
+		if !strings.Contains(log, l) {
+			t.Errorf("missing %q in:\n%s", l, log)
+		}
+	}
+	if strings.Contains(log, "WARN") || strings.Contains(log, "ERROR") {
+		t.Errorf("a fallback warned:\n%s", log)
+	}
+
+	// Second run: a new v4 answer, v6 has no route, DNS has only the v6 record, the interface's network moved.
+	buf.Reset()
+	f.set(v4, "203.0.113.10\n")
+	f.mu.Lock()
+	f.v6Down = true
+	f.mu.Unlock()
+	moved := networks(t, map[int64][]string{64500: {"203.0.113.0/24"}, 64501: {"198.51.100.0/24"}})
+	mu.Lock()
+	dns, nets = addrs("2001:db8::53"), moved
+	mu.Unlock()
+	rows, err = s.Refresh(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stored rows stay: 203.0.113.9 and 2001:db8::9 no longer detected, still there.
+	if got := byAddr(rows); len(got) != 6 || got["203.0.113.9"].Source != "lookup" ||
+		got["2001:db8::9"].Source != "lookup" || got["198.51.100.4"].ASN != 64501 {
+		t.Errorf("after second run %+v", rows)
+	}
+	log = buf.String()
+	for _, l := range []string{
+		`level=INFO msg="Own address new" addr=203.0.113.10 source=lookup asn=64500`,
+		`level=INFO msg="Own address no longer detected" addr=203.0.113.9 source=lookup`,
+		`level=INFO msg="Own address no longer detected" addr=2001:db8::9 source=lookup`,
+		`level=INFO msg="Own address moved network" addr=198.51.100.4 asn_was=64500 asn=64501`,
+		`level=INFO msg="Own address lookup found no IPv6 route" family=v6`,
+	} {
+		if !strings.Contains(log, l) {
+			t.Errorf("missing %q in:\n%s", l, log)
+		}
+	}
+	if strings.Contains(log, `msg="Own address" `) || strings.Contains(log, "WARN") ||
+		strings.Contains(log, "192.0.2.77") || strings.Contains(log, "2001:db8::53") {
+		t.Errorf("unchanged addresses or a warning logged:\n%s", log)
+	}
+}
+
+func TestSelf_WrongFamily(t *testing.T) {
+	st := openStore(t)
+	f, _ := newFakeNet(t)
+	var buf bytes.Buffer
+	s := NewSelf(SelfOptions{
+		Lookup: true,
+		// The v6 service answers on the v4 side and the v4 one on the v6 side: neither counts.
+		V4URLs:     []string{"http://v6.test/", "http://v4.test/"},
+		V6URLs:     []string{"http://v4.test/"},
+		Dial:       f.dial,
+		Interfaces: func() ([]netip.Addr, error) { return nil, nil },
+		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
+		AllowDocs:  true,
+	})
+	rows, err := s.Refresh(t.Context(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Addr != "203.0.113.9" {
+		t.Errorf("rows %+v", rows)
+	}
+	if !strings.Contains(buf.String(), `level=WARN msg="Own address lookup failed" family=v6`) {
+		t.Errorf("no v6 warning:\n%s", buf.String())
+	}
+}
+
+func TestSelf_LookupsFailKeepStored(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	f, _ := newFakeNet(t)
+	if err := st.PutSelfAddrs(ctx, []store.SelfAddr{{Addr: "203.0.113.9", Source: "lookup", ASN: 64500,
+		SeenAt: time.UnixMilli(1)}}); err != nil {
+		t.Fatal(err)
+	}
+	// A fetch from a stored own address keeps its source.
+	if err := st.NoteAbuserFetch(ctx, "203.0.113.9", time.UnixMilli(2)); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	s := NewSelf(SelfOptions{
+		FQDN:       "example.com",
+		Lookup:     true,
+		V4URLs:     []string{"http://fail.test/", "http://garbage.test/"},
+		V6URLs:     []string{"http://nowhere.test/"},
+		Dial:       f.dial,
+		Resolve:    func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("SERVFAIL") },
+		Interfaces: func() ([]netip.Addr, error) { return addrs("10.0.0.5", "fd00::5"), nil },
+		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
+		AllowDocs:  true,
+	})
+	rows, err := s.Refresh(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Source != "lookup" || rows[0].ASN != 64500 || rows[0].SeenAt.UnixMilli() != 1 {
+		t.Errorf("rows %+v", rows)
+	}
+	log := buf.String()
+	for _, l := range []string{
+		`level=WARN msg="Own address lookup failed" family=v4`,
+		`level=WARN msg="Own address lookup failed" family=v6`,
+		`level=WARN msg="Own address DNS lookup failed" fqdn=example.com`,
+		`level=INFO msg="Own address" addr=203.0.113.9 source=lookup asn=64500`,
+	} {
+		if !strings.Contains(log, l) {
+			t.Errorf("missing %q in:\n%s", l, log)
+		}
+	}
+	if NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
+		t.Error("NoSelf with a stored public address")
+	}
+}
+
+func TestSelf_NoPublic(t *testing.T) {
+	st := openStore(t)
+	var buf bytes.Buffer
+	s := NewSelf(SelfOptions{
+		Interfaces: func() ([]netip.Addr, error) { return addrs("10.0.0.5", "127.0.0.1", "fe80::1"), nil },
+		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			t.Error("dialled with Lookup off")
+			return nil, errors.New("off")
+		},
+		AllowDocs: true,
+	})
+	rows, err := s.Refresh(t.Context(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Errorf("rows %+v", rows)
+	}
+	if !strings.Contains(buf.String(), `level=ERROR msg="No public address of this host known, abusers are served empty"`) {
+		t.Errorf("no error line:\n%s", buf.String())
+	}
+	if !NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
+		t.Error("NoSelf false without rows")
+	}
+}
