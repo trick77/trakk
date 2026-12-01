@@ -191,7 +191,10 @@ func (j *Job) Pass(ctx context.Context) (err error) {
 				listed++
 			}
 		case !a.Live() && a.ExpiredAt.Equal(now):
-			expired++
+			// Only a listing that ran ended; a proposal going back to its history never did.
+			if was, ok := byPrefix[a.Prefix]; ok && was.Live() && !was.ServedAt.IsZero() {
+				expired++
+			}
 		}
 		byPrefix[a.Prefix] = a
 	}

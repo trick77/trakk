@@ -125,7 +125,8 @@ func NewNever(o NeverOptions) *Never {
 		if s.ASN > 0 {
 			n.asns[s.ASN] = true
 		}
-		if !reserved(host, o.AllowDocs) {
+		// A fetcher joins the never-list but proves nothing about this host: anyone holding the key can fetch.
+		if s.Source != "fetcher" && !reserved(host, o.AllowDocs) {
 			n.noSelf = false
 		}
 	}
@@ -159,5 +160,6 @@ func (n *Never) Blocks(p netip.Prefix, asn int64) bool {
 	return false
 }
 
-// NoSelf is true when no public own address is known: the list is then served empty (fail-safe).
+// NoSelf is true when no public address of this host is known (a fetcher's does not count): the list is then served
+// empty (fail-safe).
 func (n *Never) NoSelf() bool { return n.noSelf }

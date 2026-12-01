@@ -111,8 +111,16 @@ func TestNever_NoSelf(t *testing.T) {
 		t.Error("a documentation address is public without AllowDocs")
 	}
 	fetcher := []store.SelfAddr{{Addr: "198.51.100.4", Source: "fetcher"}}
-	if NewNever(NeverOptions{Self: fetcher, AllowDocs: true}).NoSelf() {
-		t.Error("a fetcher row does not count")
+	fn := NewNever(NeverOptions{Self: fetcher, AllowDocs: true})
+	if !fn.NoSelf() {
+		t.Error("a fetcher row alone ends NoSelf")
+	}
+	if !fn.Blocks(netip.MustParsePrefix("198.51.100.4/32"), 0) {
+		t.Error("a fetcher row is not on the never-list")
+	}
+	withIface := []store.SelfAddr{fetcher[0], {Addr: "203.0.113.9", Source: "iface"}}
+	if NewNever(NeverOptions{Self: withIface, AllowDocs: true}).NoSelf() {
+		t.Error("a public interface address beside a fetcher: NoSelf true")
 	}
 	if NewNever(NeverOptions{AllowDocs: true}).Blocks(netip.MustParsePrefix("203.0.113.0/24"), 0) {
 		t.Error("an empty never set blocks a public prefix")

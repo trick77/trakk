@@ -319,6 +319,17 @@ func TestDecideWider(t *testing.T) {
 			prefix: "2001:db8:1::/56", wider: WiderNever, at: "2001:db8:1::/48",
 		},
 		{
+			name: "a key of our own network sub-allocated inside refuses the /24",
+			keys: []Key{scraping(suspect("198.51.100.1/32", "hosting", 400)),
+				suspect("198.51.100.2/32", "hosting", 100), func() Key {
+					k := suspect("198.51.100.3/32", "hosting", 100)
+					k.ASN = 64999
+					return k
+				}()},
+			skip:   func(_ netip.Prefix, asn int64) bool { return asn == 64999 },
+			prefix: "198.51.100.1/32", wider: WiderNever, at: "198.51.100.0/24",
+		},
+		{
 			name:   "an isp address stops at its /32",
 			keys:   []Key{scraping(suspect("198.51.100.1/32", "isp", 400))},
 			prefix: "198.51.100.1/32", wider: WiderKind, at: "198.51.100.0/24",
