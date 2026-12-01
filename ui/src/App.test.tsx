@@ -4704,6 +4704,11 @@ describe("abusers page", () => {
       expect(screen.queryByRole("group", { name: g })).toBeNull();
     expect(Object.fromEntries(lastCall("/api/dash/abusers"))).toEqual({});
     within(listed).getByText("2001:db8:4f2a::/48");
+    // The backend's name holds the AS number: beneath it the kind alone.
+    const net = within(listed)
+      .getByText("AS64500 Example Hosting")
+      .closest("td");
+    expect(net?.textContent).toBe("AS64500 Example HostingHosting");
     within(listed).getByText("/.env, /wp-login.php");
     within(listed).getByText("starts at first fetch");
     const expired = screen.getByRole("region", { name: "Expired" });
@@ -4713,6 +4718,23 @@ describe("abusers page", () => {
     const own = screen.getByRole("region", { name: "Own addresses" });
     within(own).getByText("2001:db8::1");
     within(own).getByText("192.0.2.1");
+    // No kind known: no line beneath the name.
+    expect(
+      within(own).getAllByText("AS64496 Example Transit")[0].closest("td")
+        ?.textContent,
+    ).toBe("AS64496 Example Transit");
     expect(document.body.textContent).not.toMatch(/blacklist|block/i);
+  });
+
+  it("says the list is off and how to turn it on without a key", async () => {
+    start("/dashboard/abusers", { abusersOff: true });
+    await screen.findByText(/The abusers list is off/);
+    const listed = screen.getByRole("region", { name: "Listed" });
+    within(listed).getByText(/The abusers list is off/);
+    within(listed).getByText("BACKEND_ABUSERS_KEY_SHA256");
+    expect(screen.queryByText(/Shadow mode/)).toBeNull();
+    expect(screen.queryByText(/served empty/)).toBeNull();
+    for (const r of ["Expired", "Fetchers", "Own addresses"])
+      expect(screen.queryByRole("region", { name: r })).toBeNull();
   });
 });
