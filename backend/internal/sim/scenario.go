@@ -89,6 +89,15 @@ var catalogue = []Scenario{
 		"the clock for a day and a half.", From: -66 * h, To: -30 * h, expect: expectScrape},
 	{Name: "scrape-mixed", Story: "Two hosting addresses in one /24 fetch content pages for a day and a half; a " +
 		"person browses the site from the same /24.", From: -66 * h, To: -30 * h, expect: expectScrape},
+	// The abusers list's stories, out of the last 24 hours too, each in a network of its own.
+	{Name: "scrape-spread", Story: "A scraper rotates through 60 IPv6 /64s spread over four /48s of one hosting " +
+		"network, each address fetching a few dozen pages.", From: -54 * h, To: -30 * h, expect: expectAbusers},
+	{Name: "probe-sweep", Story: "A browser's client on a home connection asks for /.env, /.git/config and " +
+		"/wp-login.php, each answered 404.", From: -26 * h, To: -25 * h, expect: expectAbusers},
+	// Three hours: a day's midnight inside still leaves each scraper a blockable day.
+	{Name: "shared-48", Story: "Three scrapers in one IPv6 /48 of a hosting network, each in a /56 of its own, fetch " +
+		"pages for three hours; a person browses the site from the same /48.", From: -54 * h, To: -51 * h,
+		expect: expectAbusers},
 	{Name: "feed-outage", Story: "The product's feed emitter is down for six hours, then recovers; its records " +
 		"of that time are lost.", From: -20 * h, To: -14 * h, expect: expectOutage},
 	{Name: "late-feed", Story: "A site's feed is set up three days before the anchor: its script delivered all " +
@@ -117,7 +126,7 @@ func Catalogue() []Scenario { return slices.Clone(catalogue) }
 
 // DefaultScenarios is what server -demo and make sim play: the stories that sit well together.
 const DefaultScenarios = "baseline,referrer-spike,scan-wave,api-walker,deploy-error,headless,cred-prober,growth," +
-	"script-inject,own-probe"
+	"script-inject,own-probe,scrape-spread,probe-sweep,shared-48"
 
 // Scenarios parses a comma-separated list of names ("all" for every one), baseline always included.
 func Scenarios(list string) ([]*Scenario, error) {
@@ -413,6 +422,51 @@ func rowWith(key string, check func(map[string]any) error) func(map[string]any) 
 			}
 		}
 		return fmt.Errorf("no row %q", key)
+	}
+}
+
+// listedAs checks the abusers answer for prefix listed live by rule at level, then check on its row.
+func listedAs(prefix, rule, level string, check func(map[string]any) error) func(map[string]any) error {
+	return func(body map[string]any) error {
+		var seen []string
+		for _, r := range items(body, "listed") {
+			seen = append(seen, fmt.Sprint(r["prefix"]))
+			if r["prefix"] != prefix {
+				continue
+			}
+			if r["rule"] != rule || r["level"] != level {
+				return fmt.Errorf("%s listed as %v at %v", prefix, r["rule"], r["level"])
+			}
+			if check != nil {
+				return check(r)
+			}
+			return nil
+		}
+		return fmt.Errorf("%s not among the listed %v", prefix, seen)
+	}
+}
+
+// notListed checks the abusers answer for no live row of prefix.
+func notListed(prefix string) func(map[string]any) error {
+	return func(body map[string]any) error {
+		for _, r := range items(body, "listed") {
+			if r["prefix"] == prefix {
+				return fmt.Errorf("%s listed: %v", prefix, r)
+			}
+		}
+		return nil
+	}
+}
+
+// noneListed checks the abusers answer for no live row whose prefix bad accepts; want says which in the error.
+func noneListed(want string, bad func(p netip.Prefix) bool) func(map[string]any) error {
+	return func(body map[string]any) error {
+		for _, r := range items(body, "listed") {
+			if p, err := netip.ParsePrefix(fmt.Sprint(r["prefix"])); err == nil && bad(p) {
+				return fmt.Errorf("%s listed: %v", want, r)
+			}
+		}
+		return nil
 	}
 }
 
@@ -789,6 +843,48 @@ func mixedBlockPace(w *World, sc *Scenario) func(map[string]any) error {
 		}
 		return nil
 	}
+}
+
+// expectAbusers: the abusers list (its job passed at the anchor) takes a scraper spread thin over one hosting network
+// as that network's announced prefix, a prober from a home connection as its address, and a shared /48's scrapers
+// each alone, never the /48 a person browses from.
+func expectAbusers(_ *World, sc *Scenario) []Expectation {
+	abusers := func(says string, check func(map[string]any) error) Expectation {
+		return Expectation{Says: says, Endpoint: "abusers", Check: check}
+	}
+	switch sc.Name {
+	case "scrape-spread":
+		spread := ScrapeSpreadNet
+		return []Expectation{
+			abusers("the abusers list has the spread scraper's announced network "+spread.String(),
+				listedAs(spread.String(), "scraper", "announced", nil)),
+			abusers("the abusers list has none of the spread scraper's /64s or /48s apart",
+				noneListed("a prefix inside "+spread.String(), func(p netip.Prefix) bool {
+					return p.Bits() > spread.Bits() && spread.Contains(p.Addr())
+				})),
+		}
+	case "probe-sweep":
+		key := netip.PrefixFrom(ProbeSweepAddr, 32).String()
+		return []Expectation{abusers("the abusers list has the prober's address, /.env among its probes",
+			listedAs(key, "prober", "addr", func(r map[string]any) error {
+				if ps, _ := r["probes"].([]any); !slices.Contains(ps, any("/.env")) {
+					return fmt.Errorf("probes %v", r["probes"])
+				}
+				return nil
+			}))}
+	}
+	out := []Expectation{
+		abusers("the abusers list has not the /48 a person browses from", notListed(Shared48.String())),
+		abusers("the abusers list holds the person's address in no prefix",
+			noneListed("a prefix holding "+Shared48Person.String(), func(p netip.Prefix) bool {
+				return p.Contains(Shared48Person)
+			})),
+	}
+	for _, key := range Shared48Scrapers {
+		out = append(out, abusers("the abusers list has the scraper "+key.String()+" alone",
+			listedAs(key.String(), "scraper", "addr", nil)))
+	}
+	return out
 }
 
 func expectOutage(w *World, sc *Scenario) []Expectation {

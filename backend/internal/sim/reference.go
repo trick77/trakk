@@ -54,6 +54,10 @@ var networks = []network{
 	{64510, "Example AI Inc", "US", "hosting", []string{"198.19.64.0/20"}, 0},
 	{64511, "Grayline Hosting", "SG", "hosting", []string{"198.19.96.0/20"}, 0},
 	{64512, "Copperfield Cloud", "US", "hosting", []string{"198.19.112.0/20"}, 0},
+	// The abusers list's IPv6 stories, each network to itself: a person or a scraper beside another story's would
+	// change what its network shows. Their IPv6 blocks are 2001:db8:1200::/40 and 2001:db8:1300::/40.
+	{64513, "Driftwood Hosting", "NL", "hosting", []string{"198.19.48.0/20"}, 0},
+	{64514, "Ironbark Servers", "DE", "hosting", []string{"198.19.80.0/20"}, 0},
 }
 
 var countryNames = map[string]string{"CH": "Switzerland", "DE": "Germany", "US": "United States", "FR": "France",
@@ -315,8 +319,8 @@ func botList(list map[string]botService) ([]byte, error) {
 
 // worldVersion is the world reference's version, kept in RefMarkerFile. Bump it whenever WriteReference's content
 // changes (networks, countries, bot lists): a directory an earlier build wrote is written anew only so. Version 2
-// added the hosting networks AS64511 and AS64512 and the country SG.
-const worldVersion = 2
+// added the hosting networks AS64511 and AS64512 and the country SG, version 3 AS64513 and AS64514.
+const worldVersion = 3
 
 // refMarker is RefMarkerFile's content; World is missing (0) in a directory written before it was kept.
 type refMarker struct {
