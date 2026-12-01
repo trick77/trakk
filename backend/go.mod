@@ -6,7 +6,7 @@ require (
 	github.com/ncruces/go-sqlite3 v0.38.0
 	github.com/trick77/ship/kit v0.23.0
 	github.com/trick77/ship/kit/auth v0.4.4
-	github.com/trick77/toolkit v0.9.1
+	github.com/trick77/toolkit v0.15.0
 	golang.org/x/oauth2 v0.38.0
 )
 
