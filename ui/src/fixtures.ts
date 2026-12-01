@@ -2315,93 +2315,134 @@ function alerts(q: URLSearchParams): Alerts | null {
   };
 }
 
-// The abusers list in shadow mode: a v4 prober and a v6 scraper listed, the
-// scraper's time not started (never fetched since), one expired, one fetcher
-// and two own addresses.
-const ABUSERS: Abusers = {
-  enabled: true,
-  enforce: false,
-  no_self: false,
-  listed: [
-    {
-      prefix: "198.51.100.23/32",
-      asn: 64500,
-      network: "AS64500 Example Hosting",
-      kind: "hosting",
-      rule: "prober",
-      level: "addr",
-      requests: 412,
-      keys: 1,
-      children: 0,
-      probes: ["/.env", "/wp-login.php"],
-      strikes: 2,
-      decided_at: "2026-11-22T04:10:00Z",
-      served_at: "2026-11-22T04:15:00Z",
-      until_at: "2026-11-29T04:15:00Z",
-    },
-    {
-      prefix: "2001:db8:4f2a::/48",
-      asn: 64501,
-      network: "AS64501 Example Cloud",
-      kind: "hosting",
-      rule: "scraper",
-      level: "/48",
-      requests: 18240,
-      keys: 37,
-      children: 37,
-      probes: [],
-      strikes: 1,
-      decided_at: "2026-11-22T12:40:00Z",
-      served_at: null,
-      until_at: null,
-    },
-  ],
-  expired: [
-    {
-      prefix: "203.0.113.0/24",
-      asn: 64502,
-      network: "AS64502 Example Datacenter",
-      kind: "hosting",
-      rule: "scraper",
-      level: "/24",
-      requests: 9610,
-      keys: 14,
-      children: 14,
-      probes: [],
-      strikes: 1,
-      decided_at: "2026-11-12T09:00:00Z",
-      served_at: "2026-11-12T09:05:00Z",
-      until_at: "2026-11-19T09:05:00Z",
-      expired_at: "2026-11-19T09:05:00Z",
-    },
-  ],
-  fetches: [
-    {
-      addr: "192.0.2.10",
-      first_at: "2026-11-15T08:00:00Z",
-      last_at: "2026-11-22T13:15:00Z",
-      fetches: 2016,
-    },
-  ],
-  self: [
-    {
-      addr: "192.0.2.1",
-      source: "dns",
-      asn: 64496,
-      network: "AS64496 Example Transit",
-      prefix: "192.0.2.0/24",
-      seen_at: "2026-11-22T13:00:00Z",
-    },
-    {
-      addr: "2001:db8::1",
-      source: "iface",
-      asn: 64496,
-      network: "AS64496 Example Transit",
-      prefix: "2001:db8::/32",
-      seen_at: "2026-11-22T13:00:00Z",
-    },
-  ],
-};
+// The abusers list in shadow mode, its times relative to now: a v4 prober at
+// strike 2 six days into its listing, a v6 scraper whose time has not
+// started (never fetched since) and that a person kept from going wider, a
+// listing the never-list covers now, one expired, one fetcher, two own
+// addresses and a complete pass 12 minutes ago.
+function abusers(now = Date.now()): Abusers {
+  const at = (msAgo: number) => new Date(now - msAgo).toISOString();
+  const H = 3_600_000;
+  const D = 24 * H;
+  return {
+    enabled: true,
+    enforce: false,
+    no_self: false,
+    pass: { at: at(12 * 60_000), complete: true, error: "" },
+    listed: [
+      {
+        prefix: "198.51.100.23/32",
+        asn: 64500,
+        network: "AS64500 Example Hosting",
+        kind: "hosting",
+        rule: "prober",
+        level: "addr",
+        requests: 412,
+        keys: 1,
+        children: 0,
+        probes: ["/.env", "/wp-login.php", "/.git/config"],
+        share: 1,
+        sites: ["api.example.com", "lens.example.com"],
+        wider: "children",
+        wider_prefix: "198.51.100.0/24",
+        strikes: 2,
+        decided_at: at(6 * D + 5 * 60_000),
+        served_at: at(6 * D),
+        until_at: at(6 * D - 14 * D),
+      },
+      {
+        prefix: "2001:db8:4f2a::/48",
+        asn: 64501,
+        network: "AS64501 Example Cloud",
+        kind: "hosting",
+        rule: "scraper",
+        level: "/48",
+        requests: 18240,
+        keys: 37,
+        children: 37,
+        probes: [],
+        share: 0.996,
+        sites: ["lens.example.com"],
+        wider: "person",
+        wider_prefix: "2001:db8:4f00::/40",
+        strikes: 1,
+        decided_at: at(2 * H),
+        served_at: null,
+        until_at: null,
+      },
+      {
+        prefix: "2001:db8:ff00:1::/64",
+        asn: 64496,
+        network: "AS64496 Example Transit",
+        kind: "isp",
+        rule: "scraper",
+        level: "addr",
+        requests: 2210,
+        keys: 1,
+        children: 0,
+        probes: [],
+        share: 1,
+        sites: ["lens.example.com"],
+        wider: "kind",
+        wider_prefix: "2001:db8:ff00::/48",
+        strikes: 1,
+        decided_at: at(D),
+        served_at: null,
+        until_at: null,
+        never: true,
+      },
+    ],
+    expired: [
+      {
+        prefix: "203.0.113.0/24",
+        asn: 64502,
+        network: "AS64502 Example Datacenter",
+        kind: "hosting",
+        rule: "scraper",
+        level: "/24",
+        requests: 9610,
+        keys: 14,
+        children: 14,
+        probes: [],
+        share: 0.93,
+        sites: ["api.example.com"],
+        wider: "",
+        wider_prefix: "",
+        strikes: 1,
+        decided_at: at(10 * D + 5 * 60_000),
+        served_at: at(10 * D),
+        until_at: at(9 * D),
+        expired_at: at(9 * D),
+      },
+    ],
+    fetches: [
+      {
+        addr: "192.0.2.10",
+        first_at: at(15 * D),
+        last_at: at(3 * H),
+        fetches: 2016,
+      },
+    ],
+    self: [
+      {
+        addr: "192.0.2.1",
+        source: "dns",
+        asn: 64496,
+        network: "AS64496 Example Transit",
+        prefix: "192.0.2.0/24",
+        seen_at: at(H),
+      },
+      {
+        addr: "2001:db8::1",
+        source: "iface",
+        asn: 64496,
+        network: "AS64496 Example Transit",
+        prefix: "2001:db8::/32",
+        seen_at: at(H),
+      },
+    ],
+  };
+}
 
 const clients: Clients = {
   ip_version: [
@@ -2607,7 +2648,7 @@ export function fixtureFetch(opt: FixtureOptions = {}) {
                 fetches: [],
                 self: [],
               }
-            : ABUSERS,
+            : abusers(),
         );
     }
     return json({ detail: "no such endpoint" }, 404);
