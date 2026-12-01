@@ -17,7 +17,8 @@ import (
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
-// Fetch attempts pass three throttles, narrow to wide, as the admin token's sign-in does (app/auth.go): per client
+// Refused fetches pass three throttles before their 401, narrow to wide, as the admin token's sign-in does
+// (app/auth.go); an authorised fetch passes none, so callers without the key never hold it up. Per client
 // (IPv4 address, IPv6 /64) fetchGap apart, per network (IPv4 /24, IPv6 /48) fetchNetGap apart, across all callers
 // fetchAllGap apart. A guesser gets at most 4 keys a second in all; nftables-blacklist fetches a few times a day.
 const (
@@ -35,7 +36,7 @@ const realm = `Basic realm="abusers"`
 // holds a comment or any other text: nftables-blacklist greps every IP-shaped string out of it.
 type Handler struct {
 	Store       *store.Store
-	Job         *Job   // Never(ctx) per fetch
+	Job         *Job   // Serve(ctx, now) per enforced fetch
 	KeyHash     string // hex sha256 of the key; empty: the endpoint answers 404 (feature off)
 	Enforce     bool   // false: shadow mode, an authorised fetch gets 200 with an empty body
 	TrustedHops int
@@ -52,22 +53,24 @@ func (h *Handler) now() time.Time {
 	return time.Now()
 }
 
-// ServeHTTP answers a fetch: 404 with no key configured, 429 past the throttles, 401 without the key, else the list.
+// ServeHTTP answers a fetch: 404 with no key configured, the list with the key, else 429 past the throttles or 401.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.KeyHash == "" {
 		apix.Error(w, http.StatusNotFound, "not found")
 		return
 	}
-	if err := h.turn(r); err != nil {
-		if t, ok := errors.AsType[*ratelimit.ThrottledError](err); ok {
-			apix.TooMany(w, t.RetryAfter)
-			return
-		}
-		apix.Error(w, http.StatusServiceUnavailable, "fetch not checked") // the client left while queued
-		return
-	}
 	ctx := r.Context()
 	if !h.authorised(r) {
+		// Only a refused fetch waits its turn: guessing stays slow, and callers without the key never starve the
+		// real fetch's.
+		if err := h.turn(r); err != nil {
+			if t, ok := errors.AsType[*ratelimit.ThrottledError](err); ok {
+				apix.TooMany(w, t.RetryAfter)
+				return
+			}
+			apix.Error(w, http.StatusServiceUnavailable, "fetch not checked") // the client left while queued
+			return
+		}
 		slog.WarnContext(ctx, "Abusers fetch refused", "ip", apix.ClientIP(h.TrustedHops)(r))
 		w.Header().Set("WWW-Authenticate", realm)
 		apix.Error(w, http.StatusUnauthorized, "wrong key")
@@ -82,26 +85,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var lines []string
 	if h.Enforce {
-		never, err := h.Job.Never(ctx)
-		if err != nil {
+		var err error
+		if lines, err = h.Job.Serve(ctx, now); err != nil {
 			apix.ServerError(w, r, err)
 			return
-		}
-		if !never.NoSelf() {
-			rows, err := h.Store.Abusers(ctx)
-			if err != nil {
-				apix.ServerError(w, r, err)
-				return
-			}
-			var served []store.Abuser
-			lines, served = Serve(now, rows, never.Blocks)
-			if len(served) > 0 {
-				// Their TTL clocks start with this fetch.
-				if err := h.Store.WriteAbusers(ctx, served, nil); err != nil {
-					apix.ServerError(w, r, err)
-					return
-				}
-			}
 		}
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

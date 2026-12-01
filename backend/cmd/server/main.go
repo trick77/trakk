@@ -335,16 +335,18 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 	afterRef(func(c context.Context) { watch.Run(c, st, watch.Options{}) })
 	// The abusers list is decided hourly over the last week, read through a dashboard server of its own; it waits
 	// for the reference data: the AS table gives a key's network kind and announced prefix, the bot list the never
-	// ranges. A simulated world lives in the documentation ranges and asks no outside service.
+	// ranges. A simulated world lives in the documentation ranges and asks no outside service. Without a key the list
+	// is off: no job, no outside lookups, the dashboard says so; the endpoint answers 404.
 	simWorld := simulated != nil || mode == demoRun
-	self := abuse.NewSelf(abuse.SelfOptions{FQDN: cfg.PublicFQDN, Lookup: cfg.AbusersSelfLookup && !simWorld,
-		Networks: ref.Networks, AllowDocs: simWorld})
-	abuseReads := &dash.Server{DB: st, Sites: reg, Ref: ref, RetentionMonths: cfg.RetentionMonths,
-		RawDays: cfg.RawRetentionDays}
-	abusers := &abuse.Job{Store: st, Read: abuseReads, Ref: ref, Self: self, Manual: cfg.AbusersNever,
-		AllowDocs: simWorld, Report: board}
-	afterRef(abusers.Run)
-	ds.AbusersEnforce, ds.AbuseNever = cfg.AbusersEnforce, abusers.Never
+	abusers := &abuse.Job{Store: st, Ref: ref, Manual: cfg.AbusersNever, AllowDocs: simWorld, Report: board}
+	if cfg.AbusersKeySHA256 != "" || simWorld {
+		abusers.Self = abuse.NewSelf(abuse.SelfOptions{FQDN: cfg.PublicFQDN,
+			Lookup: cfg.AbusersSelfLookup && !simWorld, Networks: ref.Networks, AllowDocs: simWorld})
+		abusers.Read = &dash.Server{DB: st, Sites: reg, Ref: ref, RetentionMonths: cfg.RetentionMonths,
+			RawDays: cfg.RawRetentionDays}
+		afterRef(abusers.Run)
+		ds.AbusersEnforce, ds.AbuseNever = cfg.AbusersEnforce, abusers.Never
+	}
 	start(model.Run)
 	start(verifier.Run)
 	// The alerts' sends end with the background context: the shutdown aborts them, their rows stay due.

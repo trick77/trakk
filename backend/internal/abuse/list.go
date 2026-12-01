@@ -47,8 +47,18 @@ type row struct {
 
 func (r *row) active() bool { return r.ok && !r.gone }
 
-// Merge folds a pass's findings into the stored rows. complete false (a site's read was partial) adds nothing new;
-// expiry still runs.
+// since is when the row's listing started: its first fetch, its decision while never served.
+func (r *row) since() time.Time {
+	if !r.a.ServedAt.IsZero() {
+		return r.a.ServedAt
+	}
+	return r.a.DecidedAt
+}
+
+// Merge folds a pass's findings into the stored rows. complete false (a site's read was partial) adds nothing new
+// and drops nothing; expiry still runs. A complete pass drops a live row never served that it did not find again:
+// unserved, it is a proposal that follows the evidence, not a listing. An expired row takes a new strike only on
+// evidence newer than its listing's start: the window still holds what listed it.
 func Merge(now time.Time, rows []store.Abuser, found []Finding, complete bool) (put []store.Abuser, drop []string) {
 	rs := make([]*row, 0, len(rows)+len(found))
 	for _, a := range rows {
@@ -67,6 +77,12 @@ func Merge(now time.Time, rows []store.Abuser, found []Finding, complete bool) (
 	}
 
 	if complete {
+		foundAt := map[netip.Prefix]bool{}
+		for _, f := range found {
+			foundAt[f.Prefix.Masked()] = true
+		}
+		// A proposal not found again is no listing: it covers nothing, below it is dropped.
+		proposal := func(r *row) bool { return r.a.Live() && r.a.ServedAt.IsZero() && !foundAt[r.p] }
 		for _, f := range found {
 			p := f.Prefix.Masked()
 			if !p.IsValid() {
@@ -75,7 +91,7 @@ func Merge(now time.Time, rows []store.Abuser, found []Finding, complete bool) (
 			ev, _ := json.Marshal(f.Evidence)
 			var same *row
 			var narrower []*row
-			covered, strikes := false, 1
+			covered, stale, strikes := false, false, 1
 			for _, r := range rs {
 				if !r.active() {
 					continue
@@ -84,17 +100,21 @@ func Merge(now time.Time, rows []store.Abuser, found []Finding, complete bool) (
 				case r.p == p:
 					same = r
 				case r.p.Bits() < p.Bits() && r.p.Contains(p.Addr()):
-					covered = covered || r.a.Live()
+					covered = covered || (r.a.Live() && !proposal(r))
 				case r.p.Bits() > p.Bits() && p.Contains(r.p.Addr()):
 					narrower = append(narrower, r)
 					s := r.a.Strikes
 					if !r.a.Live() {
 						s++
+						stale = stale || !f.LastSeen.After(r.since())
 					}
 					strikes = max(strikes, s)
 				}
 			}
-			if covered {
+			if same != nil && !same.a.Live() && !f.LastSeen.After(same.since()) {
+				stale = true
+			}
+			if covered || stale {
 				continue
 			}
 			for _, r := range narrower {
@@ -116,6 +136,11 @@ func Merge(now time.Time, rows []store.Abuser, found []Finding, complete bool) (
 				Prefix: p.String(), ASN: f.ASN, Rule: f.Rule, Evidence: string(ev), Strikes: strikes, DecidedAt: now,
 			}
 			same.dirty = true
+		}
+		for _, r := range rs {
+			if r.active() && proposal(r) {
+				r.gone = true
+			}
 		}
 	}
 

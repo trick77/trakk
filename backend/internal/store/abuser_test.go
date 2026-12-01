@@ -112,4 +112,13 @@ func TestSelfAddrs(t *testing.T) {
 	if a := got[1]; a.Addr != "2001:db8::10" || a.Source != "dns" || a.ASN != 64500 || !a.SeenAt.Equal(at) {
 		t.Errorf("kept row %+v", a)
 	}
+
+	// Pruned: the rows seen before the cut, not the one seen at it.
+	if n, err := st.PruneSelfAddrs(ctx, at.Add(time.Hour)); err != nil || n != 1 {
+		t.Fatalf("pruned %d, %v", n, err)
+	}
+	got, err = st.SelfAddrs(ctx)
+	if err != nil || len(got) != 1 || got[0].Addr != "192.0.2.10" {
+		t.Errorf("after prune %+v %v", got, err)
+	}
 }

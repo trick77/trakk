@@ -45,7 +45,6 @@ under `/api`, dashboard under `/dashboard`. `backend/`: Go on ship's kit, embeds
   Probers listed whatever their class (no script → human). Expiry by time only: listed sends nothing. TTL from first
   fetch (consumer polls daily, hours of jitter). nftables-blacklist's v6 whitelist is exact-line: we never emit own
   or private nets. Body CIDRs only: it greps any IP-shaped text.
-- `backend/api/openapi.yaml` changes with its handler; nullable `type: [x, "null"]`, never oneOf (Spectral crashes).
 - Automation probes: the CDP trick (stack getter via `console.debug`) fired in no run on Chrome 159, Puppeteer's
   `Runtime.enable` included. A WebGL context took up to 411 ms.
 - The `pushState` wrapper remembers what it rethrows: WebKit masks errors through `trakk.js` as "Script error.", CORS

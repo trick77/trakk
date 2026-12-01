@@ -11,7 +11,7 @@ import (
 )
 
 // GET /api/dash/abusers: the wire contract. Live rows IPv4 first, a never-covered one still shown and marked, the
-// latest 50 expired ones newest first, the fetchers and the own addresses; no_self without a never-list.
+// latest 50 expired ones newest first, the fetchers and the own addresses; enabled false and no_self without a never-list.
 func TestAbusersEndpoint(t *testing.T) {
 	r := newRig(t, 0, 0, nil)
 	ctx := t.Context()
@@ -43,13 +43,13 @@ func TestAbusersEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// No never-list: served empty.
+	// No never-list: the list is off, served empty.
 	code, body := r.get(t, "abusers", nil)
 	if code != 200 {
 		t.Fatal(code, body)
 	}
-	if body["enforce"] != false || body["no_self"] != true {
-		t.Errorf("enforce %v, no_self %v", body["enforce"], body["no_self"])
+	if body["enabled"] != false || body["enforce"] != false || body["no_self"] != true {
+		t.Errorf("enabled %v, enforce %v, no_self %v", body["enabled"], body["enforce"], body["no_self"])
 	}
 
 	r.s.AbusersEnforce = true
@@ -62,8 +62,8 @@ func TestAbusersEndpoint(t *testing.T) {
 		t.Fatal(code, body)
 	}
 	noNullLists(t, "abusers", body)
-	if body["enforce"] != true || body["no_self"] != false {
-		t.Errorf("enforce %v, no_self %v", body["enforce"], body["no_self"])
+	if body["enabled"] != true || body["enforce"] != true || body["no_self"] != false {
+		t.Errorf("enabled %v, enforce %v, no_self %v", body["enabled"], body["enforce"], body["no_self"])
 	}
 	listed := body["listed"].([]any)
 	var prefixes []string

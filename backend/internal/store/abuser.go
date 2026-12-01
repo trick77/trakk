@@ -135,6 +135,11 @@ func (s *Store) SelfAddrs(ctx context.Context) ([]SelfAddr, error) {
 	return out, rows.Err()
 }
 
+// PruneSelfAddrs deletes the own addresses last seen before before.
+func (s *Store) PruneSelfAddrs(ctx context.Context, before time.Time) (int64, error) {
+	return s.execRows(ctx, `DELETE FROM self_addr WHERE seen_at < ?`, before.UnixMilli())
+}
+
 // PutSelfAddrs writes rows, each whole, in one transaction.
 func (s *Store) PutSelfAddrs(ctx context.Context, rows []SelfAddr) error {
 	tx, err := s.DB.BeginTx(ctx, nil)

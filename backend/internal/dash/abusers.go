@@ -52,8 +52,8 @@ type selfAddr struct {
 }
 
 // handleAbusers is GET /api/dash/abusers, read only and range-free: the list's live rows, its latest expired ones,
-// who fetched it and the own addresses it never touches. no_self says a fetch is served empty (no public own address
-// known, or no never-list to ask).
+// who fetched it and the own addresses it never touches. enabled says the list is kept at all (a key configured, or
+// a simulated world); no_self says a fetch is served empty (no public own address known, or no never-list to ask).
 func (s *Server) handleAbusers(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var never *abuse.Never
@@ -99,13 +99,14 @@ func (s *Server) handleAbusers(w http.ResponseWriter, r *http.Request) {
 	gone = gone[:min(len(gone), maxExpiredAbusers)]
 
 	out := struct {
+		Enabled bool          `json:"enabled"`
 		Enforce bool          `json:"enforce"`
 		NoSelf  bool          `json:"no_self"`
 		Listed  []abuserRow   `json:"listed"`
 		Expired []abuserRow   `json:"expired"`
 		Fetches []abuserFetch `json:"fetches"`
 		Self    []selfAddr    `json:"self"`
-	}{Enforce: s.AbusersEnforce, NoSelf: never == nil || never.NoSelf(), Listed: []abuserRow{},
+	}{Enabled: s.AbuseNever != nil, Enforce: s.AbusersEnforce, NoSelf: never == nil || never.NoSelf(), Listed: []abuserRow{},
 		Expired: []abuserRow{}, Fetches: []abuserFetch{}, Self: []selfAddr{}}
 	for _, a := range live {
 		row := s.abuserRow(a)

@@ -82,6 +82,12 @@ func newFakeNet(t *testing.T) (*fakeNet, *string) {
 // networks loads AS data holding the given AS → v4 prefix, named "Example <asn>".
 func networks(t *testing.T, as map[int64][]string) *refdata.Networks {
 	t.Helper()
+	return refData(t, as).Networks()
+}
+
+// refData is reference data holding networks' AS table and no bot list.
+func refData(t *testing.T, as map[int64][]string) *refdata.Data {
+	t.Helper()
 	dir := t.TempDir()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -108,11 +114,10 @@ func networks(t *testing.T, as map[int64][]string) *refdata.Networks {
 	}
 	d := refdata.New(refdata.Options{Dir: dir, Log: slog.New(slog.DiscardHandler)})
 	d.LoadCached()
-	n := d.Networks()
-	if n == nil {
+	if d.Networks() == nil {
 		t.Fatal("AS data not loaded")
 	}
-	return n
+	return d
 }
 
 func openStore(t *testing.T) *store.Store {
@@ -290,12 +295,14 @@ func TestSelf_LookupsFailKeepStored(t *testing.T) {
 	ctx := t.Context()
 	st := openStore(t)
 	f, _ := newFakeNet(t)
+	now := time.UnixMilli(1_700_000_000_000)
+	seen := now.Add(-selfForget + time.Hour)
 	if err := st.PutSelfAddrs(ctx, []store.SelfAddr{{Addr: "203.0.113.9", Source: "lookup", ASN: 64500,
-		SeenAt: time.UnixMilli(1)}}); err != nil {
+		SeenAt: seen}}); err != nil {
 		t.Fatal(err)
 	}
 	// A fetch from a stored own address keeps its source.
-	if err := st.NoteAbuserFetch(ctx, "203.0.113.9", time.UnixMilli(2)); err != nil {
+	if err := st.NoteAbuserFetch(ctx, "203.0.113.9", seen.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
@@ -308,13 +315,14 @@ func TestSelf_LookupsFailKeepStored(t *testing.T) {
 		Resolve:    func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("SERVFAIL") },
 		Interfaces: func() ([]netip.Addr, error) { return addrs("10.0.0.5", "fd00::5"), nil },
 		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
+		Now:        func() time.Time { return now },
 		AllowDocs:  true,
 	})
 	rows, err := s.Refresh(ctx, st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].Source != "lookup" || rows[0].ASN != 64500 || rows[0].SeenAt.UnixMilli() != 1 {
+	if len(rows) != 1 || rows[0].Source != "lookup" || rows[0].ASN != 64500 || !rows[0].SeenAt.Equal(seen) {
 		t.Errorf("rows %+v", rows)
 	}
 	log := buf.String()
@@ -330,6 +338,44 @@ func TestSelf_LookupsFailKeepStored(t *testing.T) {
 	}
 	if NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
 		t.Error("NoSelf with a stored public address")
+	}
+}
+
+// An own address or a fetcher not seen for selfForget is forgotten: a laptop's test fetch exempts its ISP a month,
+// not for good.
+func TestSelf_Forgets(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	now := time.UnixMilli(1_700_000_000_000)
+	if err := st.PutSelfAddrs(ctx, []store.SelfAddr{
+		{Addr: "203.0.113.9", Source: "lookup", SeenAt: now.Add(-selfForget - time.Hour)},
+		{Addr: "203.0.113.10", Source: "fetcher", SeenAt: now.Add(-selfForget - time.Hour)},
+		{Addr: "203.0.113.11", Source: "lookup", SeenAt: now.Add(-selfForget + time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for addr, at := range map[string]time.Time{
+		"203.0.113.10": now.Add(-selfForget - time.Hour), // its last fetch too old: stays forgotten
+		"203.0.113.12": now.Add(-day),
+	} {
+		if err := st.NoteAbuserFetch(ctx, addr, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := NewSelf(SelfOptions{
+		Interfaces: func() ([]netip.Addr, error) { return addrs("198.51.100.4"), nil },
+		Log:        slog.New(slog.DiscardHandler),
+		Now:        func() time.Time { return now },
+		AllowDocs:  true,
+	})
+	rows, err := s.Refresh(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byAddr(rows)
+	if len(got) != 3 || got["198.51.100.4"].Source != "iface" || got["203.0.113.11"].Source != "lookup" ||
+		got["203.0.113.12"].Source != "fetcher" {
+		t.Errorf("rows %+v", rows)
 	}
 }
 
