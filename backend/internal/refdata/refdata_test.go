@@ -764,6 +764,18 @@ func TestParseTarballs(t *testing.T) {
 	if a, ok := n.Lookup(addr("8.1.1.1")); !ok || a.ASN != 64500 || NetworkKind(a.Category) != "isp" {
 		t.Fatalf("8.1.1.1 = %+v (nested owner)", a)
 	}
+	if a, p, ok := n.LookupPrefix(addr("8.8.8.8")); !ok || a.ASN != 15169 || p != netip.MustParsePrefix("8.8.8.0/24") {
+		t.Fatalf("LookupPrefix 8.8.8.8 = %+v %v", a, p)
+	}
+	if a, p, ok := n.LookupPrefix(addr("::ffff:8.1.1.1")); !ok || a.ASN != 64500 || p != netip.MustParsePrefix("8.0.0.0/9") {
+		t.Fatalf("LookupPrefix 8.1.1.1 = %+v %v", a, p)
+	}
+	if a, p, ok := n.LookupPrefix(addr("2001:4860::8888")); !ok || a.ASN != 15169 || p != netip.MustParsePrefix("2001:4860::/32") {
+		t.Fatalf("LookupPrefix 2001:4860::8888 = %+v %v", a, p)
+	}
+	if _, _, ok := n.LookupPrefix(addr("9.9.9.9")); ok {
+		t.Error("LookupPrefix 9.9.9.9 matched")
+	}
 	if a, ok := n.ByASN(64500); !ok || a.Handle != "EX" {
 		t.Fatalf("ByASN = %+v", a)
 	}
@@ -787,6 +799,9 @@ func TestParseTarballs(t *testing.T) {
 	var nilC *Countries
 	if _, ok := nilN.Lookup(addr("8.8.8.8")); ok || nilC.Lookup(addr("8.8.8.8")) != "" || nilC.Name("CH") != "CH" {
 		t.Error("nil data answers")
+	}
+	if _, _, ok := nilN.LookupPrefix(addr("8.8.8.8")); ok {
+		t.Error("nil LookupPrefix")
 	}
 	if _, ok := nilN.ByASN(1); ok {
 		t.Error("nil ByASN")
