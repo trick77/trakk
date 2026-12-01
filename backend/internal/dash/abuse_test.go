@@ -91,11 +91,12 @@ func TestAbuseKeys(t *testing.T) {
 	// The 20th on both sites is its busiest day: 400 + 50, active 399 * 5 s + 49 s; its latest request on the other.
 	if k := by["203.0.113.5/32"]; k.Requests != 550 || k.Unknown != 550 || k.PeakDay != 450 ||
 		k.PeakMS != 399*5000+49*1000 || k.Protects || k.ASN != 64500 || len(k.Probes) != 0 ||
-		!k.LastSeen.Equal(time.UnixMilli(at("2026-11-20T12:00:49Z"))) {
+		!k.LastSeen.Equal(time.UnixMilli(at("2026-11-20T12:00:49Z"))) ||
+		!slices.Equal(k.Sites, []string{plainSite, feedSite}) {
 		t.Errorf("scraper %+v", k)
 	}
 	if k := by["198.51.100.7/32"]; k.Requests != 5 || k.Unknown != 0 || k.Protects || k.ASN != 64501 ||
-		!slices.Equal(k.Probes, []string{"/.env", "/wp-login.php"}) {
+		!slices.Equal(k.Probes, []string{"/.env", "/wp-login.php"}) || !slices.Equal(k.Sites, []string{feedSite}) {
 		t.Errorf("prober %+v", k)
 	}
 	if k := by["192.0.2.1/32"]; k.Requests != 1 || k.Unknown != 0 || !k.Protects {
@@ -187,7 +188,8 @@ func TestAbuseKeysPeakAcrossSites(t *testing.T) {
 	if err != nil || !complete || len(keys) != 1 {
 		t.Fatalf("keys %+v, complete %v, %v", keys, complete, err)
 	}
-	if k := keys[0]; k.Requests != 600 || k.PeakDay != 600 || k.PeakMS != 4*149*1000 {
+	if k := keys[0]; k.Requests != 600 || k.PeakDay != 600 || k.PeakMS != 4*149*1000 ||
+		!slices.Equal(k.Sites, domains) {
 		t.Errorf("key %+v", k)
 	}
 }

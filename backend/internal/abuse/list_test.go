@@ -95,10 +95,21 @@ func TestMerge(t *testing.T) {
 			}()},
 		},
 		{
-			name:     "an unserved row not found again is dropped, no strike kept",
+			name:     "an unserved first listing not found again is dropped",
+			rows:     []store.Abuser{proposed("2001:db8:1:3::/64", 1)},
+			complete: true,
+			drop:     []string{"2001:db8:1:3::/64"},
+		},
+		{
+			name:     "an unserved relisting not found again goes back to expired, its strikes kept",
 			rows:     []store.Abuser{proposed("2001:db8:1:3::/64", 1), proposed("198.51.100.7/32", 3)},
 			complete: true,
-			drop:     []string{"198.51.100.7/32", "2001:db8:1:3::/64"},
+			put: []store.Abuser{func() store.Abuser {
+				a := proposed("198.51.100.7/32", 2)
+				a.ExpiredAt = now
+				return a
+			}()},
+			drop: []string{"2001:db8:1:3::/64"},
 		},
 		{
 			name:     "an incomplete pass keeps an unserved row",

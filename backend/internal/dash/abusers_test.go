@@ -21,7 +21,8 @@ func TestAbusersEndpoint(t *testing.T) {
 			UntilAt:  at.Add(14 * 24 * time.Hour),
 			Evidence: `{"requests":40,"keys":1,"children":0,"probes":["/.env","/.git/config"],"level":"key"}`},
 		{Prefix: "203.0.113.0/24", ASN: 64500, Rule: "scraper", Strikes: 1, DecidedAt: at,
-			Evidence: `{"requests":900,"keys":4,"children":3,"level":"/24"}`},
+			Evidence: `{"requests":900,"keys":4,"children":3,"level":"/24","share":0.95,` +
+				`"sites":["a.example.com","b.example.com"],"wider":"floor","wider_prefix":"203.0.0.0/15"}`},
 		{Prefix: "198.51.100.7/32", ASN: 64502, Rule: "scraper", Strikes: 1, DecidedAt: at, Evidence: `{}`},
 	}
 	for i := range 52 {
@@ -51,7 +52,11 @@ func TestAbusersEndpoint(t *testing.T) {
 	if body["enabled"] != false || body["enforce"] != false || body["no_self"] != true {
 		t.Errorf("enabled %v, enforce %v, no_self %v", body["enabled"], body["enforce"], body["no_self"])
 	}
+	if _, ok := body["pass"]; ok {
+		t.Errorf("pass without a job: %v", body["pass"])
+	}
 
+	r.s.AbusePass = func() (time.Time, bool, string) { return at, false, "read failed" }
 	r.s.AbusersEnforce = true
 	r.s.AbuseNever = func(ctx context.Context) (*abuse.Never, error) {
 		self, err := r.s.DB.SelfAddrs(ctx)
@@ -81,8 +86,18 @@ func TestAbusersEndpoint(t *testing.T) {
 	if wide["never"] != nil || wide["asn"] != 64500.0 || wide["network"] != "AS64500" || wide["rule"] != "scraper" ||
 		wide["level"] != "/24" || wide["requests"] != 900.0 || wide["keys"] != 4.0 || wide["children"] != 3.0 ||
 		len(wide["probes"].([]any)) != 0 || wide["strikes"] != 1.0 || wide["decided_at"] != iso(at) ||
-		wide["served_at"] != nil || wide["until_at"] != nil {
+		wide["served_at"] != nil || wide["until_at"] != nil || wide["share"] != 0.95 ||
+		fmt.Sprint(wide["sites"]) != "[a.example.com b.example.com]" || wide["wider"] != "floor" ||
+		wide["wider_prefix"] != "203.0.0.0/15" {
 		t.Errorf("unserved row %v", wide)
+	}
+	if bare := listed[0].(map[string]any); bare["share"] != 0.0 || len(bare["sites"].([]any)) != 0 ||
+		bare["wider"] != "" || bare["wider_prefix"] != "" {
+		t.Errorf("row without the new evidence %v", bare)
+	}
+	if p, ok := body["pass"].(map[string]any); !ok || p["at"] != iso(at) || p["complete"] != false ||
+		p["error"] != "read failed" {
+		t.Errorf("pass %v", body["pass"])
 	}
 	if _, ok := wide["expired_at"]; ok {
 		t.Errorf("live row with expired_at: %v", wide)

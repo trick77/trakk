@@ -42,6 +42,30 @@ type Job struct {
 	mu sync.Mutex
 	// merging is called between a pass's read of the rows and its write (tests).
 	merging func()
+
+	// last guards the last pass's record: its start, whether its read was complete, its error text.
+	last         sync.Mutex
+	lastAt       time.Time
+	lastComplete bool
+	lastErr      string
+}
+
+// LastPass is the last pass's start, whether it read the whole window, and its error ("" when it succeeded); at is
+// zero before the first pass.
+func (j *Job) LastPass() (at time.Time, complete bool, err string) {
+	j.last.Lock()
+	defer j.last.Unlock()
+	return j.lastAt, j.lastComplete, j.lastErr
+}
+
+func (j *Job) recordPass(at time.Time, complete bool, err error) {
+	msg := ""
+	if err != nil {
+		msg, complete = err.Error(), false
+	}
+	j.last.Lock()
+	defer j.last.Unlock()
+	j.lastAt, j.lastComplete, j.lastErr = at, complete, msg
 }
 
 func (j *Job) now() time.Time {
@@ -114,9 +138,11 @@ func (j *Job) never(ctx context.Context, now time.Time) (*Never, error) {
 }
 
 // Pass runs one pass at Now: the own addresses refreshed when due, the window's keys read, decided and merged into the
-// stored rows, the rows forgotten long ago pruned.
-func (j *Job) Pass(ctx context.Context) error {
+// stored rows, the rows forgotten long ago pruned. LastPass records it.
+func (j *Job) Pass(ctx context.Context) (err error) {
 	now := j.now()
+	complete := false
+	defer func() { j.recordPass(now, complete, err) }()
 	selfEvery := j.SelfEvery
 	if selfEvery <= 0 {
 		selfEvery = 24 * time.Hour
