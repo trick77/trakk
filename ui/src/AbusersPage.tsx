@@ -71,7 +71,8 @@ function Time({ at }: { at: string | null | undefined }) {
   );
 }
 
-// The network by name, its number and kind beneath.
+// The network as the backend names it ("AS64500 Name", its number in it), its
+// kind beneath.
 function Network({
   asn,
   network,
@@ -81,17 +82,12 @@ function Network({
   network: string;
   kind?: string;
 }) {
-  const as = asn ? `AS${asn}` : "";
   return (
     <>
-      {network || as || <span className="text-muted">unknown</span>}
-      {network && (as || kind) && (
-        <Small>
-          {as}
-          {as && kind && SEP}
-          {kind && networkKind(kind)}
-        </Small>
+      {network || (asn ? `AS${asn}` : "") || (
+        <span className="text-muted">unknown</span>
       )}
+      {kind && <Small>{networkKind(kind)}</Small>}
     </>
   );
 }
@@ -330,6 +326,15 @@ export function AbusersPage() {
       />
       {page.error ? (
         <ErrorBox error={page.error} />
+      ) : d && !d.enabled ? (
+        <Panel label="Listed" className="card mt-3">
+          <CardHead title="Listed" />
+          <Empty>
+            The abusers list is off: nothing is decided or served. Set{" "}
+            {mono("BACKEND_ABUSERS_KEY_SHA256", false)} to the hash{" "}
+            {mono("-new-abusers-key", false)} prints to turn it on.
+          </Empty>
+        </Panel>
       ) : (
         <>
           {d && !d.enforce && (

@@ -617,9 +617,11 @@ export type SelfAddr = {
   seen_at: string | null;
 };
 
-// The abusers list, the instance's: enforce false is shadow mode (what it
-// would hold, served to nobody); no_self: a fetch is served empty.
+// The abusers list, the instance's: enabled false is the list off (no key
+// configured, nothing decided); enforce false is shadow mode (what it would
+// hold, served to nobody); no_self: a fetch is served empty.
 export type Abusers = {
+  enabled: boolean;
   enforce: boolean;
   no_self: boolean;
   listed: AbuserRow[];

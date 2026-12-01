@@ -2319,13 +2319,14 @@ function alerts(q: URLSearchParams): Alerts | null {
 // scraper's time not started (never fetched since), one expired, one fetcher
 // and two own addresses.
 const ABUSERS: Abusers = {
+  enabled: true,
   enforce: false,
   no_self: false,
   listed: [
     {
       prefix: "198.51.100.23/32",
       asn: 64500,
-      network: "Example Hosting",
+      network: "AS64500 Example Hosting",
       kind: "hosting",
       rule: "prober",
       level: "addr",
@@ -2341,7 +2342,7 @@ const ABUSERS: Abusers = {
     {
       prefix: "2001:db8:4f2a::/48",
       asn: 64501,
-      network: "Example Cloud",
+      network: "AS64501 Example Cloud",
       kind: "hosting",
       rule: "scraper",
       level: "/48",
@@ -2359,7 +2360,7 @@ const ABUSERS: Abusers = {
     {
       prefix: "203.0.113.0/24",
       asn: 64502,
-      network: "Example Datacenter",
+      network: "AS64502 Example Datacenter",
       kind: "hosting",
       rule: "scraper",
       level: "/24",
@@ -2387,7 +2388,7 @@ const ABUSERS: Abusers = {
       addr: "192.0.2.1",
       source: "dns",
       asn: 64496,
-      network: "Example Transit",
+      network: "AS64496 Example Transit",
       prefix: "192.0.2.0/24",
       seen_at: "2026-11-22T13:00:00Z",
     },
@@ -2395,7 +2396,7 @@ const ABUSERS: Abusers = {
       addr: "2001:db8::1",
       source: "iface",
       asn: 64496,
-      network: "Example Transit",
+      network: "AS64496 Example Transit",
       prefix: "2001:db8::/32",
       seen_at: "2026-11-22T13:00:00Z",
     },
@@ -2461,6 +2462,8 @@ export type FixtureOptions = {
   // default; switched off, never set up, on without channels or faults, or
   // a backend older than alerts that sends none.
   notify?: "on" | "off" | "unconfigured" | "bare" | "missing";
+  // true: the abusers list is off (no key configured).
+  abusersOff?: boolean;
 };
 
 // A fetch that answers the dashboard API from the fixtures above.
@@ -2593,7 +2596,19 @@ export function fixtureFetch(opt: FixtureOptions = {}) {
         return a ? json(a) : json({ detail: "bad cursor" }, 400);
       }
       case "/api/dash/abusers":
-        return json(ABUSERS);
+        return json(
+          opt.abusersOff
+            ? {
+                enabled: false,
+                enforce: false,
+                no_self: true,
+                listed: [],
+                expired: [],
+                fetches: [],
+                self: [],
+              }
+            : ABUSERS,
+        );
     }
     return json({ detail: "no such endpoint" }, 404);
   };
