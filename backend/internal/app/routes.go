@@ -30,7 +30,9 @@ type Routes struct {
 	Browser, Feed http.Handler
 	// Dash serves GET /api/dash/{endpoint}.
 	Dash http.Handler
-	Auth *Auth
+	// Abusers serves GET /api/abusers, the list a firewall fetches with its own key (abuse.Handler).
+	Abusers http.Handler
+	Auth    *Auth
 	// Ready are the readiness checks.
 	Ready []httpx.Check
 }
@@ -62,6 +64,10 @@ func Build(rt Routes) http.Handler {
 	}
 	if rt.Feed != nil {
 		mux.Handle("POST /api/feed", rt.Feed)
+	}
+	// The abusers list is fetched by a firewall with a key of its own, never with a session: outside the guard.
+	if rt.Abusers != nil {
+		mux.Handle("GET /api/abusers", rt.Abusers)
 	}
 
 	// The dashboard's API and sign-in keep the CSRF guard (kit's CrossOrigin: a cross-site POST riding the session

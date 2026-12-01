@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/trakk/backend/internal/abuse"
 	"github.com/trick77/trakk/backend/internal/apix"
 	"github.com/trick77/trakk/backend/internal/ingest"
 	"github.com/trick77/trakk/backend/internal/insight"
@@ -39,6 +40,10 @@ type Server struct {
 	Source Source
 	// Notify is the notifications' state the footer shows; nil: none configured.
 	Notify NotifyStatus
+	// AbusersEnforce is BACKEND_ABUSERS_ENFORCE: off, the abusers list is fetched empty (shadow mode).
+	AbusersEnforce bool
+	// AbuseNever is the abusers list's never-list as of now (abuse.Job.Never); nil reads as no own address known.
+	AbuseNever func(ctx context.Context) (*abuse.Never, error)
 
 	snaps snapshots // the visitor tables a cursor pages through
 	// trace, when set (tests), sees the source of every piece a plan read: from the aggregates or not, and whether
@@ -68,6 +73,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "alerts":
 		s.handleAlerts(w, r)
+		return
+	case "abusers":
+		s.handleAbusers(w, r)
 		return
 	}
 	h, ok := map[string]func(http.ResponseWriter, *http.Request, *query){

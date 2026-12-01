@@ -1,0 +1,134 @@
+openapi: 3.1.0
+
+info:
+  title: trakk abusers API
+  # The CONTRACT's version, not the binary's. The two move independently:
+  # a release that changes no route leaves this alone.
+  version: 1.0.0
+  description: |
+    The abusers list: networks that behaved as unknown automated scrapers or
+    probers on the sites this instance observes, for a firewall to drop.
+
+    ## What is listed
+
+    Only computed rules decide, never a model. Each entry is the widest
+    prefix the evidence allows: a single address, or a wider network when
+    enough of its addresses behaved the same. Own networks (this host's
+    addresses and their announced prefixes, the list's fetchers, the
+    configured never-ranges), known bots' ranges and private or reserved
+    ranges are never listed.
+
+    An entry's listing time starts at its first fetch, not when it was
+    decided, and grows with every return of the same network.
+
+    ## nftables-blacklist
+
+    Add the URL with the key as the password to `BLACKLISTS`; the user name
+    is ignored:
+
+    ```
+    BLACKLISTS=(
+      "https://x:KEY@example.com/api/abusers"
+    )
+    ```
+
+    ## Shadow mode
+
+    Until enforcement is switched on, an authorised fetch gets `200` with an
+    empty body. So does a fetch while no public own address is known: an
+    empty list never locks this host out.
+
+servers:
+  - url: /
+    description: This trakk instance.
+
+security:
+  - basicAuth: []
+  - bearerAuth: []
+
+tags:
+  - name: abusers
+    description: The list a firewall fetches.
+
+paths:
+  /api/abusers:
+    get:
+      tags: [abusers]
+      operationId: listAbusers
+      summary: The abusers list as plain CIDRs
+      description: |
+        One CIDR per line, IPv4 first. Never a comment or any other text:
+        nftables-blacklist reads every IP-shaped string of the body.
+      responses:
+        "200":
+          description: |
+            One CIDR per line, IPv4 first, each line ending in a newline. No
+            comments. Empty in shadow mode, while no own address is known, and
+            when nothing is listed.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                203.0.113.0/24
+                2001:db8:5::/64
+        "401":
+          description: No key, or a wrong one.
+          headers:
+            WWW-Authenticate:
+              description: Always `Basic realm="abusers"`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The list is not configured on this instance (no key set).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many attempts from this client, its network or all callers.
+          headers:
+            Retry-After:
+              description: Seconds until an attempt is queued again.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The list could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: The key as the password; the user name is ignored.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: The key as a bearer token.
+
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      additionalProperties: false
+      properties:
+        detail:
+          type: string
+          description: A fixed phrase.

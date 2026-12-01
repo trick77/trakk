@@ -48,6 +48,7 @@ var (
 	// The container healthcheck: distroless has no wget.
 	healthcheckFlag = flag.Bool("healthcheck", false, "probe the local /readyz and exit 0 (ready) or 1 (not)")
 	newKeyFlag      = flag.Bool("new-feed-key", false, "print a new feed key and the hash the sites file takes, then exit")
+	newAbusersKey   = flag.Bool("new-abusers-key", false, "print a new abusers list key and the hash BACKEND_ABUSERS_KEY_SHA256 takes, then exit")
 	demoFlag        = flag.Int("demo", 0, "fill an empty database with this many days of simulated traffic on the configured sites (development)")
 	simFlag         = flag.Bool("sim", false, "serve a simulated world from a temporary data directory, sign-in off (development; BACKEND_SIM_* knobs, README)")
 	notifyCheck     = flag.Bool("notify-check", false, "check the notify file (BACKEND_NOTIFY_FILE) and exit 0 (no fault) or 1; sends nothing")
@@ -66,6 +67,12 @@ func main() {
 	if *newKeyFlag {
 		key, hash := newFeedKey()
 		fmt.Printf("key (the product's feed emitter sends it as Bearer): %s\nfeed_key_sha256 (sites file): %s\n", key, hash)
+		return
+	}
+	if *newAbusersKey {
+		key, hash := newFeedKey()
+		fmt.Printf("key (nftables-blacklist's URL: https://x:KEY@example.com/api/abusers): %s\n"+
+			"BACKEND_ABUSERS_KEY_SHA256: %s\n", key, hash)
 		return
 	}
 	cfg, err := app.LoadConfig(os.Getenv)
@@ -337,6 +344,7 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 	abusers := &abuse.Job{Store: st, Read: abuseReads, Ref: ref, Self: self, Manual: cfg.AbusersNever,
 		AllowDocs: simWorld, Report: board}
 	afterRef(abusers.Run)
+	ds.AbusersEnforce, ds.AbuseNever = cfg.AbusersEnforce, abusers.Never
 	start(model.Run)
 	start(verifier.Run)
 	// The alerts' sends end with the background context: the shutdown aborts them, their rows stay due.
@@ -362,6 +370,8 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 	}
 	srv := httpx.NewServer(cfg.Addr, app.Build(app.Routes{TrustedHops: cfg.TrustedHops, Dashboard: dashboard, Tracker: tracker,
 		Browser: http.HandlerFunc(collector.HandleBrowser), Feed: http.HandlerFunc(collector.HandleFeed), Dash: dashAPI, Auth: a,
+		Abusers: &abuse.Handler{Store: st, Job: abusers, KeyHash: cfg.AbusersKeySHA256, Enforce: cfg.AbusersEnforce,
+			TrustedHops: cfg.TrustedHops},
 		Ready: []httpx.Check{{Name: "db", Run: st.Ping}}}))
 	slog.Info("listening", "addr", cfg.Addr, "sites", len(reg.All()))
 	err = httpx.Serve(ctx, srv, httpDrain)
