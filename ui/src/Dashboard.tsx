@@ -14,6 +14,7 @@ import {
   type Watch,
   frameOf,
 } from "./api";
+import { AbusersPage } from "./AbusersPage";
 import { AlertsPage } from "./AlertsPage";
 import { ApiSection } from "./Calls";
 import { Content } from "./Content";
@@ -321,6 +322,17 @@ export default function Dashboard({ me }: { me: Me }) {
             Alerts
           </a>
           <a
+            href={viewHref(base, { ...view, page: "abusers" })}
+            aria-current={view.page === "abusers" ? "page" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              go({ ...view, page: "abusers" });
+              window.scrollTo?.(0, 0);
+            }}
+          >
+            Abusers
+          </a>
+          <a
             href={`${viewHref(base, { ...view, page: "dash" })}#domain`}
             onClick={(e) => {
               e.preventDefault();
@@ -381,15 +393,19 @@ export default function Dashboard({ me }: { me: Me }) {
         )}
         {dash && shown && (
           <DashContext.Provider value={dash}>
-            <FilterBar
-              sites={list ?? []}
-              view={shown}
-              overview={ov.data}
-              busy={ov.loading}
-              onSite={(s) => set({ site: s, range: storedRange(s) })}
-              onRange={(r) => set({ range: r })}
-              onCmp={(c) => set({ cmp: c })}
-            />
+            {/* The abusers list is the host's, no domain's: no domain to
+                pick, no range. */}
+            {view.page !== "abusers" && (
+              <FilterBar
+                sites={list ?? []}
+                view={shown}
+                overview={ov.data}
+                busy={ov.loading}
+                onSite={(s) => set({ site: s, range: storedRange(s) })}
+                onRange={(r) => set({ range: r })}
+                onCmp={(c) => set({ cmp: c })}
+              />
+            )}
             {view.page === "log" ? (
               <LogPage filter={view.log} onFilter={filterLog} />
             ) : view.page === "alerts" ? (
@@ -398,6 +414,8 @@ export default function Dashboard({ me }: { me: Me }) {
                 onAll={(all) => set({ all })}
                 sites={list ?? []}
               />
+            ) : view.page === "abusers" ? (
+              <AbusersPage />
             ) : (
               <>
                 <AudienceFrame

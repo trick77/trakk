@@ -4677,3 +4677,42 @@ describe("the watch", () => {
     expect(rowOf(s, "cdn.evil.example")).toHaveClass("sel");
   });
 });
+
+describe("abusers page", () => {
+  it("opens from the menu and shows the list in shadow mode", async () => {
+    start("/dashboard/?site=lens.example.com&range=30d");
+    await screen.findByRole("region", { name: "Overview" });
+    fireEvent.click(screen.getByRole("link", { name: "Abusers" }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/dashboard/abusers"),
+    );
+    const listed = await screen.findByRole("region", { name: "Listed" });
+    await within(listed).findByText("198.51.100.23/32");
+    expect(screen.getByRole("link", { name: "Abusers" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(document.title).toBe(`Trakk${SEP}Abusers`);
+    expect(screen.getByRole("heading", { name: "Abusers" })).toBeVisible();
+    expect(
+      screen.getByText(/Shadow mode: nothing is served yet\./),
+    ).toBeVisible();
+    expect(screen.queryByText(/served empty/)).toBeNull();
+    // Host-wide and range-free: no domain, range, audience or comparison.
+    expect(screen.queryByRole("combobox", { name: "Domain" })).toBeNull();
+    for (const g of ["Range", "Audience", "Compare"])
+      expect(screen.queryByRole("group", { name: g })).toBeNull();
+    expect(Object.fromEntries(lastCall("/api/dash/abusers"))).toEqual({});
+    within(listed).getByText("2001:db8:4f2a::/48");
+    within(listed).getByText("/.env, /wp-login.php");
+    within(listed).getByText("starts at first fetch");
+    const expired = screen.getByRole("region", { name: "Expired" });
+    within(expired).getByText("203.0.113.0/24");
+    const fetchers = screen.getByRole("region", { name: "Fetchers" });
+    within(fetchers).getByText("192.0.2.10");
+    const own = screen.getByRole("region", { name: "Own addresses" });
+    within(own).getByText("2001:db8::1");
+    within(own).getByText("192.0.2.1");
+    expect(document.body.textContent).not.toMatch(/blacklist|block/i);
+  });
+});

@@ -576,6 +576,58 @@ export type Alert = {
 
 export type Alerts = { alerts: Alert[]; next: string | null };
 
+// A prefix of the abusers list: its network as it reads today, the rule that
+// listed it and the evidence it stood on. served_at null: not fetched since
+// it was listed, its time starts at the first fetch. never: listed, yet own
+// or protected, so no fetch serves it.
+export type AbuserRow = {
+  prefix: string;
+  asn: number;
+  network: string;
+  kind: string;
+  rule: string;
+  level: string;
+  requests: number;
+  keys: number;
+  children: number;
+  probes: string[];
+  strikes: number;
+  decided_at: string | null;
+  served_at: string | null;
+  until_at: string | null;
+  expired_at?: string | null;
+  never?: boolean;
+};
+
+// An address that fetched the list.
+export type AbuserFetch = {
+  addr: string;
+  first_at: string | null;
+  last_at: string | null;
+  fetches: number;
+};
+
+// An address of this host: the list never holds it.
+export type SelfAddr = {
+  addr: string;
+  source: string;
+  asn: number;
+  network: string;
+  prefix: string;
+  seen_at: string | null;
+};
+
+// The abusers list, the instance's: enforce false is shadow mode (what it
+// would hold, served to nobody); no_self: a fetch is served empty.
+export type Abusers = {
+  enforce: boolean;
+  no_self: boolean;
+  listed: AbuserRow[];
+  expired: AbuserRow[];
+  fetches: AbuserFetch[];
+  self: SelfAddr[];
+};
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -788,6 +840,8 @@ export const api = {
       { site: p.site, before: p.before, limit: p.limit },
       signal,
     ),
+  // The instance's abusers list: no site, no range.
+  abusers: (signal?: AbortSignal) => dash<Abusers>("abusers", null, {}, signal),
 };
 
 export type LogFilter = {

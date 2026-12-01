@@ -200,8 +200,11 @@ body {
     gap: 10px;
     padding: 0 16px;
   }
-  @media (max-width: 819px) {
+  @media (max-width: 899px) {
     gap: 8px;
+  }
+  @media (max-width: 819px) {
+    gap: 4px;
   }
   background: rgba(27, 27, 26, 0.82);
   backdrop-filter: blur(12px);
@@ -220,6 +223,9 @@ body {
 .topbar nav {
   display: flex;
   gap: 2px;
+  @media (max-width: 819px) {
+    gap: 0;
+  }
 }
 .topbar nav a {
   color: var(--color-muted);
@@ -231,13 +237,15 @@ body {
   @media (max-width: 1099px) {
     padding: 5px 7px;
   }
-  /* Eight links with three-digit live counts: 7px ran Sign out 17 px past
-     the bar's padding at 820, 4px 13 px at 768 (measured). */
+  /* Nine links with three-digit live counts: 4px and a 10px bar gap ran
+     Sign out 21 px past the bar's padding at 820, 3px and 8px end it 5 px
+     inside; at 768 3px ran it 47 px past, 2px with no gap between links and
+     a 4px bar gap end it 3 px inside (measured). */
   @media (max-width: 899px) {
-    padding: 5px 4px;
+    padding: 5px 3px;
   }
   @media (max-width: 819px) {
-    padding: 5px 3px;
+    padding: 5px 2px;
   }
 }
 .topbar nav a:hover,

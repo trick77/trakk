@@ -5,6 +5,7 @@
 // UI never does.
 
 import type {
+  Abusers,
   Alert,
   Alerts,
   Axis,
@@ -2314,6 +2315,93 @@ function alerts(q: URLSearchParams): Alerts | null {
   };
 }
 
+// The abusers list in shadow mode: a v4 prober and a v6 scraper listed, the
+// scraper's time not started (never fetched since), one expired, one fetcher
+// and two own addresses.
+const ABUSERS: Abusers = {
+  enforce: false,
+  no_self: false,
+  listed: [
+    {
+      prefix: "198.51.100.23/32",
+      asn: 64500,
+      network: "Example Hosting",
+      kind: "hosting",
+      rule: "prober",
+      level: "addr",
+      requests: 412,
+      keys: 1,
+      children: 0,
+      probes: ["/.env", "/wp-login.php"],
+      strikes: 2,
+      decided_at: "2026-11-22T04:10:00Z",
+      served_at: "2026-11-22T04:15:00Z",
+      until_at: "2026-11-29T04:15:00Z",
+    },
+    {
+      prefix: "2001:db8:4f2a::/48",
+      asn: 64501,
+      network: "Example Cloud",
+      kind: "hosting",
+      rule: "scraper",
+      level: "/48",
+      requests: 18240,
+      keys: 37,
+      children: 37,
+      probes: [],
+      strikes: 1,
+      decided_at: "2026-11-22T12:40:00Z",
+      served_at: null,
+      until_at: null,
+    },
+  ],
+  expired: [
+    {
+      prefix: "203.0.113.0/24",
+      asn: 64502,
+      network: "Example Datacenter",
+      kind: "hosting",
+      rule: "scraper",
+      level: "/24",
+      requests: 9610,
+      keys: 14,
+      children: 14,
+      probes: [],
+      strikes: 1,
+      decided_at: "2026-11-12T09:00:00Z",
+      served_at: "2026-11-12T09:05:00Z",
+      until_at: "2026-11-19T09:05:00Z",
+      expired_at: "2026-11-19T09:05:00Z",
+    },
+  ],
+  fetches: [
+    {
+      addr: "192.0.2.10",
+      first_at: "2026-11-15T08:00:00Z",
+      last_at: "2026-11-22T13:15:00Z",
+      fetches: 2016,
+    },
+  ],
+  self: [
+    {
+      addr: "192.0.2.1",
+      source: "dns",
+      asn: 64496,
+      network: "Example Transit",
+      prefix: "192.0.2.0/24",
+      seen_at: "2026-11-22T13:00:00Z",
+    },
+    {
+      addr: "2001:db8::1",
+      source: "iface",
+      asn: 64496,
+      network: "Example Transit",
+      prefix: "2001:db8::/32",
+      seen_at: "2026-11-22T13:00:00Z",
+    },
+  ],
+};
+
 const clients: Clients = {
   ip_version: [
     { key: "IPv4", value: 1950, share: 68 },
@@ -2504,6 +2592,8 @@ export function fixtureFetch(opt: FixtureOptions = {}) {
         const a = alerts(q);
         return a ? json(a) : json({ detail: "bad cursor" }, 400);
       }
+      case "/api/dash/abusers":
+        return json(ABUSERS);
     }
     return json({ detail: "no such endpoint" }, 404);
   };
