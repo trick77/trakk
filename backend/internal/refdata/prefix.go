@@ -100,8 +100,14 @@ func (t *PrefixTable) Len() int { return t.length }
 
 // Lookup is the value of the longest prefix containing a.
 func (t *PrefixTable) Lookup(a netip.Addr) (int32, bool) {
+	v, _, ok := t.LookupBits(a)
+	return v, ok
+}
+
+// LookupBits is Lookup plus the matched prefix length.
+func (t *PrefixTable) LookupBits(a netip.Addr) (v int32, bits int, ok bool) {
 	if !a.IsValid() {
-		return 0, false
+		return 0, 0, false
 	}
 	a = a.Unmap()
 	if a.Is4() {
@@ -110,20 +116,20 @@ func (t *PrefixTable) Lookup(a netip.Addr) (int32, bool) {
 			l := &t.v4[bits]
 			m := k & mask32(bits)
 			if i, ok := slices.BinarySearch(l.keys, m); ok {
-				return l.vals[i], true
+				return l.vals[i], bits, true
 			}
 		}
-		return 0, false
+		return 0, 0, false
 	}
 	k := key6(a)
 	for _, bits := range t.lens6 {
 		l := &t.v6[bits]
 		m := mask128(k, bits)
 		if i, ok := slices.BinarySearchFunc(l.keys, m, cmp128); ok {
-			return l.vals[i], true
+			return l.vals[i], bits, true
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 func key4(a netip.Addr) uint32 {

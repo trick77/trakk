@@ -249,6 +249,18 @@ func (n *Networks) Lookup(a netip.Addr) (AS, bool) {
 	return n.AS[i], true
 }
 
+// LookupPrefix is the AS announcing a and the announced prefix containing it.
+func (n *Networks) LookupPrefix(a netip.Addr) (AS, netip.Prefix, bool) {
+	if n == nil {
+		return AS{}, netip.Prefix{}, false
+	}
+	i, bits, ok := n.table.LookupBits(a)
+	if !ok {
+		return AS{}, netip.Prefix{}, false
+	}
+	return n.AS[i], netip.PrefixFrom(a.Unmap(), bits).Masked(), true
+}
+
 // ByASN is an AS by number.
 func (n *Networks) ByASN(asn int64) (AS, bool) {
 	if n == nil {
