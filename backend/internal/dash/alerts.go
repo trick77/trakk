@@ -436,7 +436,9 @@ func alertRowOf(a store.Alert, domain string) alertRow {
 }
 
 // deliveryOf is an alert's last message's delivery: none when no channel wanted it (or nothing is sent), pending
-// while it waits or is tried again, else sent, partial or failed by the channels that took it.
+// while it waits or is tried again, else sent, partial or failed by the channels that took it. A channel that knows
+// it open from an earlier message (the last went to some channels only: an opening to one that missed it, a reminder
+// to those that heard it) counts as one that took it.
 func deliveryOf(a store.Alert) delivery {
 	d := delivery{Channels: []channelOutcome{}}
 	if a.NotifiedAt != nil {
@@ -452,17 +454,26 @@ func deliveryOf(a store.Alert) delivery {
 			d.Channels = append(d.Channels, channelOutcome{n, false})
 		}
 	}
-	for _, n := range a.Failed { // a channel gone from the file since
+	earlier := 0
+	for _, n := range a.Heard {
 		if !slices.Contains(a.Channels, n) {
+			d.Channels = append(d.Channels, channelOutcome{n, true})
+			earlier++
+		}
+	}
+	for _, n := range a.Failed { // a channel gone from the file since
+		if !slices.Contains(a.Channels, n) && !slices.Contains(a.Heard, n) {
 			d.Channels = append(d.Channels, channelOutcome{n, false})
 		}
 	}
+	all := len(a.Channels) + earlier
+	took += earlier
 	switch {
 	case a.Due != "":
 		d.State = "pending"
-	case len(a.Channels) == 0 && len(a.Failed) == 0:
+	case all == 0 && len(a.Failed) == 0:
 		d.State = "none"
-	case took == len(a.Channels) && took > 0:
+	case took == all && took > 0:
 		d.State = "sent"
 	case took > 0:
 		d.State = "partial"

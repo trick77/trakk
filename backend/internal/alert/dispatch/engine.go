@@ -78,6 +78,8 @@ type Engine struct {
 	// sent is each channel's sends in the last hour (its cap), retry each failed row's next try.
 	sent  map[string][]time.Time
 	retry map[int64]time.Time
+	// known is each channel's last delivery and failure as the step's evaluation began.
+	known map[string]store.AlertChannel
 }
 
 // New returns an engine. A channel without a sender is logged once and sent nothing.
@@ -126,6 +128,11 @@ func (e *Engine) Step(ctx context.Context, now time.Time) error {
 	facts := hour != e.factHour
 	conds := facts || e.condAt.IsZero() || now.Sub(e.condAt) >= condEvery
 	if conds {
+		if known, err := e.o.Store.AlertChannels(ctx); err == nil {
+			e.known = known
+		} else {
+			errs = append(errs, err)
+		}
 		err := e.evaluate(ctx, now, facts)
 		errs = append(errs, err)
 		e.condAt = now
@@ -385,26 +392,94 @@ func (e *Engine) stay(ctx context.Context, now time.Time, r alert.Rule, a *store
 		a.State = store.AlertOpen
 		e.due(a, r, "open", now)
 	case a.State == store.AlertOpen && r.Repeat > 0 && a.Told == "open" && a.Due == "" && a.NotifiedAt != nil &&
-		nowMS-*a.NotifiedAt >= r.Repeat.Milliseconds():
+		nowMS-*a.NotifiedAt >= r.Repeat.Milliseconds() && len(e.channelsFor(a, r, "remind")) > 0:
+		// Only while one that heard it is still wanted; else (the rule's channels changed) unheard sends the opening
+		// to those now wanted.
 		e.due(a, r, "remind", now)
-	case e.unheard(a, r, now):
-		e.due(a, r, "open", now)
+	default:
+		if to := e.unheard(a, r, now); len(to) > 0 {
+			e.dueTo(a, "open", to, now)
+		}
 	}
 	return e.o.Store.UpdateAlert(ctx, a)
 }
 
-// unheard reports whether an open condition is one its recipients do not know is open, with nothing on its way:
+// unheard are the channels of an open condition whose recipients do not know it is open, with nothing on its way:
 // its opening never got through (given up after a downtime, or withdrawn when it cleared before it was sent and
 // came back within the cooldown), or it came back after a clearing they heard and has held for the cooldown since. Its
-// opening is sent again, or it would stay unreported for as long as it lasts.
-func (e *Engine) unheard(a *store.Alert, r alert.Rule, now time.Time) bool {
-	if a.State != store.AlertOpen || a.Told == "open" || a.Due != "" || !e.sending {
-		return false
+// opening is sent to them again, or it would stay unreported for as long as it lasts; those that know get nothing
+// again. A channel whose opening was given up gets it again only once it took a message since its last failure: sent
+// at once, the opening would wait out another six hours on a dead channel and hold the reminders to the others back
+// meanwhile.
+func (e *Engine) unheard(a *store.Alert, r alert.Rule, now time.Time) []string {
+	if a.State != store.AlertOpen || a.Due != "" || !e.sending {
+		return nil
 	}
-	if a.Told == "clear" && a.NotifiedAt != nil && now.UnixMilli()-*a.NotifiedAt < r.Cooldown.Milliseconds() {
-		return false // a flap within the cooldown stays one message
+	heard := e.heardOf(a, r)
+	missing := slices.DeleteFunc(e.wanted(r), func(n string) bool {
+		return slices.Contains(heard, n) || !e.mayResend(a, n)
+	})
+	if len(missing) == 0 {
+		return nil
 	}
-	return len(e.wanted(r)) > 0
+	// A channel missing that took the last message took a clearing: a flap within the cooldown stays one message.
+	recent := a.NotifiedAt != nil && now.UnixMilli()-*a.NotifiedAt < r.Cooldown.Milliseconds()
+	if recent && (a.Told == "clear" || slices.ContainsFunc(missing, func(n string) bool {
+		return slices.Contains(a.Delivered, n)
+	})) {
+		return nil
+	}
+	return missing
+}
+
+// mayResend reports whether a channel that does not know a row open may be sent its opening again now: one that
+// took a message since its last failure, never failed, or whose opening of this row was withdrawn rather than given
+// up (refused, then dropped from the message unsent). A given-up opening keeps the channel in the message's channels
+// and failures; a later message (a reminder to the others) leaves no trace of it, so then the channel's own record
+// decides.
+func (e *Engine) mayResend(a *store.Alert, name string) bool {
+	if slices.Contains(a.Failed, name) && !slices.Contains(a.Channels, name) {
+		return true
+	}
+	k, ok := e.known[name]
+	return !ok || k.ErrorAt == nil || (k.LastOK != nil && *k.LastOK > *k.ErrorAt)
+}
+
+// heardOf are the channels whose recipients know a row open: those that took its opening or a reminder and no
+// clearing since. A row from before they were recorded (told open, none recorded) counts every channel the rule
+// wants, as it did then; while an opening or a reminder of it is on its way, only the channels that took it (one
+// still waiting never saw it).
+func (e *Engine) heardOf(a *store.Alert, r alert.Rule) []string {
+	if h, ok := legacyHeard(a); ok {
+		return h
+	}
+	if len(a.Heard) == 0 && a.Told == "open" {
+		return e.wanted(r)
+	}
+	return a.Heard
+}
+
+// heardNow is heardOf for a row of the outbox, its rule looked up by name; a row from before of a rule gone counts
+// the channels its message is for.
+func (e *Engine) heardNow(a *store.Alert) []string {
+	if h, ok := legacyHeard(a); ok {
+		return h
+	}
+	if len(a.Heard) == 0 && a.Told == "open" {
+		if i := slices.IndexFunc(e.o.Config.Rules, func(r alert.Rule) bool { return r.Name == a.Rule }); i >= 0 {
+			return e.heardOf(a, e.o.Config.Rules[i])
+		}
+		return slices.Clone(a.Channels)
+	}
+	return a.Heard
+}
+
+// legacyHeard is heardOf for a row from before with an opening or a reminder on its way: the channels that took it.
+func legacyHeard(a *store.Alert) ([]string, bool) {
+	if len(a.Heard) == 0 && a.Told == "open" && (a.Due == "open" || a.Due == "remind") {
+		return slices.Clone(a.Delivered), true
+	}
+	return nil, false
 }
 
 // enter records a key new in the set.
@@ -433,8 +508,8 @@ func (e *Engine) enter(ctx context.Context, now time.Time, r alert.Rule, site in
 					prev.Due, prev.DueAt, prev.Channels = "", nil, nil
 					delete(e.retry, prev.ID)
 				}
-				if e.unheard(&prev, r, now) {
-					e.due(&prev, r, "open", now)
+				if to := e.unheard(&prev, r, now); len(to) > 0 {
+					e.dueTo(&prev, "open", to, now)
 				}
 			}
 			return st.UpdateAlert(ctx, &prev)
@@ -471,7 +546,13 @@ func (e *Engine) leave(ctx context.Context, now time.Time, r alert.Rule, a *stor
 	case store.AlertOpen:
 		a.State = store.AlertCleared
 		switch {
-		case a.Told == "open":
+		case len(e.heardOf(a, r)) > 0 && len(e.channelsFor(a, r, "clear")) == 0:
+			// Every channel that heard it is gone or not sendable: no clearing reaches them, the last delivery stays
+			// shown.
+			a.Heard, a.Told = nil, "clear"
+			a.Due, a.DueAt = "", nil
+			delete(e.retry, a.ID)
+		case len(e.heardOf(a, r)) > 0:
 			e.due(a, r, "clear", now)
 		case a.Due != "":
 			// Its opening was never heard: its clearing is not news either.
@@ -491,10 +572,35 @@ func fill(a *store.Alert, occ alert.Occurrence) {
 	}
 }
 
-// due makes a message about a row wait for its channels: those of the rule that take its severity and can be sent
-// to. None (nothing sent at all, or none fits) leaves it unsent, its delivery none.
+// due makes a message about a row wait for its channels: an opening for those of the rule that take its severity, can
+// be sent to and do not know it open; a reminder for those of them that do; a clearing for every channel that knows
+// it open and can still be sent to, whatever its severity. None (nothing sent at all, or none fits) leaves it unsent,
+// its delivery none.
 func (e *Engine) due(a *store.Alert, r alert.Rule, what string, now time.Time) {
-	chans := e.wanted(r)
+	e.dueTo(a, what, e.channelsFor(a, r, what), now)
+}
+
+// channelsFor are the channels a message about a row goes to, as due says.
+func (e *Engine) channelsFor(a *store.Alert, r alert.Rule, what string) []string {
+	heard := e.heardOf(a, r)
+	switch what {
+	case "remind":
+		return slices.DeleteFunc(e.wanted(r), func(n string) bool { return !slices.Contains(heard, n) })
+	case "clear":
+		var chans []string
+		for _, n := range heard {
+			if _, ok := e.o.Config.Channel(n); ok && e.sending && e.o.Senders[n] != nil && !slices.Contains(chans, n) {
+				chans = append(chans, n)
+			}
+		}
+		return chans
+	default:
+		return slices.DeleteFunc(e.wanted(r), func(n string) bool { return slices.Contains(heard, n) })
+	}
+}
+
+// dueTo makes a message about a row wait for chans; none leaves it unsent, its delivery none.
+func (e *Engine) dueTo(a *store.Alert, what string, chans []string, now time.Time) {
 	a.Channels, a.Delivered, a.Failed, a.Attempts = chans, nil, nil, 0
 	a.Due, a.DueAt = "", nil
 	delete(e.retry, a.ID) // a new message waits for no earlier one's backoff
