@@ -448,7 +448,7 @@ type listRow struct {
 	P50    *int64   `json:"p50,omitempty"`
 	P95    *int64   `json:"p95,omitempty"`
 	// Category and Service are the services list's, from today's bot list, never stored: the name's purpose as the
-	// list spells it and the service of an agent named otherwise.
+	// list spells it, "other" left out, and the service of an agent named otherwise.
 	Category string `json:"category,omitempty"`
 	Service  string `json:"service,omitempty"`
 	// group is the services row's purpose group (refdata.Named.Group): its category's, for a service without one the
@@ -742,13 +742,21 @@ func (s *Server) cheapLabels(dim string, rows []listRow) {
 			if !ok {
 				continue
 			}
-			rows[i].Category, rows[i].group = n.Purpose, n.Group
+			if n.Purpose != noPurpose {
+				rows[i].Category = n.Purpose
+			}
+			if n.Group != noPurpose {
+				rows[i].group = n.Group
+			}
 			if n.Agent && n.Service != rows[i].Key {
 				rows[i].Service = n.Service
 			}
 		}
 	}
 }
+
+// noPurpose is the bot list's catch-all purpose and group: it says nothing (owner), so a services row leaves it out.
+const noPurpose = "other"
 
 // pageLabel is a page or template as shown: decoded, the key itself when it does not decode.
 func pageLabel(key string) string {

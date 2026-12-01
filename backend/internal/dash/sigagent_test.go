@@ -76,7 +76,7 @@ func TestSigAgent(t *testing.T) {
 }
 
 // botNames is a bot list of one service whose agents differ in purpose, one agent named like its service, one purpose
-// no code knows.
+// no code knows, one the list's catch-all "other".
 const botNames = `{"services":{
  "Anthropic":{"ipv4":["192.0.2.0/24"],"ip_list_authoritative":true,
    "user_agent_patterns":["*ClaudeBot*","*Claude-User*"],
@@ -85,7 +85,9 @@ const botNames = `{"services":{
  "Searchy":{"ipv4":["198.51.100.0/24"],"ip_list_authoritative":true,"user_agent_patterns":["*Searchy*"],
    "agents":[{"name":"Searchy","pattern":"*Searchy*","purpose":"search-engine"}]},
  "Quirky":{"ipv4":["198.51.101.0/24"],"ip_list_authoritative":true,"user_agent_patterns":["*Quirky*"],
-   "agents":[{"name":"Quirky","pattern":"*Quirky*","purpose":"quantum-crawl"}]}}}`
+   "agents":[{"name":"Quirky","pattern":"*Quirky*","purpose":"quantum-crawl"}]},
+ "Oddity":{"ipv4":["198.51.102.0/24"],"ip_list_authoritative":true,"user_agent_patterns":["*Oddly*"],
+   "agents":[{"name":"Oddly","pattern":"*Oddly*","purpose":"other"}]}}}`
 
 // servicesRig is a website with a feed whose known bots made six days of requests, the days built, the bot list
 // botNames.
@@ -121,6 +123,7 @@ func servicesRig(t *testing.T, model insight.Model) *rig {
 		req(ago, "198.51.100.1", "Searchy", store.ClsBot, 200, `{"sig_agent":"javascript:alert(1)"}`)
 		req(ago, "198.51.100.1", "Searchy", store.ClsBot, 403, `{}`)
 		req(ago, "198.51.101.1", "Quirky", store.ClsMonitor, 200, `{}`)
+		req(ago, "198.51.102.1", "Oddly", store.ClsBot, 200, `{}`)
 		req(ago, "203.0.113.9", "Gone", store.ClsBot, 200, `{}`)
 		req(ago, "203.0.113.10", "", store.ClsUnknown, 404, `{}`)
 		// A bot's browser row carries its name and its headers.
@@ -157,7 +160,7 @@ func TestServicesList(t *testing.T) {
 			t.Fatalf("%v: %d %v", src, code, body)
 		}
 		rows := rowsByKey(body)
-		if len(rows) != 5 || body["since"] != nil {
+		if len(rows) != 6 || body["since"] != nil {
 			t.Fatalf("%v: %v", src, body)
 		}
 		cb := rows["ClaudeBot"]
@@ -177,6 +180,10 @@ func TestServicesList(t *testing.T) {
 		// A name the list no longer knows: no purpose.
 		if g := rows["Gone"]; g == nil || g["category"] != nil || g["service"] != nil {
 			t.Errorf("%v Gone %v", src, g)
+		}
+		// The list's catch-all says nothing: no purpose, no group.
+		if o := rows["Oddly"]; o == nil || o["category"] != nil || num64(o["value"]) != 6 {
+			t.Errorf("%v Oddly %v", src, o)
 		}
 		if g := fmt.Sprint(body["groups"]); g != "[ai quantum search]" {
 			t.Errorf("%v groups %s", src, g)
@@ -398,6 +405,9 @@ func TestServicesGroupSearch(t *testing.T) {
 		{[]string{"q", "QUANTUM"}, "[Quirky]"},
 		{[]string{"q", "search-engine"}, "[Searchy]"},
 		{[]string{"q", "nothing"}, "[]"},
+		// The catch-all purpose is no group and no category to find a row by.
+		{[]string{"cat", "other"}, "[]"},
+		{[]string{"q", "other"}, "[]"},
 	} {
 		if got := keys(list(c.kv...)); got != c.want {
 			t.Errorf("%v: %s, want %s", c.kv, got, c.want)
