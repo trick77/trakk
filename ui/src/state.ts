@@ -1,6 +1,7 @@
 // The page's state lives in the URL, so a reload or a link reproduces the
 // view: /dashboard/?site=…&range=7d&aud=bots&cmp=yoy, the log at
-// /dashboard/log?site=…&addr=…, the alerts at /dashboard/alerts?site=…&all=1.
+// /dashboard/log?site=…&addr=…, the alerts at /dashboard/alerts?site=…&all=1,
+// the abusers list at /dashboard/abusers?site=….
 // What the URL leaves out is the browser's last: the audience, the domain,
 // and each domain's range.
 
@@ -26,7 +27,7 @@ const LOG_KEYS = [
   "service",
 ] as const;
 
-type Page = "dash" | "log" | "alerts";
+type Page = "dash" | "log" | "alerts" | "abusers";
 
 // A view as the URL says it: site and range null where it does not.
 export type View = {
@@ -92,7 +93,7 @@ export function storeShown(site: string, range: Range) {
 }
 
 // The pages beside the dashboard, by their path under the mount.
-const SUBPAGE = /\/(log|alerts)\/?$/;
+const SUBPAGE = /\/(log|alerts|abusers)\/?$/;
 
 // The app's mount: /dashboard/ in production, / under the dev server.
 export function basePath(pathname: string): string {
@@ -143,6 +144,8 @@ export const PRODUCT = "Trakk";
 // audience and the other filters stay out, a tab has no room for them.
 export function tabTitle(site: string | null, v: View): string {
   if (!site) return PRODUCT;
+  // The abusers list is the instance's, no domain's.
+  if (v.page === "abusers") return `${PRODUCT}${SEP}Abusers`;
   if (v.page === "alerts")
     return v.all
       ? `${PRODUCT}${SEP}Alerts`
