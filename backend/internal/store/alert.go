@@ -21,18 +21,19 @@ const (
 
 // alertCols are an alert row's columns in scanAlert's order.
 const alertCols = `id, site_id, rule, kind, key, state, severity, figure, unit, text, detail, panel, filter, first_at,
-	last_at, left_at, told, due, due_at, notified_at, attempts, channels, delivered, failed`
+	last_at, left_at, told, due, due_at, notified_at, attempts, channels, delivered, failed, heard`
 
 func scanAlert(rows *sql.Rows) (Alert, error) {
 	var a Alert
-	var filter, channels, delivered, failed string
+	var filter, channels, delivered, failed, heard string
 	if err := rows.Scan(&a.ID, &a.SiteID, &a.Rule, &a.Kind, &a.Key, &a.State, &a.Severity, &a.Figure, &a.Unit, &a.Text,
 		&a.Detail, &a.Panel, &filter, &a.FirstAt, &a.LastAt, &a.LeftAt, &a.Told, &a.Due, &a.DueAt, &a.NotifiedAt,
-		&a.Attempts, &channels, &delivered, &failed); err != nil {
+		&a.Attempts, &channels, &delivered, &failed, &heard); err != nil {
 		return a, err
 	}
 	err := errors.Join(json.Unmarshal([]byte(filter), &a.Filter), json.Unmarshal([]byte(channels), &a.Channels),
-		json.Unmarshal([]byte(delivered), &a.Delivered), json.Unmarshal([]byte(failed), &a.Failed))
+		json.Unmarshal([]byte(delivered), &a.Delivered), json.Unmarshal([]byte(failed), &a.Failed),
+		json.Unmarshal([]byte(heard), &a.Heard))
 	return a, err
 }
 
@@ -78,14 +79,15 @@ func jsonOf[T any](v T, empty string) string {
 func alertArgs(a *Alert) []any {
 	return []any{a.SiteID, a.Rule, a.Kind, a.Key, a.State, a.Severity, a.Figure, a.Unit, a.Text, a.Detail, a.Panel,
 		jsonOf(a.Filter, "{}"), a.FirstAt, a.LastAt, a.LeftAt, a.Told, a.Due, a.DueAt, a.NotifiedAt, a.Attempts,
-		jsonOf(a.Channels, "[]"), jsonOf(a.Delivered, "[]"), jsonOf(a.Failed, "[]")}
+		jsonOf(a.Channels, "[]"), jsonOf(a.Delivered, "[]"), jsonOf(a.Failed, "[]"), jsonOf(a.Heard, "[]")}
 }
 
 // InsertAlert inserts a and sets its id.
 func (s *Store) InsertAlert(ctx context.Context, a *Alert) error {
 	res, err := s.DB.ExecContext(ctx, `INSERT INTO alert (site_id, rule, kind, key, state, severity, figure, unit, text,
 		detail, panel, filter, first_at, last_at, left_at, told, due, due_at, notified_at, attempts, channels, delivered,
-		failed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, alertArgs(a)...)
+		failed, heard) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		alertArgs(a)...)
 	if err != nil {
 		return err
 	}
@@ -97,7 +99,8 @@ func (s *Store) InsertAlert(ctx context.Context, a *Alert) error {
 func (s *Store) UpdateAlert(ctx context.Context, a *Alert) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE alert SET site_id = ?, rule = ?, kind = ?, key = ?, state = ?, severity = ?,
 		figure = ?, unit = ?, text = ?, detail = ?, panel = ?, filter = ?, first_at = ?, last_at = ?, left_at = ?, told = ?,
-		due = ?, due_at = ?, notified_at = ?, attempts = ?, channels = ?, delivered = ?, failed = ? WHERE id = ?`,
+		due = ?, due_at = ?, notified_at = ?, attempts = ?, channels = ?, delivered = ?, failed = ?, heard = ?
+		WHERE id = ?`,
 		append(alertArgs(a), a.ID)...)
 	return err
 }

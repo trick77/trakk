@@ -306,6 +306,8 @@ type Alert struct {
 	Attempts   int64
 	// Channels, Delivered and Failed are the due message's channels, those that took it and those that refused it.
 	Channels, Delivered, Failed []string
+	// Heard are the channels that took an open or a remind and no clearing since.
+	Heard []string
 }
 
 // AlertRule is a rule's last pass on one site: the signature it ran with.
