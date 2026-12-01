@@ -26,7 +26,37 @@ var (
 		"198.19.118.144")
 	ScrapeMixed       = addrs("198.19.104.11", "198.19.104.12")
 	ScrapeMixedPerson = netip.MustParseAddr("198.19.104.50")
+	// The abusers list's stories: a scraper over 60 /64s in four /48s of Driftwood's network (64513, announced as
+	// ScrapeSpreadNet), three scrapers in their own /56s of one /48 of Ironbark's (64514) beside a person, and a
+	// prober in Rheinwelle's, an ISP.
+	ScrapeSpreadNet  = netip.MustParsePrefix("2001:db8:1200::/40")
+	ScrapeSpread     = spreadKeys()
+	Shared48         = netip.MustParsePrefix("2001:db8:1301::/48")
+	Shared48Scrapers = []netip.Prefix{netip.MustParsePrefix("2001:db8:1301:100::/64"),
+		netip.MustParsePrefix("2001:db8:1301:200::/64"), netip.MustParsePrefix("2001:db8:1301:300::/64")}
+	Shared48Person = netip.MustParseAddr("2001:db8:1301:a00::25")
+	ProbeSweepAddr = netip.MustParseAddr("198.18.47.201")
 )
+
+// spreadKeys are the spread scraper's /64s: 15 in each of the /48s 2001:db8:1201:: to 2001:db8:1204::, each in a
+// /56 of its own.
+func spreadKeys() []netip.Prefix {
+	out := make([]netip.Prefix, 60)
+	for i := range out {
+		b := ScrapeSpreadNet.Addr().As16()
+		b[5] = byte(1 + i%4) //nolint:gosec // below 5
+		b[6] = byte(i / 4)   //nolint:gosec // below 15
+		out[i] = netip.PrefixFrom(netip.AddrFrom16(b), 64)
+	}
+	return out
+}
+
+// spreadRequests is the pages each of the spread scraper's /64s fetches over its window: a few dozen, far below a
+// key's blockable volume alone.
+const spreadRequests = 40
+
+// ProbeSweepPaths are what the probe sweep asks for, each answered 404.
+var ProbeSweepPaths = []string{"/.env", "/.git/config", "/wp-login.php"}
 
 // addrs parses literal addresses.
 func addrs(ss ...string) []netip.Addr {
@@ -45,6 +75,10 @@ const (
 	HeadlessUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/142.0.0.0 Safari/537.36"
 	FloodUA    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 	ScraperUA  = "Mozilla/5.0 (compatible; GraylineFetcher/1.0)"
+	// SpreadUA names a tool: each of the spread scraper's /64s is unknown automated on its few requests alone.
+	SpreadUA = "Mozilla/5.0 (compatible; DriftwoodCrawler/1.0)"
+	// ProbeSweepUA is a browser's: a prober is listed whatever its class.
+	ProbeSweepUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
 )
 
 // The operator's own probe: an uptime monitor on no list, named in the world's probes file (OwnProbesFile) by its
@@ -276,6 +310,7 @@ func (w *World) automation(p *dayPlan, s *Site, d int64) {
 		}
 	}
 	w.scrapers(p, s, d)
+	w.abuseStories(p, s, d)
 	if sc := w.scenario("headless"); sc != nil && s.Script && s.Kind != "api" {
 		r := newRng(w.Seed, 23, int64(s.idx), d)
 		bot := &person{addr: HeadlessAddr, prof: &uaProfile{ua: HeadlessUA, chromium: true, brand: "HeadlessChrome",
@@ -379,6 +414,65 @@ func (w *World) scrapers(p *dayPlan, s *Site, d int64) {
 			at := from.Add(time.Duration(r.Int64N(int64(to.Sub(from) - maxVisit))))
 			if dayOf(at) == d {
 				w.visit(p, s, per, at, "", "", r)
+			}
+		}
+	}
+}
+
+// abuseStories plans the day's actors of the abusers list's stories on the first feed site: the spread scraper, the
+// probe sweep, the shared /48's scrapers and its person. The draws happen whatever the day: each day's plan the same.
+func (w *World) abuseStories(p *dayPlan, s *Site, d int64) {
+	if !s.Feed || s.idx != w.firstFeed() {
+		return
+	}
+	add := func(rec record) {
+		if dayOf(rec.t) == d {
+			p.records[s.idx] = append(p.records[s.idx], rec)
+		}
+	}
+	if sc := w.scenario("scrape-spread"); sc != nil {
+		from, to := sc.start(w.Anchor), sc.end(w.Anchor)
+		n := spreadRequests
+		for i, key := range ScrapeSpread {
+			r := newRng(w.Seed, 34, int64(i))
+			off := time.Duration(r.Int64N(int64(to.Sub(from)) / int64(n)))
+			for j := range n {
+				// Another address of the /64 each request.
+				b := key.Addr().As16()
+				r.fill(b[8:])
+				add(record{t: from.Add(off + to.Sub(from)*time.Duration(j)/time.Duration(n)), ip: netip.AddrFrom16(b),
+					ua: SpreadUA, method: "GET", path: s.paths.page(r), status: 200, dur: int64(6 + r.IntN(30)),
+					bytes: 4200})
+			}
+		}
+	}
+	if sc := w.scenario("probe-sweep"); sc != nil {
+		at := sc.start(w.Anchor)
+		for j, path := range ProbeSweepPaths {
+			add(record{t: at.Add(time.Duration(j) * 3 * time.Second), ip: ProbeSweepAddr, ua: ProbeSweepUA,
+				method: "GET", path: path, status: 404, dur: 1, bytes: 153})
+		}
+	}
+	if sc := w.scenario("shared-48"); sc != nil {
+		from, to := sc.start(w.Anchor), sc.end(w.Anchor)
+		// Each scraper at a block candidate's pace and volume alone, on a beat of its own.
+		n := max(1, int(to.Sub(from)/scrapeBeat))
+		for i, key := range Shared48Scrapers {
+			r := newRng(w.Seed, 35, int64(i))
+			off := time.Duration(r.Int64N(int64(scrapeBeat)))
+			addr := hostIn(key, 16+i)
+			for j := range n {
+				add(record{t: from.Add(off + time.Duration(j)*scrapeBeat), ip: addr, ua: SpreadUA, method: "GET",
+					path: s.paths.page(r), status: 200, dur: int64(6 + r.IntN(30)), bytes: 4200})
+			}
+		}
+		// The person in the scrapers' /48: three visits over the window, the script running.
+		per := w.newPerson(newRng(w.Seed, 36))
+		per.addr, per.blocked = Shared48Person, false
+		for i := range 3 {
+			at := from.Add(to.Sub(from) * time.Duration(i) / 3)
+			if dayOf(at) == d {
+				w.visit(p, s, per, at, "", "", newRng(w.Seed, 37, int64(i)))
 			}
 		}
 	}
