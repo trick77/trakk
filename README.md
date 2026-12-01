@@ -18,8 +18,7 @@ Trakk is part of the analysis: it works from what Trakk has already worked out a
 - **People or bots.** Each visitor is classed as a person, an API client your backend signed in, a known bot, an uptime
   probe or unknown automation, and the dashboard shows the reasons. Known bots come from the
   [ipverse](https://github.com/ipverse) lists; your backend's requests show them by service, with the purpose its
-  vendor declares (AI training, AI search, AI assistants, search, …) and what a client says it is (its
-  Signature-Agent, shown, not verified).
+  vendor declares (AI training, AI search, AI assistants, search, …).
 - **AI built in, not bolted on.** The model is part of the analysis, not a chat box on top of the charts: it works from
   the facts and verdicts Trakk has already computed, writes a short briefing of what changed and says in a sentence
   what an address is up to. Every figure is computed without it; the model never produces a number.

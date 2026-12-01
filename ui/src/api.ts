@@ -219,14 +219,9 @@ export type ListRow = {
   p50?: number;
   p95?: number;
   // Services, from today's bot list: the purpose as the list spells it
-  // ("ai-training"), the service behind an agent named otherwise, whether
-  // the purpose is only what the client declares (the service's addresses
-  // serve several), and the https host its clients name in Signature-Agent,
-  // unverified.
+  // ("ai-training") and the service behind an agent named otherwise.
   category?: string;
   service?: string;
-  declared?: boolean;
-  says?: string;
 };
 
 export type List = {

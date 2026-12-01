@@ -335,7 +335,11 @@ const CLASS_OF_SUB: Record<string, ClassKey> = {
 };
 
 // The known bots and uptime probes by the bot list's name. What a row says
-// beyond the name is the list's today, and what its clients claim.
+// beyond the name is the list's today: its service and purpose, the purpose
+// "other" left out (it says nothing).
+const muted = (r: ListRow) =>
+  joinSep([r.service, r.category !== "other" && r.category]);
+
 function Services() {
   const { openLog } = useDash();
   return (
@@ -354,28 +358,9 @@ function Services() {
                 style={{ background: classColor(CLASS_OF_SUB[r.sub] ?? "bot") }}
               />
               {r.label}
-              {(r.service || r.category || r.says) && (
+              {muted(r) && (
                 <span className="ml-1.5 text-[12px] text-muted">
-                  {joinSep([r.service, r.category])}
-                  {r.declared && (
-                    <span
-                      className="pill ml-1.5 !border-elevated-border !text-muted"
-                      title="The service's addresses serve several purposes; this one is what the client's user agent declares."
-                    >
-                      declared
-                    </span>
-                  )}
-                  {r.says && (
-                    <>
-                      {(r.service || r.category) && SEP}
-                      <span title="From the Signature-Agent header. Not verified.">
-                        says it is{" "}
-                        <span className="font-mono wrap-anywhere">
-                          {r.says}
-                        </span>
-                      </span>
-                    </>
-                  )}
+                  {muted(r)}
                 </span>
               )}
             </>
