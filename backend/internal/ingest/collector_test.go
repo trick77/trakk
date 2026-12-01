@@ -1346,3 +1346,61 @@ func TestFeed_EmptyBatchesMetered(t *testing.T) {
 	}
 	t.Error("empty batches never refused")
 }
+
+// A flood of malformed bodies spends the key's tokens too: one a request, then 429, each refusal counted.
+func TestFeed_JunkFlood(t *testing.T) {
+	r := newRig(t, 0, true)
+	site := r.siteID(domain)
+	codes := map[int]int{}
+	for range FeedBurst + 5 {
+		codes[r.feed(`{nope`, feedKey).Code]++
+	}
+	if codes[http.StatusBadRequest] != FeedBurst || codes[http.StatusTooManyRequests] != 5 {
+		t.Errorf("codes %v", codes)
+	}
+	if s := r.stat(t, site); s.RateLimited != 5 || s.Rejected != FeedBurst {
+		t.Errorf("stat %+v", s)
+	}
+}
+
+// A batch of n events, stored or dropped, costs n tokens in all, the arrival's included; it passes while the key has
+// a token at arrival, running it into debt.
+func TestFeed_BatchCost(t *testing.T) {
+	r := newRig(t, 0, true)
+	site := r.siteID(domain)
+	send := func(body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := r.feed(body, feedKey)
+		if w.Code != want {
+			t.Fatalf("%.40s…: %d, want %d (%s)", body, w.Code, want, w.Body)
+		}
+		return w
+	}
+	// 9 × 500 + 497 + 3 spend the burst exactly, the last batch's two dropped events included: a batch costing one
+	// more token than it carries events would have it refused, one costing one less would leave a token for the empty
+	// batch.
+	for range FeedBurst/MaxFeedEvents - 1 {
+		send(feedBody(domain, MaxFeedEvents, ""), http.StatusNoContent)
+	}
+	send(feedBody(domain, MaxFeedEvents-3, ""), http.StatusNoContent)
+	send(`{"v":1,"events":[{"ip":"192.0.2.2"},{"ip":"bad"},{"ua":"no address"}]}`, http.StatusNoContent)
+	send(feedBody(domain, 0, ""), http.StatusTooManyRequests)
+	if s := r.stat(t, site); s.RateLimited != 1 || s.Rejected != 2 {
+		t.Errorf("stat %+v, want the refused empty batch counted once and the 2 dropped", s)
+	}
+	// 1.5 tokens back: a full batch passes on its arrival token and runs the key into debt.
+	r.advance(time.Duration(1.5 / FeedRate * float64(time.Second)))
+	send(feedBody(domain, MaxFeedEvents, ""), http.StatusNoContent)
+	// The next request is refused, and its Retry-After, waited out, lets it pass.
+	body := feedBody(domain, MaxFeedEvents, "")
+	w := send(body, http.StatusTooManyRequests)
+	secs, err := strconv.Atoi(w.Header().Get("Retry-After"))
+	if err != nil || secs < 1 {
+		t.Fatalf("Retry-After %q", w.Header().Get("Retry-After"))
+	}
+	r.advance(time.Duration(secs) * time.Second)
+	send(body, http.StatusNoContent)
+	if s := r.stat(t, site); s.RateLimited != 2 {
+		t.Errorf("rate-limited %d, want 2", s.RateLimited)
+	}
+}
