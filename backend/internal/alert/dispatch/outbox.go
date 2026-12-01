@@ -43,6 +43,7 @@ func (e *Engine) dispatch(ctx context.Context, now time.Time) error {
 		if !inConf || sender == nil || !e.sending {
 			// A channel gone from the file since (or sending switched off): it never takes these.
 			for _, a := range items {
+				pinHeard(a) // a row from before: who heard it is read off its channels before they lose this one
 				a.Channels = slices.DeleteFunc(slices.Clone(a.Channels), func(n string) bool { return n == name })
 				a.Failed = appendNew(a.Failed, name)
 				touched[a.ID] = a
@@ -122,6 +123,7 @@ func (e *Engine) settle(ctx context.Context, now time.Time, touched map[int64]*s
 		a := touched[id]
 		a.Attempts++
 		if allIn(a.Channels, a.Delivered) {
+			pinHeard(a)
 			if a.Due == "clear" {
 				// Any left heard the opening on a channel gone since (or sending switched off): no clearing reaches them.
 				a.Heard, a.Told = nil, "clear"
@@ -175,6 +177,8 @@ func (e *Engine) sendable(ctx context.Context, now time.Time) ([]*store.Alert, [
 			// dropped, they would believe it open for good. It goes once the channel takes messages again; the other
 			// channels age out.
 			if stale := a.DueAt == nil || nowMS-*a.DueAt > staleAfter.Milliseconds(); stale {
+				// A row from before: who heard it is read before its channels age out of it.
+				pinHeard(a)
 				var heard []string
 				switch {
 				case a.Due != "clear":

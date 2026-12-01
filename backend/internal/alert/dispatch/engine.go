@@ -193,6 +193,7 @@ func (e *Engine) retire(ctx context.Context, now time.Time) error {
 				a.State = store.AlertCleared
 			}
 			if a.Due != "" { // withdrawn: unsent, it is no failure either
+				pinHeard(a)
 				a.Due, a.DueAt = "", nil
 				if len(a.Delivered) == 0 {
 					a.Channels, a.Failed = nil, nil
@@ -446,40 +447,94 @@ func (e *Engine) mayResend(a *store.Alert, name string) bool {
 }
 
 // heardOf are the channels whose recipients know a row open: those that took its opening or a reminder and no
-// clearing since. A row from before they were recorded (told open, none recorded) counts every channel the rule
-// wants, as it did then; while an opening or a reminder of it is on its way, only the channels that took it (one
-// still waiting never saw it).
+// clearing since. A row from before they were recorded is read by legacyHeard; one whose last message names no
+// channel at all counts every channel the rule wants, as it did then.
 func (e *Engine) heardOf(a *store.Alert, r alert.Rule) []string {
 	if h, ok := legacyHeard(a); ok {
 		return h
 	}
-	if len(a.Heard) == 0 && a.Told == "open" {
+	if legacy(a) {
 		return e.wanted(r)
 	}
 	return a.Heard
 }
 
-// heardNow is heardOf for a row of the outbox, its rule looked up by name; a row from before of a rule gone counts
-// the channels its message is for.
+// heardNow is heardOf for a row of the outbox, its rule looked up by name. A row from before of a rule gone whose last
+// message names no channel tells nothing about who heard it: none.
 func (e *Engine) heardNow(a *store.Alert) []string {
 	if h, ok := legacyHeard(a); ok {
 		return h
 	}
-	if len(a.Heard) == 0 && a.Told == "open" {
+	if legacy(a) {
 		if i := slices.IndexFunc(e.o.Config.Rules, func(r alert.Rule) bool { return r.Name == a.Rule }); i >= 0 {
-			return e.heardOf(a, e.o.Config.Rules[i])
+			return e.wanted(e.o.Config.Rules[i])
 		}
-		return slices.Clone(a.Channels)
+		return nil
 	}
 	return a.Heard
 }
 
-// legacyHeard is heardOf for a row from before with an opening or a reminder on its way: the channels that took it.
+// legacy reports whether a row is from before the channels that heard it were recorded: none recorded, and told
+// open, or told clear with its clearing still owed to some.
+func legacy(a *store.Alert) bool {
+	return len(a.Heard) == 0 && (a.Told == "open" || (a.Told == "clear" && a.Due == "clear"))
+}
+
+// legacyHeard is heardOf for a row from before, read off its last message, which went to every channel the rule
+// wanted then: an opening on its way, those that took it (one still waiting never saw it); a clearing, those still
+// owed it (those that took it know it closed). A reminder on its way, or none on its way, the channels of the last
+// message but those that refused it: one still waiting for a reminder is counted, as it was sent the opening too
+// (a guess: whether it took that is not recorded). ok is false for a row not from before, or one whose last message
+// names no channel.
 func legacyHeard(a *store.Alert) ([]string, bool) {
-	if len(a.Heard) == 0 && a.Told == "open" && (a.Due == "open" || a.Due == "remind") {
+	if !legacy(a) {
+		return nil, false
+	}
+	refused := func(n string) bool { return slices.Contains(a.Failed, n) && !slices.Contains(a.Delivered, n) }
+	switch a.Due {
+	case "open":
 		return slices.Clone(a.Delivered), true
+	case "remind":
+		return slices.DeleteFunc(union(a.Channels, a.Delivered), refused), true
+	case "clear":
+		return slices.DeleteFunc(slices.Clone(a.Channels), func(n string) bool { return slices.Contains(a.Delivered, n) }),
+			true
+	}
+	if h := union(a.Channels, a.Delivered); len(h) > 0 {
+		return slices.DeleteFunc(h, refused), true
 	}
 	return nil, false
+}
+
+// union is xs and then the ys not among them, each once.
+func union(xs, ys []string) []string {
+	var out []string
+	for _, x := range append(slices.Clone(xs), ys...) {
+		out = appendNew(out, x)
+	}
+	return out
+}
+
+// pinHeard records who heard a row from before as legacyHeard reads it, before its message changes or ends: read
+// later, the row would tell less. Some know it open: told open (a clearing partly taken was told clear then; withdrawn,
+// it would hold the reminders back). An opening nobody took: nobody was told. A clearing every channel took: told
+// clear.
+func pinHeard(a *store.Alert) {
+	h, ok := legacyHeard(a)
+	if !ok {
+		return
+	}
+	a.Heard = h
+	if len(h) > 0 {
+		a.Told = "open"
+	} else {
+		switch {
+		case a.Due == "open" && len(a.Delivered) == 0:
+			a.Told = ""
+		case a.Due == "clear":
+			a.Told = "clear"
+		}
+	}
 }
 
 // enter records a key new in the set.
@@ -505,6 +560,7 @@ func (e *Engine) enter(ctx context.Context, now time.Time, r alert.Rule, site in
 			if prev.State == store.AlertCleared {
 				prev.State = store.AlertOpen
 				if prev.Due == "clear" { // its clearing not sent yet: withdrawn, the recipients still know it open
+					pinHeard(&prev)
 					prev.Due, prev.DueAt, prev.Channels = "", nil, nil
 					delete(e.retry, prev.ID)
 				}
@@ -556,6 +612,7 @@ func (e *Engine) leave(ctx context.Context, now time.Time, r alert.Rule, a *stor
 			e.due(a, r, "clear", now)
 		case a.Due != "":
 			// Its opening was never heard: its clearing is not news either.
+			pinHeard(a)
 			a.Due, a.DueAt, a.Channels = "", nil, nil
 		}
 	}
@@ -601,6 +658,7 @@ func (e *Engine) channelsFor(a *store.Alert, r alert.Rule, what string) []string
 
 // dueTo makes a message about a row wait for chans; none leaves it unsent, its delivery none.
 func (e *Engine) dueTo(a *store.Alert, what string, chans []string, now time.Time) {
+	pinHeard(a)
 	a.Channels, a.Delivered, a.Failed, a.Attempts = chans, nil, nil, 0
 	a.Due, a.DueAt = "", nil
 	delete(e.retry, a.ID) // a new message waits for no earlier one's backoff
