@@ -25,7 +25,7 @@ type abuseKey struct {
 // AbuseKeys reads every configured site's address keys over [from, to), a UTC day per statement, and merges each key
 // across the sites: its requests, the unknown automated ones (a day counts only when every request of the key that
 // day is unknown, as the block candidates' suspect test), its busiest unknown UTC day and that day's active time
-// (both summed over the sites), its latest request, the probe paths it got a 401, 403 or 404 on, and whether a
+// (both summed over the sites), its latest request, the domains it was seen on, the probe paths it got a 401, 403 or 404 on, and whether a
 // human, a known bot, a monitor or an API client was seen on it. complete is false when part of the range read as nothing: a day not read, a day whose per-address rows the
 // size cap cut, a day whose raw (the probes) retention deleted.
 func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abuse.Key, complete bool, err error) {
@@ -59,7 +59,7 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 			}
 			e := perSite[p]
 			if e == nil {
-				e = &abuseKey{Key: abuse.Key{Prefix: p}}
+				e = &abuseKey{Key: abuse.Key{Prefix: p, Sites: []string{site.Domain}}}
 				perSite[p] = e
 			}
 			return e
@@ -127,6 +127,7 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 			}
 			m.Requests += e.Requests
 			m.Unknown += e.Unknown
+			m.Sites = append(m.Sites, e.Sites...)
 			if e.LastSeen.After(m.LastSeen) {
 				m.LastSeen = e.LastSeen
 			}
@@ -160,6 +161,8 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 			e.Probes = append(e.Probes, path)
 		}
 		slices.Sort(e.Probes)
+		slices.Sort(e.Sites)
+		e.Sites = slices.Compact(e.Sites)
 		keys = append(keys, e.Key)
 	}
 	slices.SortFunc(keys, func(a, b abuse.Key) int { return a.Prefix.Addr().Compare(b.Prefix.Addr()) })

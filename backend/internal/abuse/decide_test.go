@@ -264,6 +264,152 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+func TestDecideWider(t *testing.T) {
+	nine24 := func(ann string) []Key {
+		var ks []Key
+		for n := range 3 {
+			for i := range 3 {
+				ks = append(ks, announced(suspect(fmt.Sprintf("198.18.%d.%d/32", n, i+1), "hosting", 100), ann))
+			}
+		}
+		return ks
+	}
+	three48 := []Key{
+		suspect("2001:db8:1:1::/64", "hosting", 100),
+		suspect("2001:db8:1:2::/64", "hosting", 100),
+		suspect("2001:db8:1:3::/64", "hosting", 100),
+	}
+	scraper := scraping(suspect("2001:db8:1:100::/64", "hosting", 400))
+
+	tests := []struct {
+		name   string
+		keys   []Key
+		skip   func(netip.Prefix, int64) bool
+		prefix string // the finding checked
+		wider  string
+		at     string
+	}{
+		{
+			name: "a protector in the /56",
+			keys: []Key{scraper, {Prefix: netip.MustParsePrefix("2001:db8:1:101::/64"), Kind: "hosting",
+				Requests: 10, Protects: true}},
+			prefix: "2001:db8:1:100::/64", wider: WiderPerson, at: "2001:db8:1:100::/56",
+		},
+		{
+			name: "half the /56 not automated",
+			keys: []Key{scraper, {Prefix: netip.MustParsePrefix("2001:db8:1:101::/64"), Kind: "hosting",
+				Requests: 400}},
+			prefix: "2001:db8:1:100::/64", wider: WiderShare, at: "2001:db8:1:100::/56",
+		},
+		{
+			name:   "alone in its /56",
+			keys:   []Key{scraper},
+			prefix: "2001:db8:1:100::/64", wider: WiderChildren, at: "2001:db8:1:100::/56",
+		},
+		{
+			name: "two suspects in the /56 under 300 unknown",
+			keys: []Key{scraping(suspect("2001:db8:1:100::/64", "hosting", 100)),
+				suspect("2001:db8:1:101::/64", "hosting", 100)},
+			prefix: "2001:db8:1:100::/64", wider: WiderVolume, at: "2001:db8:1:100::/56",
+		},
+		{
+			name:   "the never-list refuses the /48",
+			keys:   three48,
+			skip:   func(p netip.Prefix, _ int64) bool { return p.Bits() == 48 },
+			prefix: "2001:db8:1::/56", wider: WiderNever, at: "2001:db8:1::/48",
+		},
+		{
+			name:   "an isp address stops at its /32",
+			keys:   []Key{scraping(suspect("198.51.100.1/32", "isp", 400))},
+			prefix: "198.51.100.1/32", wider: WiderKind, at: "198.51.100.0/24",
+		},
+		{
+			name: "an isp /56 stops short of the /48",
+			keys: []Key{suspect("2001:db8:0:1::/64", "isp", 100), suspect("2001:db8:0:2::/64", "isp", 100),
+				suspect("2001:db8:0:3::/64", "isp", 100)},
+			prefix: "2001:db8::/56", wider: WiderKind, at: "2001:db8::/48",
+		},
+		{
+			name:   "a mixed /24 caps the announced prefix by kind",
+			keys:   append(nine24("198.18.0.0/16"), announced(suspect("198.18.3.1/32", "isp", 100), "198.18.0.0/16")),
+			prefix: "198.18.0.0/24", wider: WiderKind, at: "198.18.0.0/16",
+		},
+		{
+			name:   "announced /15 is a carrier's aggregate",
+			keys:   nine24("198.18.0.0/15"),
+			prefix: "198.18.0.0/24", wider: WiderFloor, at: "198.18.0.0/15",
+		},
+		{
+			name:   "announced /16 is the widest",
+			keys:   nine24("198.18.0.0/16"),
+			prefix: "198.18.0.0/16",
+		},
+		{
+			name: "announced unknown: the /24 is the widest",
+			keys: []Key{suspect("198.51.100.1/32", "hosting", 100), suspect("198.51.100.2/32", "hosting", 100),
+				suspect("198.51.100.3/32", "hosting", 100)},
+			prefix: "198.51.100.0/24",
+		},
+		{
+			name: "announced not wider than the /24",
+			keys: []Key{announced(suspect("198.51.100.1/32", "hosting", 100), "198.51.100.0/24"),
+				announced(suspect("198.51.100.2/32", "hosting", 100), "198.51.100.0/24"),
+				announced(suspect("198.51.100.3/32", "hosting", 100), "198.51.100.0/24")},
+			prefix: "198.51.100.0/24", wider: WiderFloor, at: "198.51.100.0/24",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var f *Finding
+			fs := Decide(tt.keys, tt.skip)
+			for i := range fs {
+				if fs[i].Prefix.String() == tt.prefix {
+					f = &fs[i]
+				}
+			}
+			if f == nil {
+				t.Fatalf("no finding %s in %q", tt.prefix, summary(fs))
+			}
+			if f.Evidence.Wider != tt.wider || f.Evidence.WiderPrefix != tt.at {
+				t.Errorf("wider = %q %q, want %q %q", f.Evidence.Wider, f.Evidence.WiderPrefix, tt.wider, tt.at)
+			}
+		})
+	}
+}
+
+func TestDecideShareAndSites(t *testing.T) {
+	keys := []Key{
+		suspect("2001:db8:1:1::/64", "hosting", 100),
+		suspect("2001:db8:1:2::/64", "hosting", 100),
+		suspect("2001:db8:1:3::/64", "hosting", 100),
+		{Prefix: netip.MustParsePrefix("2001:db8:1:4::/64"), Kind: "hosting", Requests: 34, Unknown: 1},
+	}
+	keys[0].Sites = []string{"b.example.com", "a.example.com"}
+	keys[1].Sites = []string{"a.example.com"}
+	for i := range 12 {
+		keys[2].Sites = append(keys[2].Sites, fmt.Sprintf("s%02d.example.com", i))
+	}
+	fs := Decide(keys, nil)
+	if len(fs) != 1 {
+		t.Fatalf("findings %q", summary(fs))
+	}
+	ev := fs[0].Evidence
+	if want := 301.0 / 334; ev.Share != want {
+		t.Errorf("share = %v, want %v", ev.Share, want)
+	}
+	want := []string{"a.example.com", "b.example.com", "s00.example.com", "s01.example.com", "s02.example.com",
+		"s03.example.com", "s04.example.com", "s05.example.com", "s06.example.com", "s07.example.com"}
+	if !slices.Equal(ev.Sites, want) {
+		t.Errorf("sites = %q, want %q", ev.Sites, want)
+	}
+
+	prober := Decide([]Key{{Prefix: netip.MustParsePrefix("198.51.100.7/32"), Kind: "hosting", Requests: 5,
+		Unknown: 0, Protects: true, Probes: []string{"/.env", "/.git/config"}}}, nil)
+	if len(prober) != 1 || prober[0].Evidence.Share != 1 {
+		t.Errorf("prober share: %+v", prober)
+	}
+}
+
 func TestDecideSkipGetsASN(t *testing.T) {
 	var asns []int64
 	Decide([]Key{scraping(suspect("198.51.100.1/32", "isp", 400))}, func(_ netip.Prefix, asn int64) bool {

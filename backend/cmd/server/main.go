@@ -345,7 +345,7 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 		abusers.Read = &dash.Server{DB: st, Sites: reg, Ref: ref, RetentionMonths: cfg.RetentionMonths,
 			RawDays: cfg.RawRetentionDays}
 		afterRef(abusers.Run)
-		ds.AbusersEnforce, ds.AbuseNever = cfg.AbusersEnforce, abusers.Never
+		ds.AbusersEnforce, ds.AbuseNever, ds.AbusePass = cfg.AbusersEnforce, abusers.Never, abusers.LastPass
 	}
 	start(model.Run)
 	start(verifier.Run)

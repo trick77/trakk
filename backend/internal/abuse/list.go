@@ -57,7 +57,8 @@ func (r *row) since() time.Time {
 
 // Merge folds a pass's findings into the stored rows. complete false (a site's read was partial) adds nothing new
 // and drops nothing; expiry still runs. A complete pass drops a live row never served that it did not find again:
-// unserved, it is a proposal that follows the evidence, not a listing. An expired row takes a new strike only on
+// unserved, it is a proposal that follows the evidence, not a listing; a relisting (strike 2 on) goes back to
+// expired at the strike before instead, so its history stays. An expired row takes a new strike only on
 // evidence newer than its listing's start: the window still holds what listed it.
 func Merge(now time.Time, rows []store.Abuser, found []Finding, complete bool) (put []store.Abuser, drop []string) {
 	rs := make([]*row, 0, len(rows)+len(found))
@@ -138,9 +139,16 @@ func Merge(now time.Time, rows []store.Abuser, found []Finding, complete bool) (
 			same.dirty = true
 		}
 		for _, r := range rs {
-			if r.active() && proposal(r) {
-				r.gone = true
+			if !r.active() || !proposal(r) {
+				continue
 			}
+			if r.a.Strikes > 1 {
+				// A relisting not fetched yet: back to the expired row it was, its strike history kept.
+				r.a.Strikes--
+				r.a.ExpiredAt, r.dirty = now, true
+				continue
+			}
+			r.gone = true
 		}
 	}
 

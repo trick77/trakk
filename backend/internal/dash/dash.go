@@ -44,6 +44,8 @@ type Server struct {
 	AbusersEnforce bool
 	// AbuseNever is the abusers list's never-list as of now (abuse.Job.Never); nil reads as no own address known.
 	AbuseNever func(ctx context.Context) (*abuse.Never, error)
+	// AbusePass is the abusers job's last pass (abuse.Job.LastPass); nil: the endpoint leaves pass out.
+	AbusePass func() (at time.Time, complete bool, err string)
 
 	snaps snapshots // the visitor tables a cursor pages through
 	// trace, when set (tests), sees the source of every piece a plan read: from the aggregates or not, and whether

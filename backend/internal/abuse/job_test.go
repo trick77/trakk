@@ -2,6 +2,7 @@ package abuse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -259,5 +260,48 @@ func TestJobServeDuringPass(t *testing.T) {
 		if c, ok := by[kept]; !ok || c.ServedAt.IsZero() || c.Evidence == "{}" || !slices.Contains(lines, kept) {
 			t.Fatalf("run %d: served %q, found row %+v", i, lines, c)
 		}
+	}
+}
+
+// failReader fails every read.
+type failReader struct{}
+
+func (failReader) AbuseKeys(context.Context, time.Time, time.Time) ([]Key, bool, error) {
+	return nil, false, errors.New("read failed")
+}
+
+// LastPass holds the latest pass: zero before one, its start and completeness, a failure's text.
+func TestJobLastPass(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 11, 22, 13, 30, 0, 0, time.UTC)
+	rd := &fakeReader{keys: []Key{scraperKey()}, complete: true}
+	j := &Job{Store: jobStore(t), Read: rd, AllowDocs: true, Now: func() time.Time { return now },
+		Log: slog.New(slog.DiscardHandler)}
+	if at, complete, msg := j.LastPass(); !at.IsZero() || complete || msg != "" {
+		t.Errorf("before a pass: %v %v %q", at, complete, msg)
+	}
+	if err := j.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if at, complete, msg := j.LastPass(); !at.Equal(now) || !complete || msg != "" {
+		t.Errorf("complete pass: %v %v %q", at, complete, msg)
+	}
+
+	now = now.Add(time.Hour)
+	rd.complete = false
+	if err := j.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if at, complete, msg := j.LastPass(); !at.Equal(now) || complete || msg != "" {
+		t.Errorf("partial pass: %v %v %q", at, complete, msg)
+	}
+
+	now = now.Add(time.Hour)
+	j.Read = failReader{}
+	if err := j.Pass(ctx); err == nil {
+		t.Fatal("failing read passed")
+	}
+	if at, complete, msg := j.LastPass(); !at.Equal(now) || complete || msg != "read failed" {
+		t.Errorf("failed pass: %v %v %q", at, complete, msg)
 	}
 }

@@ -32,6 +32,8 @@ const (
 	minAnnouncedBits6 = 32
 	// maxEvidenceProbes keeps a row's evidence small: the first few paths show what was probed.
 	maxEvidenceProbes = 20
+	// maxEvidenceSites caps a row's sites the same way.
+	maxEvidenceSites = 10
 	// kindHosting is the only network kind listed wider than a /48 or a /24: elsewhere a range is people (CGNAT).
 	kindHosting = "hosting"
 )
@@ -58,6 +60,7 @@ type Key struct {
 	Probes    []string     // distinct probe paths it got a 4xx on
 	Protects  bool         // a human, known bot, monitor or api client was seen on this key in the window
 	LastSeen  time.Time    // the key's latest request in the window
+	Sites     []string     // domains the key was seen on, sorted
 }
 
 // Evidence is what a finding rests on, stored as JSON with the row.
@@ -67,7 +70,26 @@ type Evidence struct {
 	Children int      `json:"children"`
 	Probes   []string `json:"probes,omitempty"`
 	Level    string   `json:"level"`
+	// Share is the listed prefix's automated requests over all its requests, 0..1.
+	Share float64 `json:"share"`
+	// Sites is the domains its keys were seen on, sorted, at most maxEvidenceSites.
+	Sites []string `json:"sites,omitempty"`
+	// Wider is why the next wider level of the ladder was not listed (a Wider* constant), "" when the listed level
+	// is the ladder's widest; WiderPrefix is that level.
+	Wider       string `json:"wider,omitempty"`
+	WiderPrefix string `json:"wider_prefix,omitempty"`
 }
+
+// Reasons in Evidence.Wider, the first one the next wider level failed.
+const (
+	WiderPerson   = "person"   // a protector inside
+	WiderShare    = "share"    // automated share under minShare
+	WiderChildren = "children" // too few distinct suspect children
+	WiderVolume   = "volume"   // under wideMinUnknown unknown requests and no prober
+	WiderNever    = "never"    // the never-list refused it
+	WiderKind     = "kind"     // the network kind caps the width: not hosting
+	WiderFloor    = "floor"    // the announced prefix is a carrier's aggregate, or not wider
+)
 
 // Finding is one prefix to list.
 type Finding struct {
@@ -179,12 +201,35 @@ func minChildren(name string) int {
 	return 1
 }
 
+// beyond is the level past the end of the key's ladder and why levels() stopped short of it: the network kind for a
+// key not hosting, the announced prefix's floor for a hosting key whose announced prefix levels() left out. ok false:
+// the ladder ends where the rules end (hosting, announced listed or unknown).
+func beyond(k *Key, ls []level) (p netip.Prefix, reason string, ok bool) {
+	a := k.Prefix.Addr()
+	if k.Kind != kindHosting {
+		if a.Is4() {
+			return netip.PrefixFrom(a, 24).Masked(), WiderKind, true
+		}
+		return netip.PrefixFrom(a, 48).Masked(), WiderKind, true
+	}
+	if ls[len(ls)-1].name == levelAnnounced {
+		return netip.Prefix{}, "", false
+	}
+	if an := k.Announced.Masked(); an.IsValid() && an.Addr().Is4() == a.Is4() && an.Contains(a) {
+		return an, WiderFloor, true
+	}
+	return netip.Prefix{}, "", false
+}
+
 type stats struct {
 	pass           bool
+	fail           string // the first Wider* reason a wider level failed on; "" when it passed or for levelAddr
 	requests       int64
+	automated      int64
 	keys, children int
 	prober         bool
 	probes         []string
+	sites          []string
 	lastSeen       time.Time // the suspect keys' latest request
 }
 
@@ -213,7 +258,7 @@ func (d *decider) stats(l level) *stats {
 	var automated, suspUnknown int64
 	protector, allHosting := false, true
 	children := map[netip.Prefix]bool{}
-	probes := map[string]bool{}
+	probes, sites := map[string]bool{}, map[string]bool{}
 	for i := range in {
 		k := &in[i]
 		s.requests += k.Requests
@@ -233,8 +278,19 @@ func (d *decider) stats(l level) *stats {
 		for _, p := range k.Probes {
 			probes[p] = true
 		}
+		for _, site := range k.Sites {
+			sites[site] = true
+		}
 	}
+	s.automated = automated
 	s.keys, s.children = len(in), len(children)
+	for site := range sites {
+		s.sites = append(s.sites, site)
+	}
+	slices.Sort(s.sites)
+	if len(s.sites) > maxEvidenceSites {
+		s.sites = s.sites[:maxEvidenceSites]
+	}
 	for p := range probes {
 		s.probes = append(s.probes, p)
 	}
@@ -250,10 +306,40 @@ func (d *decider) stats(l level) *stats {
 		return s
 	}
 	wide := l.name == levelAnnounced || l.name == level24 || l.name == level48
-	s.pass = !protector && s.requests > 0 && float64(automated) >= minShare*float64(s.requests) &&
-		s.children >= minChildren(l.name) && (suspUnknown >= wideMinUnknown || s.prober) &&
-		(!wide || allHosting)
+	switch {
+	case protector:
+		s.fail = WiderPerson
+	case s.requests <= 0 || float64(automated) < minShare*float64(s.requests):
+		s.fail = WiderShare
+	case s.children < minChildren(l.name):
+		s.fail = WiderChildren
+	case suspUnknown < wideMinUnknown && !s.prober:
+		s.fail = WiderVolume
+	case wide && !allHosting:
+		s.fail = WiderKind
+	}
+	s.pass = s.fail == ""
 	return s
+}
+
+// wider is the next level past ls[j] on the key's ladder and the first reason it was not listed; "" and no prefix
+// when ls[j] is the widest the rules allow.
+func (d *decider) wider(k *Key, ls []level, j int, skip func(p netip.Prefix, asn int64) bool) (string, netip.Prefix) {
+	if j+1 >= len(ls) {
+		if p, reason, ok := beyond(k, ls); ok {
+			return reason, p
+		}
+		return "", netip.Prefix{}
+	}
+	l := ls[j+1]
+	if s := d.stats(l); !s.pass {
+		return s.fail, l.p
+	}
+	if skip != nil && skip(l.p, k.ASN) {
+		return WiderNever, l.p
+	}
+	// Unreachable: Decide tries the wider level first and would have listed it.
+	return "", netip.Prefix{}
 }
 
 // Decide lists the widest prefixes the rules allow; skip(p, asn) true means p may not be listed (never-list), a
@@ -276,7 +362,9 @@ func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool) []Finding {
 
 	type pick struct {
 		level
-		asn int64
+		asn         int64
+		wider       string
+		widerPrefix netip.Prefix
 	}
 	var picks []pick
 	seen := map[netip.Prefix]bool{}
@@ -293,7 +381,8 @@ func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool) []Finding {
 			}
 			if !seen[l.p] {
 				seen[l.p] = true
-				picks = append(picks, pick{l, k.ASN})
+				why, wp := d.wider(k, ls, j, skip)
+				picks = append(picks, pick{l, k.ASN, why, wp})
 			}
 			break
 		}
@@ -316,9 +405,15 @@ func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool) []Finding {
 		if s.prober {
 			rule = "prober"
 		}
-		out = append(out, Finding{Prefix: p.p, ASN: p.asn, Rule: rule, Evidence: Evidence{
-			Requests: s.requests, Keys: s.keys, Children: s.children, Probes: s.probes, Level: p.name,
-		}, LastSeen: s.lastSeen})
+		ev := Evidence{Requests: s.requests, Keys: s.keys, Children: s.children, Probes: s.probes, Level: p.name,
+			Sites: s.sites, Wider: p.wider}
+		if s.requests > 0 {
+			ev.Share = min(1, float64(s.automated)/float64(s.requests))
+		}
+		if p.widerPrefix.IsValid() {
+			ev.WiderPrefix = p.widerPrefix.String()
+		}
+		out = append(out, Finding{Prefix: p.p, ASN: p.asn, Rule: rule, Evidence: ev, LastSeen: s.lastSeen})
 	}
 	return out
 }
