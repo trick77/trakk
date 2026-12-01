@@ -387,7 +387,8 @@ Create a key and its hash with
 docker compose run --rm trakk -new-abusers-key
 ```
 
-The hash goes into `BACKEND_ABUSERS_KEY_SHA256` (empty: the endpoint is a 404), the key into nftables-blacklist's
+The hash goes into `BACKEND_ABUSERS_KEY_SHA256` (empty: the list is off, nothing is decided, no outside lookup runs
+and the endpoint is a 404), the key into nftables-blacklist's
 `BLACKLISTS` as the URL's password (the user is ignored; `Authorization: Bearer <key>` works too):
 
 ```sh
@@ -398,9 +399,9 @@ BLACKLISTS=(
 
 `BACKEND_ABUSERS_ENFORCE=false` (the default) is shadow mode: the list is decided and shown on the dashboard, a fetch
 gets it empty. Own networks are never listed: this host's interface addresses, `PUBLIC_FQDN`'s, the addresses that
-fetched the list, and once a day what ipv4.o11.net, ipv6.o11.net and icanhazip.com report as this host's public
+fetched the list (from their first fetch), and once a day what ipv4.o11.net, ipv6.o11.net and icanhazip.com report as this host's public
 addresses (`BACKEND_ABUSERS_SELF_LOOKUP=false` turns those outside lookups off), each with its announced prefix and
-network. While no public own address is known, a fetch gets the list empty. `BACKEND_ABUSERS_NEVER` adds ranges
+network; one not seen for 30 days is forgotten. While no public own address is known, a fetch gets the list empty. `BACKEND_ABUSERS_NEVER` adds ranges
 never listed (comma-separated CIDRs or addresses); known bots' and private or reserved ranges never are either.
 
 ### Dashboard API

@@ -146,6 +146,16 @@ func TestAbusersHandlerServes(t *testing.T) {
 	}
 }
 
+// A fetcher's own address is left out from its first fetch on, not from the next daily refresh.
+func TestAbusersHandlerSparesFetcher(t *testing.T) {
+	h := fetchHandler(t)
+	listed(t, h.Store, "192.0.2.1/32", "203.0.113.5/32") // httptest's client is 192.0.2.1
+	w := fetch(h, basic("x", testKey))
+	if got, want := w.Body.String(), "203.0.113.5/32\n"; w.Code != http.StatusOK || got != want {
+		t.Errorf("status %d, body %q, want %q", w.Code, got, want)
+	}
+}
+
 // Shadow mode and an unknown own address both answer an empty list, and start no clock.
 func TestAbusersHandlerEmpty(t *testing.T) {
 	for name, set := range map[string]func(h *Handler){
@@ -182,15 +192,22 @@ func TestAbusersHandlerEmpty(t *testing.T) {
 	}
 }
 
-// Past its throttle a caller gets 429 with Retry-After, before its key is looked at.
+// A refused caller past its throttle gets 429 with Retry-After; the key's holder is never throttled, not even behind
+// a flood of wrong keys from its own address.
 func TestAbusersHandlerThrottles(t *testing.T) {
 	h := fetchHandler(t)
 	h.fetches = ratelimit.NewThrottle(time.Hour, 0)
-	if w := fetch(h, basic("x", testKey)); w.Code != http.StatusOK {
-		t.Fatalf("first: status %d", w.Code)
+	h.fetchAll = ratelimit.NewThrottle(time.Hour, 0)
+	if w := fetch(h, basic("x", "nope")); w.Code != http.StatusUnauthorized {
+		t.Fatalf("first wrong key: status %d", w.Code)
 	}
-	w := fetch(h, basic("x", testKey))
+	w := fetch(h, basic("x", "nope"))
 	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
-		t.Errorf("second: status %d, Retry-After %q", w.Code, w.Header().Get("Retry-After"))
+		t.Errorf("second wrong key: status %d, Retry-After %q", w.Code, w.Header().Get("Retry-After"))
+	}
+	for i := range 3 {
+		if w := fetch(h, basic("x", testKey)); w.Code != http.StatusOK {
+			t.Errorf("key holder %d: status %d", i, w.Code)
+		}
 	}
 }

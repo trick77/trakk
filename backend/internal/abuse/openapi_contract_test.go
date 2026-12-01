@@ -46,8 +46,8 @@ func TestResponsesMatchOpenAPISpec(t *testing.T) {
 		{"off", http.StatusNotFound, func(h *Handler) { h.KeyHash = "" }, basic("x", testKey)},
 		{"throttled", http.StatusTooManyRequests, func(h *Handler) {
 			h.fetches = ratelimit.NewThrottle(time.Hour, 0)
-			fetch(h, basic("x", testKey))
-		}, basic("x", testKey)},
+			fetch(h, basic("x", "nope"))
+		}, basic("x", "nope")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

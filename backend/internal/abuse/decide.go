@@ -5,10 +5,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 const (
-	// minProbes: one 4xx on /.env is a typo or a stale link; two distinct probe targets are a scan.
+	// minProbes: one 4xx on /.env is a typo or a stale link; two distinct probe targets are a scan. WordPress's own
+	// endpoints count only on a key nobody protects: a site's owner gets 403s there from a security plugin.
 	minProbes = 2
 	// scrapeMinRequests and scrapeMinPace match dash/block.go's blockMinRequests and blockMinPace: one key alone is
 	// listed only at the volume the dashboard already proposes to block.
@@ -55,6 +57,7 @@ type Key struct {
 	PeakMS    int64        // active ms of that day (pace = PeakDay / (PeakMS/1000))
 	Probes    []string     // distinct probe paths it got a 4xx on
 	Protects  bool         // a human, known bot, monitor or api client was seen on this key in the window
+	LastSeen  time.Time    // the key's latest request in the window
 }
 
 // Evidence is what a finding rests on, stored as JSON with the row.
@@ -72,9 +75,31 @@ type Finding struct {
 	ASN      int64
 	Rule     string // "scraper" or "prober"
 	Evidence Evidence
+	// LastSeen is the latest request of the suspect keys inside Prefix: evidence no newer than a listing's start is
+	// what listed it, not a return.
+	LastSeen time.Time
 }
 
-func (k *Key) prober() bool { return len(k.Probes) >= minProbes }
+// prober is a key with minProbes distinct strong probe paths, or with minProbes distinct probe paths of any kind
+// when nobody protects it.
+func (k *Key) prober() bool {
+	if len(k.Probes) < minProbes {
+		return false
+	}
+	strong, all := map[string]bool{}, map[string]bool{}
+	for _, p := range k.Probes {
+		ok, wp := probeKind(p)
+		if !ok {
+			continue
+		}
+		p = strings.ToLower(p)
+		all[p] = true
+		if !wp {
+			strong[p] = true
+		}
+	}
+	return len(strong) >= minProbes || (!k.Protects && len(all) >= minProbes)
+}
 
 func (k *Key) suspect() bool {
 	return k.prober() || (k.Requests > 0 && k.Unknown == k.Requests && !k.Protects)
@@ -160,6 +185,7 @@ type stats struct {
 	keys, children int
 	prober         bool
 	probes         []string
+	lastSeen       time.Time // the suspect keys' latest request
 }
 
 type decider struct {
@@ -200,6 +226,9 @@ func (d *decider) stats(l level) *stats {
 		if k.suspect() {
 			suspUnknown += k.Unknown
 			children[child(k, l.name)] = true
+			if k.LastSeen.After(s.lastSeen) {
+				s.lastSeen = k.LastSeen
+			}
 		}
 		for _, p := range k.Probes {
 			probes[p] = true
@@ -289,7 +318,7 @@ func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool) []Finding {
 		}
 		out = append(out, Finding{Prefix: p.p, ASN: p.asn, Rule: rule, Evidence: Evidence{
 			Requests: s.requests, Keys: s.keys, Children: s.children, Probes: s.probes, Level: p.name,
-		}})
+		}, LastSeen: s.lastSeen})
 	}
 	return out
 }
@@ -305,47 +334,56 @@ func lessPrefix(a, b netip.Prefix) bool {
 type probe struct {
 	path   string // lower case
 	prefix bool   // true: path is a prefix; false: exact
+	// wp: one of WordPress's own endpoints, which a site's owner gets a 403 on from a security plugin. wp-config.php
+	// is not: WordPress never serves it.
+	wp bool
 }
 
 // probes are the targets scanners request on any host, sorted by path. Data, not code per scanner: a new target is
 // a line here.
 var probes = []probe{
-	{"/.aws/", true},
-	{"/.ds_store", false},
-	{"/.env", false},
-	{"/.env.", true},
-	{"/.git/", true},
-	{"/.htaccess", false},
-	{"/.htpasswd", false},
-	{"/.ssh/", true},
-	{"/.svn/", true},
-	{"/actuator/", true},
-	{"/admin.php", false},
-	{"/boaform/", true},
-	{"/cgi-bin/", true},
-	{"/config.php", false},
-	{"/info.php", false},
-	{"/phpinfo.php", false},
-	{"/phpmyadmin/", true},
-	{"/server-status", false},
-	{"/shell.php", false},
-	{"/vendor/phpunit/", true},
-	{"/wp-admin/", true},
-	{"/wp-config.php", false},
-	{"/wp-login.php", false},
-	{"/xmlrpc.php", false},
+	{"/.aws/", true, false},
+	{"/.ds_store", false, false},
+	{"/.env", false, false},
+	{"/.env.", true, false},
+	{"/.git/", true, false},
+	{"/.htaccess", false, false},
+	{"/.htpasswd", false, false},
+	{"/.ssh/", true, false},
+	{"/.svn/", true, false},
+	{"/actuator/", true, false},
+	{"/admin.php", false, false},
+	{"/boaform/", true, false},
+	{"/cgi-bin/", true, false},
+	{"/config.php", false, false},
+	{"/info.php", false, false},
+	{"/phpinfo.php", false, false},
+	{"/phpmyadmin/", true, false},
+	{"/server-status", false, false},
+	{"/shell.php", false, false},
+	{"/vendor/phpunit/", true, false},
+	{"/wp-admin/", true, true},
+	{"/wp-config.php", false, false},
+	{"/wp-login.php", false, true},
+	{"/xmlrpc.php", false, true},
 }
 
 // ProbePath is true when path (no query) is a probe target: .env, .git, wp-login, ...
 func ProbePath(path string) bool {
+	ok, _ := probeKind(path)
+	return ok
+}
+
+// probeKind is whether path (query cut off) is a probe target, and whether that target is a WordPress endpoint.
+func probeKind(path string) (ok, wp bool) {
 	if i := strings.IndexAny(path, "?#"); i >= 0 {
 		path = path[:i]
 	}
 	path = strings.ToLower(path)
 	for _, p := range probes {
 		if path == p.path || (p.prefix && strings.HasPrefix(path, p.path)) {
-			return true
+			return true, p.wp
 		}
 	}
-	return false
+	return false, false
 }

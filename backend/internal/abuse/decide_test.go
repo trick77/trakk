@@ -135,6 +135,34 @@ func TestDecide(t *testing.T) {
 			want: []string{"198.51.100.7/32 prober addr 2/1/1 /wp-login.php,/xmlrpc.php"},
 		},
 		{
+			name: "a person's 403s on WordPress's own endpoints make no prober, the key protects its /56",
+			keys: []Key{
+				{Prefix: netip.MustParsePrefix("2001:db8:1:1::/64"), Kind: "isp", Requests: 40, Protects: true,
+					Probes: []string{"/wp-admin/admin-ajax.php", "/wp-admin/post.php"}},
+				scraping(suspect("2001:db8:1:2::/64", "isp", 400)),
+				suspect("2001:db8:1:3::/64", "isp", 100),
+			},
+			want: []string{"2001:db8:1:2::/64 scraper addr 400/1/1"},
+		},
+		{
+			name: "an unknown key with the same WordPress 403s is a prober",
+			keys: []Key{{Prefix: netip.MustParsePrefix("2001:db8:1:1::/64"), Kind: "isp", Requests: 2,
+				Probes: []string{"/wp-admin/admin-ajax.php", "/wp-admin/post.php"}}},
+			want: []string{"2001:db8:1:1::/64 prober addr 2/1/1 /wp-admin/admin-ajax.php,/wp-admin/post.php"},
+		},
+		{
+			name: "a person's 4xx on /.env and /.git/config is a prober",
+			keys: []Key{{Prefix: netip.MustParsePrefix("198.51.100.7/32"), Kind: "isp", Requests: 30, Protects: true,
+				Probes: []string{"/.env", "/.git/config"}}},
+			want: []string{"198.51.100.7/32 prober addr 30/1/1 /.env,/.git/config"},
+		},
+		{
+			name: "a person's wp-config.php is strong, with one WordPress endpoint still not a prober",
+			keys: []Key{{Prefix: netip.MustParsePrefix("198.51.100.7/32"), Kind: "isp", Requests: 30, Protects: true,
+				Probes: []string{"/wp-config.php", "/wp-login.php"}}},
+			want: []string{},
+		},
+		{
 			name: "one probe path is not a prober",
 			keys: []Key{{Prefix: netip.MustParsePrefix("198.51.100.7/32"), Kind: "hosting", Requests: 2,
 				Probes: []string{"/.env"}}},

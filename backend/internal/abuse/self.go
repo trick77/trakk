@@ -36,6 +36,10 @@ type SelfOptions struct {
 	AllowDocs  bool // as NeverOptions.AllowDocs
 }
 
+// selfForget is how long an own address or a fetcher stays exempt once last seen: a laptop's test fetch must not
+// exempt its ISP forever.
+const selfForget = 30 * 24 * time.Hour
+
 // Default public-address services, tried in order.
 var (
 	defaultV4URLs = []string{"https://ipv4.o11.net", "https://ipv4.icanhazip.com"}
@@ -104,7 +108,8 @@ func interfaceAddrs() ([]netip.Addr, error) {
 	return out, nil
 }
 
-// Refresh detects the public addresses, adds the fetchers as source 'fetcher', stores them and returns every stored row.
+// Refresh detects the public addresses, adds the fetchers as source 'fetcher', stores them, forgets the rows not seen
+// for selfForget and returns every stored row.
 func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, error) {
 	now := s.o.Now()
 	found := map[string]store.SelfAddr{}
@@ -160,7 +165,7 @@ func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, 
 	}
 	for _, f := range fetches {
 		a, err := netip.ParseAddr(f.Addr)
-		if err != nil || other[a.Unmap().String()] {
+		if err != nil || other[a.Unmap().String()] || f.LastAt.Before(now.Add(-selfForget)) {
 			continue
 		}
 		add(a, "fetcher", f.LastAt)
@@ -177,6 +182,9 @@ func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, 
 	}
 	slices.SortFunc(rows, func(a, b store.SelfAddr) int { return strings.Compare(a.Addr, b.Addr) })
 	if err := st.PutSelfAddrs(ctx, rows); err != nil {
+		return nil, err
+	}
+	if _, err := st.PruneSelfAddrs(ctx, now.Add(-selfForget)); err != nil {
 		return nil, err
 	}
 	all, err := st.SelfAddrs(ctx)

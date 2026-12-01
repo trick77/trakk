@@ -46,8 +46,18 @@ func TestMerge(t *testing.T) {
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	ev := Evidence{Requests: 400, Keys: 1, Children: 1, Level: "addr"}
 	evJSON, _ := json.Marshal(ev)
+	// find is a finding on evidence of the last hour; old the same on evidence from before every listing's start.
 	find := func(p, rule string) Finding {
-		return Finding{Prefix: netip.MustParsePrefix(p), ASN: 64500, Rule: rule, Evidence: ev}
+		return Finding{Prefix: netip.MustParsePrefix(p), ASN: 64500, Rule: rule, Evidence: ev, LastSeen: ago(time.Hour)}
+	}
+	old := func(p, rule string) Finding {
+		f := find(p, rule)
+		f.LastSeen = ago(10 * day)
+		return f
+	}
+	proposed := func(p string, strikes int) store.Abuser {
+		return store.Abuser{Prefix: p, ASN: 64500, Rule: "scraper", Evidence: `{"old":1}`, Strikes: strikes,
+			DecidedAt: ago(day)}
 	}
 	served := func(p string, strikes int, until time.Time) store.Abuser {
 		return store.Abuser{Prefix: p, ASN: 64500, Rule: "scraper", Evidence: `{"old":1}`, Strikes: strikes,
@@ -76,7 +86,6 @@ func TestMerge(t *testing.T) {
 			rows: []store.Abuser{
 				served("2001:db8:1:1::/64", 1, ago(time.Hour)),
 				served("2001:db8:1:2::/64", 1, now.Add(time.Hour)),
-				{Prefix: "2001:db8:1:3::/64", Strikes: 1, DecidedAt: ago(day)},
 			},
 			complete: true,
 			put: []store.Abuser{func() store.Abuser {
@@ -84,6 +93,67 @@ func TestMerge(t *testing.T) {
 				a.ExpiredAt = now
 				return a
 			}()},
+		},
+		{
+			name:     "an unserved row not found again is dropped, no strike kept",
+			rows:     []store.Abuser{proposed("2001:db8:1:3::/64", 1), proposed("198.51.100.7/32", 3)},
+			complete: true,
+			drop:     []string{"198.51.100.7/32", "2001:db8:1:3::/64"},
+		},
+		{
+			name:     "an incomplete pass keeps an unserved row",
+			rows:     []store.Abuser{proposed("2001:db8:1:3::/64", 1)},
+			complete: false,
+		},
+		{
+			name:     "widening over an unserved narrower row carries its strikes and drops it",
+			rows:     []store.Abuser{proposed("2001:db8:1:2::/64", 2)},
+			found:    []Finding{find("2001:db8:1::/48", "scraper")},
+			complete: true,
+			put:      []store.Abuser{fresh("2001:db8:1::/48", "scraper", 2)},
+			drop:     []string{"2001:db8:1:2::/64"},
+		},
+		{
+			name:     "a finding inside an unserved wider row not found again replaces it",
+			rows:     []store.Abuser{proposed("2001:db8:1::/48", 1)},
+			found:    []Finding{find("2001:db8:1:1::/64", "scraper")},
+			complete: true,
+			put:      []store.Abuser{fresh("2001:db8:1:1::/64", "scraper", 1)},
+			drop:     []string{"2001:db8:1::/48"},
+		},
+		{
+			name:     "a row expiring this pass with only old evidence stays expired, strike unchanged",
+			rows:     []store.Abuser{served("198.51.100.7/32", 2, ago(time.Hour))},
+			found:    []Finding{old("198.51.100.7/32", "scraper")},
+			complete: true,
+			put: []store.Abuser{func() store.Abuser {
+				a := served("198.51.100.7/32", 2, ago(time.Hour))
+				a.ExpiredAt = now
+				return a
+			}()},
+		},
+		{
+			name: "evidence seen at the first fetch itself is old",
+			rows: []store.Abuser{expired("198.51.100.7/32", 2, ago(day))},
+			found: []Finding{func() Finding {
+				f := find("198.51.100.7/32", "scraper")
+				f.LastSeen = ago(9 * day)
+				return f
+			}()},
+			complete: true,
+		},
+		{
+			name:     "a row expiring this pass with evidence after its first fetch relists at strike+1",
+			rows:     []store.Abuser{served("198.51.100.7/32", 2, ago(time.Hour))},
+			found:    []Finding{find("198.51.100.7/32", "scraper")},
+			complete: true,
+			put:      []store.Abuser{fresh("198.51.100.7/32", "scraper", 3)},
+		},
+		{
+			name:     "widening over an expired narrower row on old evidence lists nothing",
+			rows:     []store.Abuser{expired("2001:db8:1:1::/64", 2, ago(day))},
+			found:    []Finding{old("2001:db8:1::/48", "scraper")},
+			complete: true,
 		},
 		{
 			name:     "an expired row found again takes a new strike with a fresh clock",

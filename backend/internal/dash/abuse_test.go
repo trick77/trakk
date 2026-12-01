@@ -2,6 +2,7 @@ package dash
 
 import (
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/trick77/trakk/backend/internal/abuse"
 	"github.com/trick77/trakk/backend/internal/plancheck"
+	"github.com/trick77/trakk/backend/internal/sites"
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
@@ -86,8 +88,10 @@ func TestAbuseKeys(t *testing.T) {
 	if len(keys) != 5 {
 		t.Errorf("%d keys: %+v", len(keys), keys)
 	}
-	if k := by["203.0.113.5/32"]; k.Requests != 550 || k.Unknown != 550 || k.PeakDay != 400 ||
-		k.PeakMS != 399*5000 || k.Protects || k.ASN != 64500 || len(k.Probes) != 0 {
+	// The 20th on both sites is its busiest day: 400 + 50, active 399 * 5 s + 49 s; its latest request on the other.
+	if k := by["203.0.113.5/32"]; k.Requests != 550 || k.Unknown != 550 || k.PeakDay != 450 ||
+		k.PeakMS != 399*5000+49*1000 || k.Protects || k.ASN != 64500 || len(k.Probes) != 0 ||
+		!k.LastSeen.Equal(time.UnixMilli(at("2026-11-20T12:00:49Z"))) {
 		t.Errorf("scraper %+v", k)
 	}
 	if k := by["198.51.100.7/32"]; k.Requests != 5 || k.Unknown != 0 || k.Protects || k.ASN != 64501 ||
@@ -138,5 +142,52 @@ func TestAbuseKeys(t *testing.T) {
 	}
 	if _, complete, err := r.s.AbuseKeys(ctx, from, to); err != nil || complete {
 		t.Errorf("addrs cut: complete %v, %v", complete, err)
+	}
+}
+
+// A key's busiest day is summed over the sites: 150 unknown requests on each of four sites the same day scrape at 600.
+func TestAbuseKeysPeakAcrossSites(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	domains := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com"}
+	var rows []store.Site
+	for _, d := range domains {
+		rows = append(rows, store.Site{Domain: d, Kind: "site", Product: d, PathRules: "[]"})
+	}
+	ids, err := st.SyncSites(ctx, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := st.Sites(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := sites.New(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{DB: st, Sites: reg, RetentionMonths: 25}
+	for n, d := range domains {
+		var evs []store.Event
+		for i := range 150 {
+			ev := abuseEvent(at("2026-11-20T10:00:00Z")+int64(n)*3_600_000+int64(i)*1000, "203.0.113.5", "curl/8",
+				"/p", 200, store.ClsUnknown, 64500)
+			ev.SiteID = ids[d].ID
+			evs = append(evs, ev)
+		}
+		if err := st.InsertEvents(ctx, evs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys, complete, err := s.AbuseKeys(ctx, time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), rigEnd)
+	if err != nil || !complete || len(keys) != 1 {
+		t.Fatalf("keys %+v, complete %v, %v", keys, complete, err)
+	}
+	if k := keys[0]; k.Requests != 600 || k.PeakDay != 600 || k.PeakMS != 4*149*1000 {
+		t.Errorf("key %+v", k)
 	}
 }

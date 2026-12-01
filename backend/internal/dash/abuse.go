@@ -24,9 +24,9 @@ type abuseKey struct {
 
 // AbuseKeys reads every configured site's address keys over [from, to), a UTC day per statement, and merges each key
 // across the sites: its requests, the unknown automated ones (a day counts only when every request of the key that
-// day is unknown, as the block candidates' suspect test), its busiest unknown day and that day's active time, the
-// probe paths it got a 401, 403 or 404 on, and whether a human, a known bot, a monitor or an API client was seen on
-// it. complete is false when part of the range read as nothing: a day not read, a day whose per-address rows the
+// day is unknown, as the block candidates' suspect test), its busiest unknown UTC day and that day's active time
+// (both summed over the sites), its latest request, the probe paths it got a 401, 403 or 404 on, and whether a
+// human, a known bot, a monitor or an API client was seen on it. complete is false when part of the range read as nothing: a day not read, a day whose per-address rows the
 // size cap cut, a day whose raw (the probes) retention deleted.
 func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abuse.Key, complete bool, err error) {
 	complete = true
@@ -34,14 +34,18 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 		return nil, complete, nil
 	}
 	merged := map[netip.Prefix]*abuseKey{}
+	// A key's unknown requests and active time per UTC day, summed over the sites: a scraper spread over four sites
+	// scrapes at their sum.
+	type dayLoad struct{ unknown, activeMS int64 }
+	days := map[netip.Prefix]map[int64]*dayLoad{}
 	for _, site := range s.Sites.All() {
 		q := &query{site: site, rng: "7d", loc: time.UTC, tz: "UTC", aud: "all", cmp: "off",
 			p: period{Now: to, Bounds: []time.Time{from, to}, win: window{From: from, Closed: to, End: to}}}
-		days, err := store.AggDaysIn(ctx, s.DB.DB, site.ID, ms(from)/dayMS, (ms(to)-1)/dayMS)
+		built, err := store.AggDaysIn(ctx, s.DB.DB, site.ID, ms(from)/dayMS, (ms(to)-1)/dayMS)
 		if err != nil {
 			return nil, false, err
 		}
-		for _, d := range days {
+		for _, d := range built {
 			// The size cap took the day's per-address rows; a raw-gone day has no probes left to read.
 			if d.AddrsCut || !d.Raw {
 				complete = false
@@ -72,6 +76,7 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 			if err != nil {
 				return nil, false, err
 			}
+			day := ms(pc[0]) / dayMS
 			for k, a := range actors {
 				e := of(k)
 				if e == nil {
@@ -80,9 +85,21 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 				e.Requests += a.requests
 				if a.cls == store.ClsUnknown && !a.other && !a.human {
 					e.Unknown += a.requests
-					if a.requests > e.PeakDay {
-						e.PeakDay, e.PeakMS = a.requests, a.activeMS
+					byDay := days[e.Prefix]
+					if byDay == nil {
+						byDay = map[int64]*dayLoad{}
+						days[e.Prefix] = byDay
 					}
+					l := byDay[day]
+					if l == nil {
+						l = &dayLoad{}
+						byDay[day] = l
+					}
+					l.unknown += a.requests
+					l.activeMS += a.activeMS
+				}
+				if last := time.UnixMilli(a.last); a.last > 0 && last.After(e.LastSeen) {
+					e.LastSeen = last
 				}
 				e.Protects = e.Protects || a.human || protected[k] || (a.other && protects(a.cls))
 				if a.asn != 0 {
@@ -110,8 +127,8 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 			}
 			m.Requests += e.Requests
 			m.Unknown += e.Unknown
-			if e.PeakDay > m.PeakDay {
-				m.PeakDay, m.PeakMS = e.PeakDay, e.PeakMS
+			if e.LastSeen.After(m.LastSeen) {
+				m.LastSeen = e.LastSeen
 			}
 			m.Protects = m.Protects || e.Protects
 			if m.ASN == 0 {
@@ -128,9 +145,16 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 		}
 	}
 	keys = make([]abuse.Key, 0, len(merged))
-	for _, e := range merged {
+	for p, e := range merged {
 		if e.Requests == 0 && len(e.probes) == 0 {
 			continue
+		}
+		// The busiest day, the earliest of a tie: map order must not pick it.
+		peak := int64(-1)
+		for d, l := range days[p] {
+			if l.unknown > e.PeakDay || (l.unknown == e.PeakDay && d < peak) {
+				e.PeakDay, e.PeakMS, peak = l.unknown, l.activeMS, d
+			}
 		}
 		for path := range e.probes {
 			e.Probes = append(e.Probes, path)

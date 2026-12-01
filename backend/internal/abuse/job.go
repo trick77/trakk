@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
@@ -36,6 +37,11 @@ type Job struct {
 	Report    alert.Reporter
 
 	selfAt time.Time // the last Self refresh, zero before the first
+	// mu serializes the abuser rows' read-modify-write: a fetch's served clocks and a pass's merge each rewrite rows
+	// whole, so one between the other's read and write would undo it.
+	mu sync.Mutex
+	// merging is called between a pass's read of the rows and its write (tests).
+	merging func()
 }
 
 func (j *Job) now() time.Time {
@@ -70,11 +76,35 @@ func (j *Job) Run(ctx context.Context) {
 	}
 }
 
-// Never is the never-list as of now: the stored own addresses, the manual ranges, the bot list's ranges.
-func (j *Job) Never(ctx context.Context) (*Never, error) {
+// Never is the never-list as of now: the stored own addresses, the list's recent fetchers, the manual ranges, the
+// bot list's ranges.
+func (j *Job) Never(ctx context.Context) (*Never, error) { return j.never(ctx, j.now()) }
+
+// never is Never at now. A fetcher counts from its first fetch, not from the next daily refresh; with its network:
+// the fetchers are our firewalls' hosts.
+func (j *Job) never(ctx context.Context, now time.Time) (*Never, error) {
 	self, err := j.Store.SelfAddrs(ctx)
 	if err != nil {
 		return nil, err
+	}
+	fetches, err := j.Store.AbuserFetches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var nets *refdata.Networks
+	if j.Ref != nil {
+		nets = j.Ref.Networks()
+	}
+	for _, f := range fetches {
+		a, err := netip.ParseAddr(f.Addr)
+		if err != nil || f.LastAt.Before(now.Add(-selfForget)) {
+			continue
+		}
+		s := store.SelfAddr{Addr: a.Unmap().String(), Source: "fetcher", SeenAt: f.LastAt}
+		if as, p, ok := nets.LookupPrefix(a.Unmap()); ok {
+			s.ASN, s.Prefix = as.ASN, p.String()
+		}
+		self = append(self, s)
 	}
 	o := NeverOptions{Manual: j.Manual, Self: self, AllowDocs: j.AllowDocs}
 	if j.Ref != nil {
@@ -109,7 +139,7 @@ func (j *Job) Pass(ctx context.Context) error {
 	}
 	var found []Finding
 	if complete {
-		never, err := j.Never(ctx)
+		never, err := j.never(ctx, now)
 		if err != nil {
 			return err
 		}
@@ -118,17 +148,8 @@ func (j *Job) Pass(ctx context.Context) error {
 	} else {
 		j.log().Warn("Abusers pass read partial data, nothing new listed")
 	}
-	rows, err := j.Store.Abusers(ctx)
+	rows, put, drop, err := j.merge(ctx, now, found, complete)
 	if err != nil {
-		return err
-	}
-	put, drop := Merge(now, rows, found, complete)
-	if len(put) > 0 || len(drop) > 0 {
-		if err := j.Store.WriteAbusers(ctx, put, drop); err != nil {
-			return err
-		}
-	}
-	if _, err := j.Store.PruneAbusers(ctx, now.Add(-Forget)); err != nil {
 		return err
 	}
 
@@ -161,6 +182,55 @@ func (j *Job) Pass(ctx context.Context) error {
 		j.log().Info("Abusers updated", "listed", listed, "expired", expired, "live", live)
 	}
 	return nil
+}
+
+// merge folds found into the stored rows under the lock and prunes the rows forgotten long ago; rows is what it read.
+func (j *Job) merge(ctx context.Context, now time.Time, found []Finding, complete bool) (rows, put []store.Abuser,
+	drop []string, err error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if rows, err = j.Store.Abusers(ctx); err != nil {
+		return nil, nil, nil, err
+	}
+	if j.merging != nil {
+		j.merging()
+	}
+	put, drop = Merge(now, rows, found, complete)
+	if len(put) > 0 || len(drop) > 0 {
+		if err := j.Store.WriteAbusers(ctx, put, drop); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if _, err := j.Store.PruneAbusers(ctx, now.Add(-Forget)); err != nil {
+		return nil, nil, nil, err
+	}
+	return rows, put, drop, nil
+}
+
+// Serve is one fetch at now: the lines to hand out, the clocks of the rows served the first time started. Empty
+// while no public own address is known.
+func (j *Job) Serve(ctx context.Context, now time.Time) ([]string, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	never, err := j.never(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	if never.NoSelf() {
+		return nil, nil
+	}
+	rows, err := j.Store.Abusers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	lines, served := Serve(now, rows, never.Blocks)
+	if len(served) > 0 {
+		// Their TTL clocks start with this fetch.
+		if err := j.Store.WriteAbusers(ctx, served, nil); err != nil {
+			return nil, err
+		}
+	}
+	return lines, nil
 }
 
 // annotate fills each key's network kind and announced prefix from the AS data, and its network when the key has
