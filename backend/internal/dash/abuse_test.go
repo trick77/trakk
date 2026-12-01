@@ -1,0 +1,142 @@
+package dash
+
+import (
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/trick77/trakk/backend/internal/abuse"
+	"github.com/trick77/trakk/backend/internal/plancheck"
+	"github.com/trick77/trakk/backend/internal/store"
+)
+
+// abuseEvent is one server request of key at ts.
+func abuseEvent(ts int64, key, ua, path string, status, cls int, asn int64) store.Event {
+	return store.Event{TS: ts, Source: "server", Kind: "request", Name: "document", IP: strings.TrimSuffix(key, "/64"),
+		IPKey: key, UA: ua, Path: path, Template: "GET " + path, Method: "GET", Status: status, ASN: asn, Cls: cls,
+		Props: "{}"}
+}
+
+// A scraper (unknown requests on two sites, its busiest day counted), a prober (server 404s on probe targets, a
+// browser's user agent, pending), a person, and a key a known bot used before it went pending: each key's evidence,
+// merged across the sites, a day per statement on the site's indexes.
+func TestAbuseKeys(t *testing.T) {
+	r, insert := exactRig(t)
+	ctx := t.Context()
+	plain, _ := r.s.Sites.Lookup(plainSite)
+	const browser = "Mozilla/5.0 (Macintosh) Chrome/142 Safari/537.36"
+
+	var evs []store.Event
+	// 400 unknown requests a 5 s apart on the 20th, 100 on the 18th, and 50 on the other site on the 20th.
+	for i := range 400 {
+		evs = append(evs, abuseEvent(at("2026-11-20T10:00:00Z")+int64(i)*5000, "203.0.113.5", "curl/8", "/p",
+			200, store.ClsUnknown, 64500))
+	}
+	for i := range 100 {
+		evs = append(evs, abuseEvent(at("2026-11-18T10:00:00Z")+int64(i)*5000, "203.0.113.5", "curl/8", "/p",
+			200, store.ClsUnknown, 64500))
+	}
+	for _, path := range []string{"/.env", "/.env?x=1", "/wp-login.php", "/missing"} {
+		evs = append(evs, abuseEvent(at("2026-11-21T03:00:00Z"), "198.51.100.7", browser, path, 404,
+			store.ClsPending, 64501))
+	}
+	evs = append(evs, abuseEvent(at("2026-11-21T04:00:00Z"), "198.51.100.7", browser, "/a", 200, store.ClsPending,
+		64501))
+	evs = append(evs, pageLoad(at("2026-11-21T10:00:00Z"), "h", "192.0.2.1", "CH", browser, 64502)...)
+	evs = append(evs,
+		abuseEvent(at("2026-11-21T10:00:00Z"), "192.0.2.9", "Googlebot/2.1", "/", 200, store.ClsBot, 15169),
+		abuseEvent(at("2026-11-21T11:00:00Z"), "192.0.2.9", "Googlebot/2.1", "/", 200, store.ClsPending, 15169),
+		abuseEvent(at("2026-11-21T11:00:00Z"), "2001:db8:1:2::/64", "curl/8", "/", 200, store.ClsUnknown, 0),
+		// Before the window: not read.
+		abuseEvent(at("2026-11-14T11:00:00Z"), "203.0.113.5", "curl/8", "/p", 200, store.ClsUnknown, 64500))
+	insert(evs...)
+	var other []store.Event
+	for i := range 50 {
+		other = append(other, abuseEvent(at("2026-11-20T12:00:00Z")+int64(i)*1000, "203.0.113.5", "curl/8", "/q",
+			200, store.ClsUnknown, 64500))
+	}
+	for i := range other {
+		other[i].SiteID = plain.ID
+	}
+	if err := r.s.DB.InsertEvents(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+
+	from, to := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), r.end
+	var mu sync.Mutex
+	seen := map[string][][]any{}
+	traceSQL = func(q string, args []any) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen[q] = append(seen[q], append([]any(nil), args...))
+	}
+	t.Cleanup(func() { traceSQL = nil })
+	keys, complete, err := r.s.AbuseKeys(ctx, from, to)
+	traceSQL = nil
+	if err != nil || !complete {
+		t.Fatalf("complete %v, %v", complete, err)
+	}
+	by := map[string]abuse.Key{}
+	for _, k := range keys {
+		by[k.Prefix.String()] = k
+	}
+	if len(keys) != 5 {
+		t.Errorf("%d keys: %+v", len(keys), keys)
+	}
+	if k := by["203.0.113.5/32"]; k.Requests != 550 || k.Unknown != 550 || k.PeakDay != 400 ||
+		k.PeakMS != 399*5000 || k.Protects || k.ASN != 64500 || len(k.Probes) != 0 {
+		t.Errorf("scraper %+v", k)
+	}
+	if k := by["198.51.100.7/32"]; k.Requests != 5 || k.Unknown != 0 || k.Protects || k.ASN != 64501 ||
+		!slices.Equal(k.Probes, []string{"/.env", "/wp-login.php"}) {
+		t.Errorf("prober %+v", k)
+	}
+	if k := by["192.0.2.1/32"]; k.Requests != 1 || k.Unknown != 0 || !k.Protects {
+		t.Errorf("human %+v", k)
+	}
+	if k := by["192.0.2.9/32"]; k.Requests != 2 || k.Unknown != 0 || !k.Protects {
+		t.Errorf("bot gone pending %+v", k)
+	}
+	if k := by["2001:db8:1:2::/64"]; k.Prefix != netip.MustParsePrefix("2001:db8:1:2::/64") || k.Requests != 1 ||
+		k.Unknown != 1 || k.Protects {
+		t.Errorf("v6 %+v", k)
+	}
+
+	own := 0
+	for q, calls := range seen {
+		// The probes' and the known classes' statements; the actors' are the visitors table's.
+		if !strings.Contains(q, "status IN (401, 403, 404)") && !strings.Contains(q, "cls IN (2, 3, 5)") {
+			continue
+		}
+		own++
+		for _, args := range calls {
+			plan, err := plancheck.Explain(ctx, r.s.DB.DB, q, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := plancheck.Problem(q, plan); p != "" {
+				t.Errorf("%s: %s", p, strings.Join(strings.Fields(q), " "))
+			}
+			if lo, hi := args[1].(int64), args[2].(int64); hi-lo > dayMS {
+				t.Errorf("a statement over %d ms: %s", hi-lo, strings.Join(strings.Fields(q), " "))
+			}
+		}
+	}
+	if own != 2 {
+		t.Errorf("%d own statements", own)
+	}
+
+	// The size cap took a day's per-address rows: a person there is no longer seen.
+	if err := r.s.DB.BeginAggDay(ctx, plain.ID, at("2026-11-19T00:00:00Z")/dayMS); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.DB.DB.Exec(`UPDATE agg_day SET addrs_cut = 1 WHERE site_id = ?`, plain.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, complete, err := r.s.AbuseKeys(ctx, from, to); err != nil || complete {
+		t.Errorf("addrs cut: complete %v, %v", complete, err)
+	}
+}

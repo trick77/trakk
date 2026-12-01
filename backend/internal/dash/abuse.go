@@ -1,0 +1,211 @@
+package dash
+
+import (
+	"context"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/trick77/trakk/backend/internal/abuse"
+	"github.com/trick77/trakk/backend/internal/store"
+)
+
+// maxKeyProbes caps the distinct probe paths kept per key: the evidence shows a few, the rule needs two; a scanner
+// walking thousands of /.git/ paths must not hold them all in memory.
+const maxKeyProbes = 64
+
+// abuseKey is one key's evidence being gathered: its probe paths as a set.
+type abuseKey struct {
+	abuse.Key
+	probes map[string]bool
+}
+
+// AbuseKeys reads every configured site's address keys over [from, to), a UTC day per statement, and merges each key
+// across the sites: its requests, the unknown automated ones (a day counts only when every request of the key that
+// day is unknown, as the block candidates' suspect test), its busiest unknown day and that day's active time, the
+// probe paths it got a 401, 403 or 404 on, and whether a human, a known bot, a monitor or an API client was seen on
+// it. complete is false when part of the range read as nothing: a day not read, a day whose per-address rows the
+// size cap cut, a day whose raw (the probes) retention deleted.
+func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abuse.Key, complete bool, err error) {
+	complete = true
+	if !to.After(from) {
+		return nil, complete, nil
+	}
+	merged := map[netip.Prefix]*abuseKey{}
+	for _, site := range s.Sites.All() {
+		q := &query{site: site, rng: "7d", loc: time.UTC, tz: "UTC", aud: "all", cmp: "off",
+			p: period{Now: to, Bounds: []time.Time{from, to}, win: window{From: from, Closed: to, End: to}}}
+		days, err := store.AggDaysIn(ctx, s.DB.DB, site.ID, ms(from)/dayMS, (ms(to)-1)/dayMS)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, d := range days {
+			// The size cap took the day's per-address rows; a raw-gone day has no probes left to read.
+			if d.AddrsCut || !d.Raw {
+				complete = false
+			}
+		}
+		perSite := map[netip.Prefix]*abuseKey{}
+		of := func(k string) *abuseKey {
+			p, ok := keyPrefix(k)
+			if !ok {
+				return nil
+			}
+			e := perSite[p]
+			if e == nil {
+				e = &abuseKey{Key: abuse.Key{Prefix: p}}
+				perSite[p] = e
+			}
+			return e
+		}
+		for _, pc := range pieces(from, to) {
+			actors, unread, err := s.actorsRead(ctx, q, pc[0], pc[1], true)
+			if err != nil {
+				return nil, false, err
+			}
+			if unread > 0 {
+				complete = false
+			}
+			protected, err := s.protectedKeys(ctx, site.ID, pc[0], pc[1])
+			if err != nil {
+				return nil, false, err
+			}
+			for k, a := range actors {
+				e := of(k)
+				if e == nil {
+					continue
+				}
+				e.Requests += a.requests
+				if a.cls == store.ClsUnknown && !a.other && !a.human {
+					e.Unknown += a.requests
+					if a.requests > e.PeakDay {
+						e.PeakDay, e.PeakMS = a.requests, a.activeMS
+					}
+				}
+				e.Protects = e.Protects || a.human || protected[k] || (a.other && protects(a.cls))
+				if a.asn != 0 {
+					e.ASN = a.asn
+				}
+			}
+			if err := s.probesIn(ctx, site.ID, pc[0], pc[1], func(k, path string) {
+				if e := of(k); e != nil {
+					if e.probes == nil {
+						e.probes = map[string]bool{}
+					}
+					if len(e.probes) < maxKeyProbes {
+						e.probes[path] = true
+					}
+				}
+			}); err != nil {
+				return nil, false, err
+			}
+		}
+		for p, e := range perSite {
+			m := merged[p]
+			if m == nil {
+				merged[p] = e
+				continue
+			}
+			m.Requests += e.Requests
+			m.Unknown += e.Unknown
+			if e.PeakDay > m.PeakDay {
+				m.PeakDay, m.PeakMS = e.PeakDay, e.PeakMS
+			}
+			m.Protects = m.Protects || e.Protects
+			if m.ASN == 0 {
+				m.ASN = e.ASN
+			}
+			for path := range e.probes {
+				if m.probes == nil {
+					m.probes = map[string]bool{}
+				}
+				if len(m.probes) < maxKeyProbes {
+					m.probes[path] = true
+				}
+			}
+		}
+	}
+	keys = make([]abuse.Key, 0, len(merged))
+	for _, e := range merged {
+		if e.Requests == 0 && len(e.probes) == 0 {
+			continue
+		}
+		for path := range e.probes {
+			e.Probes = append(e.Probes, path)
+		}
+		slices.Sort(e.Probes)
+		keys = append(keys, e.Key)
+	}
+	slices.SortFunc(keys, func(a, b abuse.Key) int { return a.Prefix.Addr().Compare(b.Prefix.Addr()) })
+	return keys, complete, nil
+}
+
+// protects says whether a class rules its key out of the list: a person's, a known bot's, a monitor's, an API
+// client's. Pending is not one: it is only a class not given yet.
+func protects(cls int) bool {
+	return cls == store.ClsHuman || cls == store.ClsBot || cls == store.ClsMonitor || cls == store.ClsAPI
+}
+
+// keyPrefix is an address key's prefix: an IPv4 address as its /32, "<v6>/64" (or a bare IPv6 address) as its /64.
+func keyPrefix(key string) (netip.Prefix, bool) {
+	if key == "" {
+		return netip.Prefix{}, false
+	}
+	a, err := netip.ParseAddr(strings.TrimSuffix(key, "/64"))
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return netip.PrefixFrom(a, 32), true
+	}
+	return netip.PrefixFrom(a, 64).Masked(), true
+}
+
+// protectedKeys is the address keys with a known bot's, a monitor's or an API client's event in [from, to), one
+// piece, raw: an actor carries only its latest class, and a pending one hides an earlier known class.
+func (s *Server) protectedKeys(ctx context.Context, site int64, from, to time.Time) (map[string]bool, error) {
+	rows, err := s.query(ctx, `SELECT ip_key FROM event WHERE site_id = ? AND ts >= ? AND ts < ? AND cls IN (`+
+		strconv.Itoa(store.ClsBot)+`, `+strconv.Itoa(store.ClsMonitor)+`, `+strconv.Itoa(store.ClsAPI)+`)
+		GROUP BY ip_key`, site, ms(from), ms(to))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]bool{}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out[k] = true
+	}
+	return out, rows.Err()
+}
+
+// probesIn hands fn each address key's probe paths (abuse.ProbePath, query cut off) that the server answered 401,
+// 403 or 404 in [from, to), one piece, raw.
+func (s *Server) probesIn(ctx context.Context, site int64, from, to time.Time, fn func(key, path string)) error {
+	rows, err := s.query(ctx, `SELECT ip_key, path FROM event WHERE site_id = ? AND ts >= ? AND ts < ?
+		AND source = 'server' AND status IN (401, 403, 404)`, site, ms(from), ms(to))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var k, path string
+		if err := rows.Scan(&k, &path); err != nil {
+			return err
+		}
+		if !abuse.ProbePath(path) {
+			continue
+		}
+		if i := strings.IndexAny(path, "?#"); i >= 0 {
+			path = path[:i]
+		}
+		fn(k, path)
+	}
+	return rows.Err()
+}

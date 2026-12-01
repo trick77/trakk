@@ -108,6 +108,11 @@ func TestLoadConfig_Faults(t *testing.T) {
 		"long token":  {"BACKEND_ADMIN_TOKEN": strings.Repeat("t", MaxAdminTokenBytes+1)},
 		"hops":        {"BACKEND_TRUSTED_HOPS": "-1"},
 		"many hops":   {"BACKEND_TRUSTED_HOPS": "9"},
+		"key short":   {"BACKEND_ABUSERS_KEY_SHA256": strings.Repeat("a", 63)},
+		"key upper":   {"BACKEND_ABUSERS_KEY_SHA256": strings.Repeat("A", 64)},
+		"key not hex": {"BACKEND_ABUSERS_KEY_SHA256": strings.Repeat("g", 64)},
+		"never bad":   {"BACKEND_ABUSERS_NEVER": "192.0.2.0/24, example.com"},
+		"enforce":     {"BACKEND_ABUSERS_ENFORCE": "maybe"},
 	} {
 		if _, err := LoadConfig(lookup(vars)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -124,6 +129,33 @@ func TestLoadConfig_Faults(t *testing.T) {
 	}
 	if cfg, err := LoadConfig(lookup(map[string]string{"BACKEND_AUTH_DISABLED": "true"})); err != nil || !cfg.AuthDisabled {
 		t.Errorf("local auth off: %v", err)
+	}
+}
+
+// The abusers list: shadow mode and the address lookup by default; the never ranges as prefixes, a bare address as
+// its host prefix.
+func TestLoadConfig_Abusers(t *testing.T) {
+	cfg, err := LoadConfig(lookup(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AbusersKeySHA256 != "" || cfg.AbusersEnforce || !cfg.AbusersSelfLookup || len(cfg.AbusersNever) != 0 {
+		t.Errorf("defaults %+v", cfg)
+	}
+	key := strings.Repeat("0123456789abcdef", 4)
+	cfg, err = LoadConfig(lookup(map[string]string{"BACKEND_ABUSERS_KEY_SHA256": key,
+		"BACKEND_ABUSERS_ENFORCE": "true", "BACKEND_ABUSERS_SELF_LOOKUP": "false",
+		"BACKEND_ABUSERS_NEVER": "192.0.2.0/24, 198.51.100.7, 2001:db8::1, 2001:db8:1::/48, 203.0.113.9/24"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var never []string
+	for _, p := range cfg.AbusersNever {
+		never = append(never, p.String())
+	}
+	if cfg.AbusersKeySHA256 != key || !cfg.AbusersEnforce || cfg.AbusersSelfLookup ||
+		strings.Join(never, " ") != "192.0.2.0/24 198.51.100.7/32 2001:db8::1/128 2001:db8:1::/48 203.0.113.0/24" {
+		t.Errorf("cfg %+v, never %v", cfg, never)
 	}
 }
 

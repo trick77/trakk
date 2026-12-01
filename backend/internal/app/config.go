@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,18 @@ type Config struct {
 	LLMModel string
 	// LLMDailyCalls and LLMDailyTokens are each site's daily model budget.
 	LLMDailyCalls, LLMDailyTokens int
+
+	// AbusersKeySHA256 is the SHA-256 (64 lowercase hex) of the key the abusers list's fetcher sends; empty serves
+	// the list to nobody.
+	AbusersKeySHA256 string
+	// AbusersEnforce hands the list out; false (shadow mode) keeps deciding and serves it empty.
+	AbusersEnforce bool
+	// AbusersNever are ranges never listed, beside the own addresses and the known bots' ranges; a bare address is
+	// its /32 or /128.
+	AbusersNever []netip.Prefix
+	// AbusersSelfLookup asks the public-address services for this host's addresses once a day; off: interfaces,
+	// DNS and the list's fetchers only.
+	AbusersSelfLookup bool
 }
 
 // LoadConfig reads the configuration through lookup, every fault at once.
@@ -99,6 +112,26 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		LLMModel:         r.String("BACKEND_LLM_MODEL", "mimo-v2.6-flash"),
 		LLMDailyCalls:    r.Int("BACKEND_LLM_DAILY_CALLS", 200),
 		LLMDailyTokens:   r.Int("BACKEND_LLM_DAILY_TOKENS", 400_000),
+
+		AbusersKeySHA256:  r.String("BACKEND_ABUSERS_KEY_SHA256", ""),
+		AbusersEnforce:    r.Bool("BACKEND_ABUSERS_ENFORCE", false),
+		AbusersSelfLookup: r.Bool("BACKEND_ABUSERS_SELF_LOOKUP", true),
+	}
+	if k := cfg.AbusersKeySHA256; k != "" && !sha256Hex(k) {
+		r.Fail("BACKEND_ABUSERS_KEY_SHA256 must be 64 lowercase hex characters (sha256sum of the key)")
+	}
+	for _, v := range r.List("BACKEND_ABUSERS_NEVER", nil) {
+		p, err := netip.ParsePrefix(v)
+		if err != nil {
+			a, aerr := netip.ParseAddr(v)
+			if aerr != nil {
+				r.Fail("BACKEND_ABUSERS_NEVER: %q is no prefix or address", v)
+				continue
+			}
+			a = a.Unmap()
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		cfg.AbusersNever = append(cfg.AbusersNever, p.Masked())
 	}
 	if cfg.SitesFile == "" {
 		cfg.SitesFile, cfg.sitesDefault = filepath.Join(cfg.ConfDir, SitesFileName), true
@@ -198,6 +231,19 @@ const (
 	MinAdminTokenBytes = 32
 	MaxAdminTokenBytes = 2 << 10
 )
+
+// sha256Hex is true for 64 lowercase hex characters.
+func sha256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
 
 // TokenConfigured reports whether token sign-in is on.
 func (c Config) TokenConfigured() bool { return c.AdminToken != "" }
