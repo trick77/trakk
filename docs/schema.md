@@ -233,6 +233,7 @@ Go types:
 | `channels` | TEXT | no | `'[]'` |  |
 | `delivered` | TEXT | no | `'[]'` |  |
 | `failed` | TEXT | no | `'[]'` |  |
+| `heard` | TEXT | no | `'[]'` |  |
 
 Indexes:
 
@@ -654,6 +655,7 @@ erDiagram
         TEXT channels
         TEXT delivered
         TEXT failed
+        TEXT heard
     }
     alert_channel {
         TEXT name PK

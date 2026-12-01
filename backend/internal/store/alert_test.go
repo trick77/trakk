@@ -9,13 +9,29 @@ import (
 	"github.com/trick77/trakk/backend/internal/plancheck"
 )
 
+// A row from before the heard column (its default) reads back with none heard.
+func TestAlertHeardDefault(t *testing.T) {
+	st := open(t)
+	ctx := t.Context()
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO alert (site_id, rule, kind, key, state, severity, text, first_at,
+		last_at, told) VALUES (1, 'jobs', 'job.failed', 'agg', 'open', 'normal', 'The aggregate build failed', 1000, 1000,
+		'open')`); err != nil {
+		t.Fatal(err)
+	}
+	a, ok, err := st.LastAlert(ctx, "jobs", 1, "agg")
+	if err != nil || !ok || a.Heard == nil || len(a.Heard) != 0 || a.Told != "open" {
+		t.Fatalf("row %+v %v %v", a, ok, err)
+	}
+}
+
 func TestAlertRows(t *testing.T) {
 	st := open(t)
 	ctx := t.Context()
 	fig := 42.0
 	a := Alert{SiteID: 1, Rule: "new-errors", Kind: "error.new", Key: "TypeError: x", State: AlertOnce, Severity: "high",
 		Figure: &fig, Unit: "times", Text: "New error", Panel: "errors", Filter: map[string]string{"k": "v"},
-		FirstAt: 1000, LastAt: 1000, Due: "open", DueAt: new(int64(1000)), Channels: []string{"ops"}}
+		FirstAt: 1000, LastAt: 1000, Due: "open", DueAt: new(int64(1000)), Channels: []string{"ops"},
+		Heard: []string{"ops"}}
 	if err := st.InsertAlert(ctx, &a); err != nil || a.ID == 0 {
 		t.Fatal(a.ID, err)
 	}
@@ -34,10 +50,14 @@ func TestAlertRows(t *testing.T) {
 	}
 	got := in[0]
 	if *got.Figure != 42 || got.Filter["k"] != "v" || !slices.Equal(got.Channels, []string{"ops"}) || len(got.Delivered) != 0 ||
-		got.LeftAt != nil || *got.DueAt != 1000 {
+		got.LeftAt != nil || *got.DueAt != 1000 || !slices.Equal(got.Heard, []string{"ops"}) {
 		t.Errorf("row %+v", got)
 	}
-	got.LeftAt, got.Delivered = new(int64(2000)), []string{"ops"}
+	// A nil heard is written as an empty list and reads back as one.
+	if other := in[1]; other.Heard == nil || len(other.Heard) != 0 {
+		t.Errorf("heard of a row without %+v", other.Heard)
+	}
+	got.LeftAt, got.Delivered, got.Heard = new(int64(2000)), []string{"ops"}, []string{"ops", "mail"}
 	if err := st.UpdateAlert(ctx, &got); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +65,8 @@ func TestAlertRows(t *testing.T) {
 		t.Errorf("after leaving %+v", in)
 	}
 	last, ok, err := st.LastAlert(ctx, "new-errors", 1, "TypeError: x")
-	if err != nil || !ok || *last.LeftAt != 2000 || !slices.Equal(last.Delivered, []string{"ops"}) {
+	if err != nil || !ok || *last.LeftAt != 2000 || !slices.Equal(last.Delivered, []string{"ops"}) ||
+		!slices.Equal(last.Heard, []string{"ops", "mail"}) {
 		t.Errorf("last %+v %v %v", last, ok, err)
 	}
 	if _, ok, _ := st.LastAlert(ctx, "new-errors", 2, "TypeError: x"); ok {
