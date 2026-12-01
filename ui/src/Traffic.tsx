@@ -335,10 +335,8 @@ const CLASS_OF_SUB: Record<string, ClassKey> = {
 };
 
 // The known bots and uptime probes by the bot list's name. What a row says
-// beyond the name is the list's today: its service and purpose, the purpose
-// "other" left out (it says nothing).
-const muted = (r: ListRow) =>
-  joinSep([r.service, r.category !== "other" && r.category]);
+// beyond the name is the list's today: its service and purpose.
+const muted = (r: ListRow) => joinSep([r.service, r.category]);
 
 function Services() {
   const { openLog } = useDash();

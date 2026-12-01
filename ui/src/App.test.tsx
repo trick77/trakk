@@ -2345,7 +2345,7 @@ describe("known bots by service", () => {
     const dlg = screen.getByRole("dialog", {
       name: `Known bots by service${SEP}All`,
     });
-    // The purpose "other" says nothing: not shown, no muted line left.
+    // A name without service or purpose: no muted line.
     const mj = (await within(dlg).findByText("MJ12bot")).closest("tr")!;
     expect(mj.cells[0].textContent).toBe("MJ12bot");
     expect(mj.querySelector(".text-muted")).toBeNull();
