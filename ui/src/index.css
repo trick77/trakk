@@ -1239,6 +1239,90 @@ table.t tbody tr.click:focus-within {
   background: var(--color-active);
 }
 
+/* Abusers page: the strike ladder (a pip per step, its days beneath), the
+   listing's used time, an expanded row and the health rows' dots. */
+.ab-ladder {
+  display: inline-flex;
+  gap: 3px;
+  font: 10px var(--font-mono);
+  color: var(--color-faint);
+  white-space: nowrap;
+}
+.ab-ladder > span {
+  display: grid;
+  gap: 4px;
+  width: 24px;
+  text-align: center;
+}
+.ab-ladder i {
+  display: block;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--color-elevated);
+}
+.ab-ladder .done i {
+  background: var(--color-accent-dim);
+}
+.ab-ladder .now {
+  color: var(--color-accent-strong);
+}
+.ab-ladder .now i {
+  background: var(--color-accent-strong);
+}
+.ab-listing {
+  display: grid;
+  gap: 5px;
+  padding-top: 5px;
+}
+.ab-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--color-elevated);
+  overflow: hidden;
+}
+.ab-bar > b {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+}
+.ab-bar.wait {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--color-ochre) 0 4px,
+    transparent 4px 8px
+  );
+  opacity: 0.6;
+}
+.ab-caret {
+  display: inline-block;
+  width: 14px;
+  color: var(--color-faint);
+}
+table.t tr.ab-detail td {
+  background: var(--color-bg);
+}
+.ab-path {
+  font: 12px var(--font-mono);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--color-active);
+  color: var(--color-danger-ink);
+  overflow-wrap: anywhere;
+}
+.ab-health {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+.ab-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+}
+
 .map path {
   stroke: var(--color-panel);
   stroke-width: 0.6;

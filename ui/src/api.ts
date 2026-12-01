@@ -579,7 +579,9 @@ export type Alerts = { alerts: Alert[]; next: string | null };
 // A prefix of the abusers list: its network as it reads today, the rule that
 // listed it and the evidence it stood on. served_at null: not fetched since
 // it was listed, its time starts at the first fetch. never: listed, yet own
-// or protected, so no fetch serves it.
+// or protected, so no fetch serves it. share is the automated part of its
+// requests (0..1); wider is why the next wider level (wider_prefix) was not
+// listed, "" when none is left.
 export type AbuserRow = {
   prefix: string;
   asn: number;
@@ -591,6 +593,10 @@ export type AbuserRow = {
   keys: number;
   children: number;
   probes: string[];
+  share: number;
+  sites: string[];
+  wider: string;
+  wider_prefix: string;
   strikes: number;
   decided_at: string | null;
   served_at: string | null;
@@ -617,13 +623,23 @@ export type SelfAddr = {
   seen_at: string | null;
 };
 
+// The abusers job's last pass: its start (null before the first), whether
+// it read the whole window, its error ("" when none).
+export type AbuserPass = {
+  at: string | null;
+  complete: boolean;
+  error: string;
+};
+
 // The abusers list, the instance's: enabled false is the list off (no key
 // configured, nothing decided); enforce false is shadow mode (what it would
-// hold, served to nobody); no_self: a fetch is served empty.
+// hold, served to nobody); no_self: a fetch is served empty. pass: the job's
+// last pass, absent without a job.
 export type Abusers = {
   enabled: boolean;
   enforce: boolean;
   no_self: boolean;
+  pass?: AbuserPass;
   listed: AbuserRow[];
   expired: AbuserRow[];
   fetches: AbuserFetch[];

@@ -4686,55 +4686,114 @@ describe("abusers page", () => {
     await waitFor(() =>
       expect(window.location.pathname).toBe("/dashboard/abusers"),
     );
-    const listed = await screen.findByRole("region", { name: "Listed" });
-    await within(listed).findByText("198.51.100.23/32");
+    const prefixes = await screen.findByRole("region", { name: "Prefixes" });
+    await within(prefixes).findByText("198.51.100.23/32");
     expect(screen.getByRole("link", { name: "Abusers" })).toHaveAttribute(
       "aria-current",
       "page",
     );
     expect(document.title).toBe(`Trakk${SEP}Abusers`);
     expect(screen.getByRole("heading", { name: "Abusers" })).toBeVisible();
-    expect(
-      screen.getByText(/Shadow mode: nothing is served yet\./),
-    ).toBeVisible();
-    expect(screen.queryByText(/served empty/)).toBeNull();
+    screen.getByText(/Listings run 3, 14, 60, then 180 days/);
     // Host-wide and range-free: no domain, range, audience or comparison.
     expect(screen.queryByRole("combobox", { name: "Domain" })).toBeNull();
     for (const g of ["Range", "Audience", "Compare"])
       expect(screen.queryByRole("group", { name: g })).toBeNull();
     expect(Object.fromEntries(lastCall("/api/dash/abusers"))).toEqual({});
-    within(listed).getByText("2001:db8:4f2a::/48");
+
+    // Health: shadow mode, the last fetch, own networks, the last pass.
+    const health = screen.getByRole("region", { name: "Health" });
+    within(health).getByText("Shadow mode: nothing is served");
+    within(health).getByText("BACKEND_ABUSERS_ENFORCE=true");
+    within(health).getByText("Fetched 3 h ago");
+    within(health).getByText("192.0.2.10");
+    within(health).getByText(/2'016 fetches|2,016 fetches|2016 fetches/);
+    within(health).getByText("Own networks known");
+    within(health).getByText(/AS64496 never listed/);
+    within(health).getByText("Last pass complete");
+    within(health).getByText("12 min ago");
+
+    // Listed by default; the never-listed row says why.
+    within(prefixes).getByText("2001:db8:4f2a::/48");
+    within(prefixes).getByText("never listed (own or protected network)");
+    within(prefixes).getByText(/^starts at the first fetch · 1 day$/);
+    within(prefixes).getByText(/^6 of 14 days/);
+    expect(within(prefixes).queryByText("203.0.113.0/24")).toBeNull();
     // The backend's name holds the AS number: beneath it the kind alone.
-    const net = within(listed)
+    const net = within(prefixes)
       .getByText("AS64500 Example Hosting")
       .closest("td");
     expect(net?.textContent).toBe("AS64500 Example HostingHosting");
-    within(listed).getByText("/.env, /wp-login.php");
-    within(listed).getByText("starts at first fetch");
-    const expired = screen.getByRole("region", { name: "Expired" });
-    within(expired).getByText("203.0.113.0/24");
-    const fetchers = screen.getByRole("region", { name: "Fetchers" });
-    within(fetchers).getByText("192.0.2.10");
-    const own = screen.getByRole("region", { name: "Own addresses" });
-    within(own).getByText("2001:db8::1");
-    within(own).getByText("192.0.2.1");
-    // No kind known: no line beneath the name.
-    expect(
-      within(own).getAllByText("AS64496 Example Transit")[0].closest("td")
-        ?.textContent,
-    ).toBe("AS64496 Example Transit");
+
+    // The filters switch rows.
+    const show = within(prefixes).getByRole("group", { name: "Show" });
+    fireEvent.click(within(show).getByRole("button", { name: "Expired 1" }));
+    within(prefixes).getByText("203.0.113.0/24");
+    expect(within(prefixes).queryByText("198.51.100.23/32")).toBeNull();
+    within(prefixes).getByText(/^ended /);
+    fireEvent.click(within(show).getByRole("button", { name: "Probers" }));
+    within(prefixes).getByText("198.51.100.23/32");
+    expect(within(prefixes).queryByText("2001:db8:4f2a::/48")).toBeNull();
+    fireEvent.click(within(show).getByRole("button", { name: "Scrapers" }));
+    within(prefixes).getByText("2001:db8:4f2a::/48");
+    expect(within(prefixes).queryByText("198.51.100.23/32")).toBeNull();
+    fireEvent.click(within(show).getByRole("button", { name: "Listed 3" }));
+
+    // A row opens into its probes, its width and its sites.
+    const prober = within(prefixes).getByRole("button", {
+      name: "198.51.100.23/32",
+    });
+    expect(prober).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(prober);
+    expect(prober).toHaveAttribute("aria-expanded", "true");
+    const detail = document.getElementById(
+      prober.getAttribute("aria-controls") ?? "",
+    );
+    expect(detail).not.toBeNull();
+    within(detail!).getByText("Probed paths");
+    within(detail!).getByText("/.git/config");
+    within(detail!).getByText(/^Listed as a single address/);
+    within(detail!).getByText(
+      "Not 198.51.100.0/24: too few suspects inside it.",
+    );
+    within(detail!).getByText(/^api\.example\.com · lens\.example\.com$/);
+    const scraper = within(prefixes).getByRole("button", {
+      name: "2001:db8:4f2a::/48",
+    });
+    fireEvent.click(scraper);
+    const wide = document.getElementById(
+      scraper.getAttribute("aria-controls") ?? "",
+    );
+    within(wide!).getByText("Not 2001:db8:4f00::/40: a person was seen there.");
+    within(wide!).getByText(/37 suspect \/64s, 99\.6 % automated/);
+    within(wide!).getByText("Keys");
+    fireEvent.click(prober);
+    expect(document.getElementById(detail!.id)).toBeNull();
+
+    // Who fetches it, and who is never listed.
+    const who = screen.getByRole("region", {
+      name: "Who fetches it, and who is never listed",
+    });
+    within(who).getByText("Fetcher");
+    within(who).getByText(/^This host · DNS$/);
+    within(who).getByText(/^This host · interface$/);
+    within(who).getByText("2001:db8::1");
+    for (const r of ["Listed", "Expired", "Fetchers", "Own addresses"])
+      expect(screen.queryByRole("region", { name: r })).toBeNull();
     expect(document.body.textContent).not.toMatch(/blacklist|block/i);
   });
 
   it("says the list is off and how to turn it on without a key", async () => {
     start("/dashboard/abusers", { abusersOff: true });
     await screen.findByText(/The abusers list is off/);
-    const listed = screen.getByRole("region", { name: "Listed" });
-    within(listed).getByText(/The abusers list is off/);
-    within(listed).getByText("BACKEND_ABUSERS_KEY_SHA256");
+    const off = screen.getByRole("region", { name: "Abusers list" });
+    within(off).getByText("BACKEND_ABUSERS_KEY_SHA256");
     expect(screen.queryByText(/Shadow mode/)).toBeNull();
-    expect(screen.queryByText(/served empty/)).toBeNull();
-    for (const r of ["Expired", "Fetchers", "Own addresses"])
+    for (const r of [
+      "Health",
+      "Prefixes",
+      "Who fetches it, and who is never listed",
+    ])
       expect(screen.queryByRole("region", { name: r })).toBeNull();
   });
 });
