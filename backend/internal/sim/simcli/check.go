@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"sync"
 	"time"
 
+	"github.com/trick77/trakk/backend/internal/abuse"
 	"github.com/trick77/trakk/backend/internal/agg"
 	"github.com/trick77/trakk/backend/internal/dash"
 	"github.com/trick77/trakk/backend/internal/ingest"
@@ -104,15 +106,25 @@ func rawOnly(e sim.Expectation) bool {
 var buildMu sync.Mutex
 
 // buildAggregates builds every day of the world's history up to its anchor's (the history ends there), as the job
-// would have once each day was due, and runs the watch's pass at the anchor: the days still open judged again, a
-// day the backfill left unmerged merged.
+// would have once each day was due, runs the watch's pass at the anchor (the days still open judged again, a day the
+// backfill left unmerged merged) and the abusers job's pass over the week before it, the documentation ranges the
+// world lives in counted as public.
 func buildAggregates(ctx context.Context, st *store.Store, w *sim.World) error {
 	buildMu.Lock()
 	defer buildMu.Unlock()
 	if _, err := agg.BuildThrough(ctx, st, w.Anchor, agg.TopK); err != nil {
 		return err
 	}
-	return watch.Pass(ctx, st, w.Anchor)
+	if err := watch.Pass(ctx, st, w.Anchor); err != nil {
+		return err
+	}
+	d, err := newDashboard(ctx, st, w, w.Anchor.Add(time.Minute), dash.SourceAuto)
+	if err != nil {
+		return err
+	}
+	job := &abuse.Job{Store: st, Read: d.srv, Ref: w.Ref.Data, AllowDocs: true,
+		Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return w.Anchor }}
+	return job.Pass(ctx)
 }
 
 // Check builds the aggregates, asks the dashboard for every expectation of the world's scenarios from raw events and
