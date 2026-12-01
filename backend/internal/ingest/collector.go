@@ -623,10 +623,11 @@ func (c *Collector) HandleFeed(w http.ResponseWriter, r *http.Request) {
 		apix.Error(w, status, msg)
 	}
 	limitKey := strconv.FormatInt(site.ID, 10)
-	// A key without a token left is refused before its body is read or parsed.
-	if !c.Feed.Permitted(limitKey) {
+	// One token on arrival, before the body is read or parsed: a malformed, oversized or slow body is not free, and a
+	// key without a token left is refused unread.
+	if ok, wait := c.Feed.Take(limitKey, 1, 0); !ok {
 		c.count(site.ID, func(s *store.IngestStat) { s.RateLimited++ })
-		apix.TooMany(w, c.Feed.RetryAfter(limitKey))
+		apix.TooMany(w, wait)
 		return
 	}
 	body, status := readBody(w, r, MaxFeedBody, c.bodyTimeout(feedBodyTimeout))
@@ -660,13 +661,12 @@ func (c *Collector) HandleFeed(w http.ResponseWriter, r *http.Request) {
 	// clients' (a crafted method or user agent would otherwise blind the feed). Each event is decoded on its own;
 	// unusable ones (a wrong JSON type included) are dropped and counted as rejected, the rest is taken.
 	evs, dropped := c.feedEvents(site, b.Events)
-	// At least one token per batch taken: one with nothing left to take is not free.
-	if ok, wait := c.Feed.Take(limitKey, float64(max(1, len(evs))), 0); !ok {
-		c.count(site.ID, func(s *store.IngestStat) { s.RateLimited += int64(len(evs)) })
-		apix.TooMany(w, wait)
-		return
+	// The rest of the batch's cost, charged without a gate: one token per event it carries, stored or dropped (junk is
+	// not near-free), the arrival's counted as the first. The token at arrival let the batch in; the charge runs the
+	// key into debt, so the next request waits it out.
+	if len(b.Events) > 1 {
+		c.Feed.Charge(limitKey, float64(len(b.Events)-1))
 	}
-	// Counted once the batch is taken: a refused one comes again, its dropped events with it.
 	if dropped > 0 {
 		c.count(site.ID, func(s *store.IngestStat) { s.Rejected += int64(dropped) })
 	}
