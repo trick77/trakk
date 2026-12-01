@@ -72,6 +72,11 @@ func TestMerge(t *testing.T) {
 		return store.Abuser{Prefix: p, ASN: 64500, Rule: rule, Evidence: string(evJSON), Strikes: strikes,
 			DecidedAt: now}
 	}
+	// relisted is a with the expired row it replaced kept in its evidence.
+	relisted := func(a, was store.Abuser) store.Abuser {
+		a.Evidence = joinPrev(a.Evidence, toPrev(was))
+		return a
+	}
 
 	tests := []struct {
 		name     string
@@ -158,7 +163,11 @@ func TestMerge(t *testing.T) {
 			rows:     []store.Abuser{served("198.51.100.7/32", 2, ago(time.Hour))},
 			found:    []Finding{find("198.51.100.7/32", "scraper")},
 			complete: true,
-			put:      []store.Abuser{fresh("198.51.100.7/32", "scraper", 3)},
+			put: []store.Abuser{relisted(fresh("198.51.100.7/32", "scraper", 3), func() store.Abuser {
+				a := served("198.51.100.7/32", 2, ago(time.Hour))
+				a.ExpiredAt = now
+				return a
+			}())},
 		},
 		{
 			name:     "widening over an expired narrower row on old evidence lists nothing",
@@ -171,7 +180,8 @@ func TestMerge(t *testing.T) {
 			rows:     []store.Abuser{expired("198.51.100.7/32", 2, ago(30*day))},
 			found:    []Finding{find("198.51.100.7/32", "prober")},
 			complete: true,
-			put:      []store.Abuser{fresh("198.51.100.7/32", "prober", 3)},
+			put: []store.Abuser{relisted(fresh("198.51.100.7/32", "prober", 3),
+				expired("198.51.100.7/32", 2, ago(30*day)))},
 		},
 		{
 			name:     "a live row found again refreshes evidence and keeps its clock",
@@ -191,24 +201,58 @@ func TestMerge(t *testing.T) {
 			complete: true,
 		},
 		{
-			name: "widening carries the strikes of expired and live narrower rows and drops them",
+			name: "widening carries an expired narrower row's strikes and drops it, running bans stay",
 			rows: []store.Abuser{
 				expired("2001:db8:1:1::/64", 2, ago(day)),
-				served("2001:db8:1:2::/64", 1, now.Add(day)),
+				served("2001:db8:1:2::/64", 4, now.Add(day)),
 				served("2001:db8:2:1::/64", 5, now.Add(day)),
 			},
 			found:    []Finding{find("2001:db8:1::/48", "scraper")},
 			complete: true,
 			put:      []store.Abuser{fresh("2001:db8:1::/48", "scraper", 3)},
-			drop:     []string{"2001:db8:1:1::/64", "2001:db8:1:2::/64"},
+			drop:     []string{"2001:db8:1:1::/64"},
 		},
 		{
-			name:     "widening over a live narrower row at strike 2 stays at strike 2",
-			rows:     []store.Abuser{served("2001:db8:1:2::/64", 2, now.Add(day))},
-			found:    []Finding{find("2001:db8:1::/48", "scraper")},
+			name:     "a wider proposal leaves a running ban inside it as it is",
+			rows:     []store.Abuser{served("198.51.100.7/32", 3, now.Add(50*day))},
+			found:    []Finding{find("198.51.100.0/24", "scraper")},
 			complete: true,
-			put:      []store.Abuser{fresh("2001:db8:1::/48", "scraper", 2)},
-			drop:     []string{"2001:db8:1:2::/64"},
+			put:      []store.Abuser{fresh("198.51.100.0/24", "scraper", 1)},
+		},
+		{
+			name: "a wider proposal not found again leaves the running ban inside it untouched",
+			rows: []store.Abuser{
+				served("198.51.100.7/32", 3, now.Add(50*day)),
+				proposed("198.51.100.0/24", 1),
+			},
+			complete: true,
+			drop:     []string{"198.51.100.0/24"},
+		},
+		{
+			name: "a running wider row drops the running rows it outlasts, their strikes carried",
+			rows: []store.Abuser{
+				served("198.51.100.0/24", 1, now.Add(3*day)),
+				served("198.51.100.7/32", 3, now.Add(day)),
+				served("198.51.100.8/32", 2, now.Add(2*day)),
+			},
+			complete: true,
+			put:      []store.Abuser{served("198.51.100.0/24", 3, now.Add(3*day))},
+			drop:     []string{"198.51.100.7/32", "198.51.100.8/32"},
+		},
+		{
+			name: "a running wider row keeps a running row that outlasts it",
+			rows: []store.Abuser{
+				served("198.51.100.0/24", 1, now.Add(day)),
+				served("198.51.100.7/32", 3, now.Add(50*day)),
+			},
+			complete: true,
+		},
+		{
+			name: "an incomplete pass drops no running row inside a running wider one",
+			rows: []store.Abuser{
+				served("198.51.100.0/24", 1, now.Add(3*day)),
+				served("198.51.100.7/32", 3, now.Add(day)),
+			},
 		},
 		{
 			name:     "a finding inside a live wider row is ignored",
@@ -274,6 +318,62 @@ func TestMerge(t *testing.T) {
 				t.Errorf("drop = %q, want %q", drop, tt.drop)
 			}
 		})
+	}
+}
+
+// A relisting not found again before its first fetch goes back to exactly the expired row it replaced, through the
+// store's round trip of the proposal.
+func TestMergeRevertRestoresRow(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	was := store.Abuser{Prefix: "198.51.100.7/32", ASN: 64501, Rule: "prober", Evidence: `{"requests":9,"keys":1}`,
+		Strikes: 2, DecidedAt: now.Add(-40 * day), ServedAt: now.Add(-39 * day), UntilAt: now.Add(-25 * day),
+		ExpiredAt: now.Add(-25*day + time.Hour)}
+	if err := st.WriteAbusers(ctx, []store.Abuser{was}, nil); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := st.Abusers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := Finding{Prefix: netip.MustParsePrefix("198.51.100.7/32"), ASN: 64500, Rule: "scraper",
+		Evidence: Evidence{Requests: 400, Keys: 1, Children: 1, Level: "addr"}, LastSeen: now.Add(-time.Hour)}
+	put, drop := Merge(now, stored, []Finding{f}, true)
+	if len(put) != 1 || put[0].Strikes != 3 || !put[0].Live() || len(drop) != 0 {
+		t.Fatalf("relisting: put %+v, drop %q", put, drop)
+	}
+	var ev Evidence
+	if err := json.Unmarshal([]byte(put[0].Evidence), &ev); err != nil || ev.Requests != 400 {
+		t.Errorf("relisting's evidence %q: %v", put[0].Evidence, err)
+	}
+	if err := st.WriteAbusers(ctx, put, nil); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = st.Abusers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Found again: the evidence refreshes, the kept row with it.
+	f.Evidence.Requests = 500
+	put, _ = Merge(now.Add(time.Hour), stored, []Finding{f}, true)
+	if err := st.WriteAbusers(ctx, put, nil); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err = st.Abusers(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	put, drop = Merge(now.Add(2*time.Hour), stored, nil, true)
+	if len(drop) != 0 || len(put) != 1 {
+		t.Fatalf("revert: put %+v, drop %q", put, drop)
+	}
+	got := put[0]
+	if got.Prefix != was.Prefix || got.ASN != was.ASN || got.Rule != was.Rule || got.Evidence != was.Evidence ||
+		got.Strikes != was.Strikes || !got.DecidedAt.Equal(was.DecidedAt) || !got.ServedAt.Equal(was.ServedAt) ||
+		!got.UntilAt.Equal(was.UntilAt) || !got.ExpiredAt.Equal(was.ExpiredAt) {
+		t.Errorf("revert:\n got %+v\nwant %+v", got, was)
 	}
 }
 

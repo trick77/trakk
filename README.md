@@ -401,7 +401,8 @@ BLACKLISTS=(
 gets it empty. Own networks are never listed: this host's interface addresses, `PUBLIC_FQDN`'s, the addresses that
 fetched the list (from their first fetch), and once a day what ipv4.o11.net, ipv6.o11.net and icanhazip.com report as this host's public
 addresses (`BACKEND_ABUSERS_SELF_LOOKUP=false` turns those outside lookups off), each with its announced prefix and
-network; one not seen for 30 days is forgotten. While no public own address is known, a fetch gets the list empty. `BACKEND_ABUSERS_NEVER` adds ranges
+network; one not seen for 30 days is forgotten. While no public address of this host is known (from
+its interfaces, `PUBLIC_FQDN` or the outside lookups; a fetcher's address does not count), a fetch gets the list empty. `BACKEND_ABUSERS_NEVER` adds ranges
 never listed (comma-separated CIDRs or addresses); known bots' and private or reserved ranges never are either.
 
 ### Dashboard API

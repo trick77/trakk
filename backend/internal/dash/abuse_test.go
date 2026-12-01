@@ -95,7 +95,8 @@ func TestAbuseKeys(t *testing.T) {
 		!slices.Equal(k.Sites, []string{plainSite, feedSite}) {
 		t.Errorf("scraper %+v", k)
 	}
-	if k := by["198.51.100.7/32"]; k.Requests != 5 || k.Unknown != 0 || k.Protects || k.ASN != 64501 ||
+	// Pending is a class not given yet: its requests count as unknown.
+	if k := by["198.51.100.7/32"]; k.Requests != 5 || k.Unknown != 5 || k.Protects || k.ASN != 64501 ||
 		!slices.Equal(k.Probes, []string{"/.env", "/wp-login.php"}) || !slices.Equal(k.Sites, []string{feedSite}) {
 		t.Errorf("prober %+v", k)
 	}
@@ -134,15 +135,53 @@ func TestAbuseKeys(t *testing.T) {
 		t.Errorf("%d own statements", own)
 	}
 
-	// The size cap took a day's per-address rows: a person there is no longer seen.
-	if err := r.s.DB.BeginAggDay(ctx, plain.ID, at("2026-11-19T00:00:00Z")/dayMS); err != nil {
+	// The size cap took a day's per-address rows, its raw still there: the day is read from raw.
+	if err := r.s.DB.BeginAggDay(ctx, plain.ID, at("2026-11-20T00:00:00Z")/dayMS); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.s.DB.DB.Exec(`UPDATE agg_day SET addrs_cut = 1 WHERE site_id = ?`, plain.ID); err != nil {
 		t.Fatal(err)
 	}
+	keys, complete, err = r.s.AbuseKeys(ctx, from, to)
+	if err != nil || !complete {
+		t.Fatalf("addrs cut, raw there: complete %v, %v", complete, err)
+	}
+	for _, k := range keys {
+		if k.Prefix.String() == "203.0.113.5/32" && (k.Requests != 550 || k.PeakDay != 450 ||
+			!slices.Equal(k.Sites, []string{plainSite, feedSite})) {
+			t.Errorf("addrs cut, raw there: scraper %+v", k)
+		}
+	}
+	// Its raw gone as well: a person there is no longer seen.
+	if _, err := r.s.DB.DB.Exec(`UPDATE agg_day SET raw = 0 WHERE site_id = ?`, plain.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, complete, err := r.s.AbuseKeys(ctx, from, to); err != nil || complete {
-		t.Errorf("addrs cut: complete %v, %v", complete, err)
+		t.Errorf("addrs cut, raw gone: complete %v, %v", complete, err)
+	}
+}
+
+// A scraper whose latest requests are not classed yet stays a suspect: pending counts as unknown, the piece read today
+// included.
+func TestAbuseKeysPendingToday(t *testing.T) {
+	r, insert := exactRig(t)
+	ctx := t.Context()
+	var evs []store.Event
+	for i := range 400 {
+		evs = append(evs, abuseEvent(at("2026-11-21T10:00:00Z")+int64(i)*5000, "203.0.113.5", "curl/8", "/p",
+			200, store.ClsUnknown, 64500))
+	}
+	for i := range 20 {
+		evs = append(evs, abuseEvent(at("2026-11-22T12:00:00Z")+int64(i)*1000, "203.0.113.5", "curl/8", "/p",
+			200, store.ClsPending, 64500))
+	}
+	insert(evs...)
+	keys, complete, err := r.s.AbuseKeys(ctx, time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), r.end)
+	if err != nil || !complete || len(keys) != 1 {
+		t.Fatalf("keys %+v, complete %v, %v", keys, complete, err)
+	}
+	if k := keys[0]; k.Requests != 420 || k.Unknown != 420 || k.PeakDay != 400 || k.Protects {
+		t.Errorf("key %+v", k)
 	}
 }
 

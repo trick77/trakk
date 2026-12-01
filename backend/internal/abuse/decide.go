@@ -231,6 +231,24 @@ type stats struct {
 	probes         []string
 	sites          []string
 	lastSeen       time.Time // the suspect keys' latest request
+	asns           []int64   // the distinct ASNs of the keys inside, sorted, 0 left out
+}
+
+// refused is true when skip refuses level l for the key's ASN or for any ASN of a key inside it: a range sub-allocated
+// to our own network sits inside another network's /24 or /48.
+func (d *decider) refused(l level, asn int64, skip func(p netip.Prefix, asn int64) bool) bool {
+	if skip == nil {
+		return false
+	}
+	if skip(l.p, asn) {
+		return true
+	}
+	for _, a := range d.stats(l).asns {
+		if a != asn && skip(l.p, a) {
+			return true
+		}
+	}
+	return false
 }
 
 type decider struct {
@@ -261,6 +279,9 @@ func (d *decider) stats(l level) *stats {
 	probes, sites := map[string]bool{}, map[string]bool{}
 	for i := range in {
 		k := &in[i]
+		if k.ASN != 0 && !slices.Contains(s.asns, k.ASN) {
+			s.asns = append(s.asns, k.ASN)
+		}
 		s.requests += k.Requests
 		automated += k.automated()
 		protector = protector || k.protector()
@@ -282,6 +303,7 @@ func (d *decider) stats(l level) *stats {
 			sites[site] = true
 		}
 	}
+	slices.Sort(s.asns)
 	s.automated = automated
 	s.keys, s.children = len(in), len(children)
 	for site := range sites {
@@ -335,7 +357,7 @@ func (d *decider) wider(k *Key, ls []level, j int, skip func(p netip.Prefix, asn
 	if s := d.stats(l); !s.pass {
 		return s.fail, l.p
 	}
-	if skip != nil && skip(l.p, k.ASN) {
+	if d.refused(l, k.ASN, skip) {
 		return WiderNever, l.p
 	}
 	// Unreachable: Decide tries the wider level first and would have listed it.
@@ -376,7 +398,7 @@ func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool) []Finding {
 		ls := levels(k)
 		for j := len(ls) - 1; j >= 0; j-- {
 			l := ls[j]
-			if !d.stats(l).pass || (skip != nil && skip(l.p, k.ASN)) {
+			if !d.stats(l).pass || d.refused(l, k.ASN, skip) {
 				continue
 			}
 			if !seen[l.p] {

@@ -1,6 +1,7 @@
 package abuse
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -94,6 +96,41 @@ func TestJobListsAndExpires(t *testing.T) {
 	}
 }
 
+// "Abusers updated" counts as expired only a listing that ran: a proposal going back to expired never did.
+func TestJobCountsServedExpiries(t *testing.T) {
+	ctx := t.Context()
+	st := jobStore(t)
+	now := time.Date(2026, 11, 22, 13, 30, 0, 0, time.UTC)
+	rows := []store.Abuser{
+		{Prefix: "203.0.113.5/32", ASN: 64500, Rule: "scraper", Evidence: "{}", Strikes: 1,
+			DecidedAt: now.Add(-4 * day), ServedAt: now.Add(-3 * day), UntilAt: now.Add(-time.Minute)},
+		// A relisting from before its replaced row was kept: back to expired at this pass.
+		{Prefix: "203.0.113.6/32", ASN: 64500, Rule: "scraper", Evidence: "{}", Strikes: 2,
+			DecidedAt: now.Add(-time.Hour)},
+	}
+	if err := st.WriteAbusers(ctx, rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	j := &Job{Store: st, Read: &fakeReader{complete: true}, AllowDocs: true, Now: func() time.Time { return now },
+		Log: slog.New(slog.NewTextHandler(&buf, nil))}
+	if err := j.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if out := buf.String(); !strings.Contains(out, "Abusers updated") || !strings.Contains(out, "expired=1 ") {
+		t.Errorf("log %q", out)
+	}
+	got, err := st.Abusers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range got {
+		if a.Live() || !a.ExpiredAt.Equal(now) {
+			t.Errorf("row %+v", a)
+		}
+	}
+}
+
 // A partial read lists nothing new.
 func TestJobPartialAddsNothing(t *testing.T) {
 	ctx := t.Context()
@@ -143,8 +180,8 @@ func TestJobNeverHoldsFetchers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if never.NoSelf() {
-		t.Error("NoSelf with a recent fetcher")
+	if !never.NoSelf() {
+		t.Error("a recent fetcher alone ends NoSelf")
 	}
 	for _, c := range []struct {
 		p    string

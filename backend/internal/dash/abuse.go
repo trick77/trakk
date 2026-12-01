@@ -24,10 +24,11 @@ type abuseKey struct {
 
 // AbuseKeys reads every configured site's address keys over [from, to), a UTC day per statement, and merges each key
 // across the sites: its requests, the unknown automated ones (a day counts only when every request of the key that
-// day is unknown, as the block candidates' suspect test), its busiest unknown UTC day and that day's active time
-// (both summed over the sites), its latest request, the domains it was seen on, the probe paths it got a 401, 403 or 404 on, and whether a
-// human, a known bot, a monitor or an API client was seen on it. complete is false when part of the range read as nothing: a day not read, a day whose per-address rows the
-// size cap cut, a day whose raw (the probes) retention deleted.
+// day is unknown or still pending, no person's among them), its busiest unknown UTC day and that day's active time
+// (both summed over the sites), its latest request, the domains it was seen on, the probe paths it got a 401, 403 or
+// 404 on, and whether a human, a known bot, a monitor or an API client was seen on it. A day whose per-address rows
+// the size cap cut is read from raw. complete is false when part of the range read as nothing: a day not read, a day
+// whose raw (the probes) retention deleted.
 func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abuse.Key, complete bool, err error) {
 	complete = true
 	if !to.After(from) {
@@ -45,10 +46,15 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 		if err != nil {
 			return nil, false, err
 		}
+		// cut: the size cap took the day's per-address rows, its raw still there. rawGone: no probes and no classes
+		// left to read, a cut day nothing at all.
+		cut, rawGone := map[int64]bool{}, map[int64]bool{}
 		for _, d := range built {
-			// The size cap took the day's per-address rows; a raw-gone day has no probes left to read.
-			if d.AddrsCut || !d.Raw {
-				complete = false
+			switch {
+			case !d.Raw:
+				rawGone[d.Day], complete = true, false
+			case d.AddrsCut:
+				cut[d.Day] = true
 			}
 		}
 		perSite := map[netip.Prefix]*abuseKey{}
@@ -65,25 +71,39 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 			return e
 		}
 		for _, pc := range pieces(from, to) {
-			actors, unread, err := s.actorsRead(ctx, q, pc[0], pc[1], true)
-			if err != nil {
-				return nil, false, err
-			}
-			if unread > 0 {
-				complete = false
-			}
-			protected, err := s.protectedKeys(ctx, site.ID, pc[0], pc[1])
-			if err != nil {
-				return nil, false, err
-			}
 			day := ms(pc[0]) / dayMS
+			actors := map[string]*actor{}
+			if cut[day] {
+				// The rows the cap took are still in raw: read them there, not as a day of nothing.
+				if err := s.actorPiece(ctx, q, pc[0], pc[1], day, map[uint64]struct{}{}, actors); err != nil {
+					return nil, false, err
+				}
+			} else {
+				var unread int
+				if actors, unread, err = s.actorsRead(ctx, q, pc[0], pc[1], true); err != nil {
+					return nil, false, err
+				}
+				if unread > 0 {
+					complete = false
+				}
+			}
+			classed, protected, err := s.classedKeys(ctx, site.ID, pc[0], pc[1])
+			if err != nil {
+				return nil, false, err
+			}
 			for k, a := range actors {
 				e := of(k)
 				if e == nil {
 					continue
 				}
 				e.Requests += a.requests
-				if a.cls == store.ClsUnknown && !a.other && !a.human {
+				// Pending is only a class not given yet: with raw there, a key-day of unknown and pending requests
+				// alone counts. With raw gone only the aggregates' latest class per part is left.
+				unknown := !classed[k]
+				if rawGone[day] {
+					unknown = a.cls == store.ClsUnknown && !a.other
+				}
+				if unknown && !a.human {
 					e.Unknown += a.requests
 					byDay := days[e.Prefix]
 					if byDay == nil {
@@ -191,25 +211,29 @@ func keyPrefix(key string) (netip.Prefix, bool) {
 	return netip.PrefixFrom(a, 64).Masked(), true
 }
 
-// protectedKeys is the address keys with a known bot's, a monitor's or an API client's event in [from, to), one
-// piece, raw: an actor carries only its latest class, and a pending one hides an earlier known class.
-func (s *Server) protectedKeys(ctx context.Context, site int64, from, to time.Time) (map[string]bool, error) {
-	rows, err := s.query(ctx, `SELECT ip_key FROM event WHERE site_id = ? AND ts >= ? AND ts < ? AND cls IN (`+
-		strconv.Itoa(store.ClsBot)+`, `+strconv.Itoa(store.ClsMonitor)+`, `+strconv.Itoa(store.ClsAPI)+`)
-		GROUP BY ip_key`, site, ms(from), ms(to))
+// classedKeys is the address keys with an event of a given class (neither unknown nor pending) in [from, to), one
+// piece, raw, and of those the ones with a known bot's, a monitor's or an API client's: an actor carries only its
+// latest class, and a pending one hides an earlier known class.
+func (s *Server) classedKeys(ctx context.Context, site int64, from, to time.Time) (classed, protected map[string]bool,
+	err error) {
+	rows, err := s.query(ctx, `SELECT ip_key, MAX(cls IN (`+strconv.Itoa(store.ClsBot)+`, `+
+		strconv.Itoa(store.ClsMonitor)+`, `+strconv.Itoa(store.ClsAPI)+`)) FROM event
+		WHERE site_id = ? AND ts >= ? AND ts < ? AND cls NOT IN (`+strconv.Itoa(store.ClsPending)+`, `+
+		strconv.Itoa(store.ClsUnknown)+`) GROUP BY ip_key`, site, ms(from), ms(to))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := map[string]bool{}
+	classed, protected = map[string]bool{}, map[string]bool{}
 	for rows.Next() {
 		var k string
-		if err := rows.Scan(&k); err != nil {
-			return nil, err
+		var known bool
+		if err := rows.Scan(&k, &known); err != nil {
+			return nil, nil, err
 		}
-		out[k] = true
+		classed[k], protected[k] = true, known
 	}
-	return out, rows.Err()
+	return classed, protected, rows.Err()
 }
 
 // probesIn hands fn each address key's probe paths (abuse.ProbePath, query cut off) that the server answered 401,
