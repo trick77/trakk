@@ -3,9 +3,11 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -552,7 +554,8 @@ func TestUnheardOpenSentAgain(t *testing.T) {
 	}
 }
 
-// An opening given up after six hours is sent again while the condition lasts.
+// An opening given up after six hours is sent again while the condition lasts, once the channel took a message
+// since: not to a channel that may still be down.
 func TestGivenUpOpenSentAgain(t *testing.T) {
 	r := newRig(t, `{`+ops+`, "rules": [{"name": "jobs", "on": "job.failed"}]}`)
 	r.step(0)
@@ -565,7 +568,13 @@ func TestGivenUpOpenSentAgain(t *testing.T) {
 	}
 	r.rec.Fail = nil
 	r.step(5 * time.Minute)
-	if msgs := r.rec.Messages(); len(msgs) != 1 {
+	if msgs := r.rec.Messages(); len(msgs) != 0 {
+		t.Fatalf("sent to a channel not known to work %+v", msgs)
+	}
+	alert.Fail(r.board, alert.JobRetention, errors.New("database is locked"))
+	r.step(5 * time.Minute) // the channel takes another alert
+	r.step(5 * time.Minute)
+	if msgs := r.rec.Messages(); len(msgs) != 2 || !strings.Contains(msgs[1].Title, "The aggregate build failed") {
 		t.Fatalf("messages %+v", msgs)
 	}
 }
@@ -726,5 +735,48 @@ func TestQuietNoteShown(t *testing.T) {
 	}
 	if msgs := r.rec.Messages(); len(msgs) != 0 {
 		t.Errorf("messages %+v", msgs)
+	}
+}
+
+// An opening that reached one channel only is sent to the other once it takes messages again, not twice to the first.
+func TestUnheardOnlyToTheChannelMissing(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, ""))
+	r.step(0)
+	r.down(true)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute) // opened: a took it, b refused
+	r.step(7 * time.Hour)   // given up for b
+	r.down(false)
+	r.step(5 * time.Minute)
+	if got := r.byChannel(); len(got["b"]) != 0 {
+		t.Fatalf("sent to b before it took a message %v", got)
+	}
+	alert.Fail(r.board, alert.JobRetention, errors.New("database is locked"))
+	r.step(5 * time.Minute) // both take another alert
+	r.step(5 * time.Minute)
+	got := r.byChannel()
+	if len(got["a"]) != 2 || len(got["b"]) != 2 || !strings.Contains(got["b"][1], "The aggregate build failed") {
+		t.Fatalf("messages %v", got)
+	}
+	if row := r.rows("jobs")[0]; row.Due != "" || !slices.Equal(row.Heard, []string{"a", "b"}) || row.Told != "open" {
+		t.Errorf("row %+v", row)
+	}
+}
+
+// A reminder goes only to the channels that know the condition open.
+func TestRemindOnlyToThoseThatHeard(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, `, "repeat": "1h"`))
+	r.step(0)
+	r.down(true)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute) // opened: a took it, b refused
+	r.step(7 * time.Hour)   // given up for b
+	r.step(5 * time.Minute) // reminded
+	got := r.byChannel()
+	if len(got["a"]) != 2 || !strings.Contains(got["a"][1], "Still open") {
+		t.Fatalf("messages %v", got)
+	}
+	if row := r.rows("jobs")[0]; !slices.Equal(row.Channels, []string{"a"}) || row.Due != "" {
+		t.Errorf("row %+v", row)
 	}
 }

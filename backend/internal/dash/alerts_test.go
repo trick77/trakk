@@ -98,6 +98,31 @@ func TestAlertsEndpoint(t *testing.T) {
 	}
 }
 
+// A message that went to some channels only: those that know the alert from an earlier one count as having it.
+func TestDeliveryCountsHeard(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		a     store.Alert
+		state string
+		chans []channelOutcome
+	}{
+		{"opening resent to the one that missed it, refused", store.Alert{Channels: []string{"b"}, Failed: []string{"b"},
+			Heard: []string{"a"}}, "partial", []channelOutcome{{"b", false}, {"a", true}}},
+		{"opening resent, taken", store.Alert{Channels: []string{"b"}, Delivered: []string{"b"},
+			Heard: []string{"a", "b"}}, "sent", []channelOutcome{{"b", true}, {"a", true}}},
+		{"reminder to the one that heard", store.Alert{Channels: []string{"a"}, Delivered: []string{"a"},
+			Heard: []string{"a"}}, "sent", []channelOutcome{{"a", true}}},
+		{"given up, nobody heard", store.Alert{Channels: []string{"a"}, Failed: []string{"a"}}, "failed",
+			[]channelOutcome{{"a", false}}},
+		{"nothing sent", store.Alert{}, "none", []channelOutcome{}},
+	} {
+		d := deliveryOf(c.a)
+		if d.State != c.state || !slices.Equal(d.Channels, c.chans) {
+			t.Errorf("%s: %+v", c.name, d)
+		}
+	}
+}
+
 type fakeNotify struct{ st alert.Status }
 
 func (f fakeNotify) Status(context.Context) (alert.Status, error) { return f.st, nil }

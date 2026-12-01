@@ -3,6 +3,8 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +92,131 @@ func TestClearOutlivesOutage(t *testing.T) {
 	r.rec.Fail = nil
 	r.step(time.Hour)
 	if msgs := r.rec.Messages(); len(msgs) != 2 || !strings.Contains(msgs[1].Title, "Cleared") {
+		t.Fatalf("messages %+v", msgs)
+	}
+}
+
+// twoChannels is a job rule sent to the channels a and b.
+const twoChannels = `{"channels": {"a": "ntfy://ntfy.example.com/a", "b": "ntfy://ntfy.example.com/b"},
+	"defaults": {"channels": ["a", "b"], "cooldown": "2h"}, "rules": [{"name": "jobs", "on": "job.failed"%s}]}`
+
+// down makes channel b refuse every message (true) or take them again (false).
+func (r *rig) down(b bool) {
+	rec := r.rec
+	if b {
+		rec = &Recorder{Fail: errors.New("refused")}
+	}
+	r.e.o.Senders["b"] = rec.Senders(r.e.o.Config)["b"]
+}
+
+// byChannel are the messages each channel took, their titles.
+func (r *rig) byChannel() map[string][]string {
+	out := map[string][]string{}
+	for _, m := range r.rec.Messages() {
+		out[m.Channel] = append(out[m.Channel], m.Title)
+	}
+	return out
+}
+
+// A clearing one channel took while the other is down stays due for the other past six hours: its recipients heard
+// the opening. The first does not get it twice.
+func TestClearWaitsForEveryChannelThatHeard(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, ""))
+	r.step(0)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute) // opened, both took it
+	r.down(true)
+	alert.Fail(r.board, alert.JobAgg, nil)
+	r.step(5 * time.Minute) // cleared: a took it, b refused
+	r.step(7 * time.Hour)
+	if row := r.rows("jobs")[0]; row.Due != "clear" || !slices.Equal(row.Heard, []string{"b"}) || row.Told != "open" {
+		t.Fatalf("the clearing aged out for b: %+v", row)
+	}
+	r.down(false)
+	r.step(time.Hour)
+	r.step(time.Hour)
+	got := r.byChannel()
+	if len(got["a"]) != 2 || len(got["b"]) != 2 || !strings.Contains(got["a"][1], "Cleared") ||
+		!strings.Contains(got["b"][1], "Cleared") {
+		t.Fatalf("messages %v", got)
+	}
+	if row := r.rows("jobs")[0]; row.Due != "" || len(row.Heard) != 0 || row.Told != "clear" {
+		t.Errorf("row %+v", row)
+	}
+}
+
+// An opening given up for one channel: the clearing goes only to the channel that heard it.
+func TestClearOnlyToThoseThatHeard(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, ""))
+	r.step(0)
+	r.down(true)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute) // opened: a took it, b refused
+	r.step(7 * time.Hour)   // given up for b
+	if row := r.rows("jobs")[0]; row.Due != "" || !slices.Equal(row.Heard, []string{"a"}) {
+		t.Fatalf("given up %+v", row)
+	}
+	alert.Fail(r.board, alert.JobAgg, nil)
+	r.step(5 * time.Minute)
+	if row := r.rows("jobs")[0]; row.Due != "" || !slices.Equal(row.Channels, []string{"a"}) {
+		t.Fatalf("cleared %+v", row)
+	}
+	r.down(false)
+	r.step(time.Hour)
+	got := r.byChannel()
+	if len(got["a"]) != 2 || !strings.Contains(got["a"][1], "Cleared") || len(got["b"]) != 0 {
+		t.Fatalf("messages %v", got)
+	}
+}
+
+// A clearing of a row from before the channels that heard it were recorded goes to every channel the rule wants, and
+// waits for each.
+func TestClearOfARowFromBefore(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, ""))
+	r.step(0)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute) // opened, both took it
+	row := r.rows("jobs")[0]
+	row.Heard = nil
+	if err := r.st.UpdateAlert(t.Context(), &row); err != nil {
+		t.Fatal(err)
+	}
+	r.down(true)
+	alert.Fail(r.board, alert.JobAgg, nil)
+	r.step(5 * time.Minute) // a took the clearing, b refused it
+	if row := r.rows("jobs")[0]; row.Due != "clear" || !slices.Equal(row.Heard, []string{"b"}) || row.Told != "open" {
+		t.Fatalf("after a %+v", row)
+	}
+	r.down(false)
+	r.step(time.Hour)
+	got := r.byChannel()
+	if len(got["a"]) != 2 || len(got["b"]) != 2 || !strings.Contains(got["b"][1], "Cleared") {
+		t.Fatalf("messages %v", got)
+	}
+}
+
+// A clearing owed to a channel that refuses everything for longer than clearKeep is given up: the outbox's head is
+// not held for good. Its recipients leave those that know it open.
+func TestClearGivenUpAfterAWeek(t *testing.T) {
+	r := newRig(t, `{`+ops+`, "rules": [{"name": "jobs", "on": "job.failed"}]}`)
+	r.step(0)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute) // opened, sent
+	r.rec.Fail = errors.New("down")
+	alert.Fail(r.board, alert.JobAgg, nil)
+	r.step(5 * time.Minute) // cleared, not sent
+	r.step(7 * time.Hour)
+	if row := r.rows("jobs")[0]; row.Due != "clear" {
+		t.Fatalf("given up after 7 hours: %+v", row)
+	}
+	r.step(8 * 24 * time.Hour)
+	if row := r.rows("jobs")[0]; row.Due != "" || len(row.Heard) != 0 || row.Told != "clear" ||
+		!slices.Contains(row.Failed, "ops") {
+		t.Fatalf("not given up after 8 days: %+v", row)
+	}
+	r.rec.Fail = nil
+	r.step(time.Hour)
+	if msgs := r.rec.Messages(); len(msgs) != 1 {
 		t.Fatalf("messages %+v", msgs)
 	}
 }

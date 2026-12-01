@@ -59,7 +59,7 @@ func (e *Engine) dispatch(ctx context.Context, now time.Time) error {
 			// What took its message is kept, this channel's too when it did before the cut, or they would get it
 			// again after the restart. A send the cut ended is no attempt.
 			if failure == "" {
-				delivered(items, name, nowMS, touched)
+				e.delivered(items, name, nowMS, touched)
 			}
 			pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistBudget)
 			errs = append(errs, e.settle(pctx, now, touched), ctx.Err())
@@ -83,20 +83,29 @@ func (e *Engine) dispatch(ctx context.Context, now time.Time) error {
 			}
 			continue
 		}
-		delivered(items, name, nowMS, touched)
+		e.delivered(items, name, nowMS, touched)
 	}
 	return errors.Join(append(errs, e.settle(ctx, now, touched))...)
 }
 
-// delivered records that a channel took a message about items: what its recipients now know.
-func delivered(items []*store.Alert, name string, nowMS int64, touched map[int64]*store.Alert) {
+// delivered records that a channel took a message about items: what its recipients now know. An opening or a
+// reminder adds the channel to those that know it open, a clearing takes it out; told is clear once a clearing left
+// none.
+func (e *Engine) delivered(items []*store.Alert, name string, nowMS int64, touched map[int64]*store.Alert) {
 	for _, a := range items {
 		touched[a.ID] = a
 		a.Delivered = appendNew(a.Delivered, name)
 		a.Failed = slices.DeleteFunc(a.Failed, func(n string) bool { return n == name })
 		a.NotifiedAt = &nowMS
-		a.Told = "open"
+		heard := slices.Clone(e.heardNow(a)) // a row from before: the others that heard it stay counted
 		if a.Due == "clear" {
+			heard = slices.DeleteFunc(heard, func(n string) bool { return n == name })
+		} else {
+			heard = appendNew(heard, name)
+		}
+		a.Heard = heard
+		a.Told = "open"
+		if len(heard) == 0 {
 			a.Told = "clear"
 		}
 	}
@@ -113,6 +122,10 @@ func (e *Engine) settle(ctx context.Context, now time.Time, touched map[int64]*s
 		a := touched[id]
 		a.Attempts++
 		if allIn(a.Channels, a.Delivered) {
+			if a.Due == "clear" {
+				// Any left heard the opening on a channel gone since (or sending switched off): no clearing reaches them.
+				a.Heard, a.Told = nil, "clear"
+			}
 			a.Due, a.DueAt = "", nil
 			delete(e.retry, a.ID)
 		} else {
@@ -122,6 +135,10 @@ func (e *Engine) settle(ctx context.Context, now time.Time, touched map[int64]*s
 	}
 	return errors.Join(errs...)
 }
+
+// clearKeep is how long a clearing waits for a channel whose recipients heard the opening: it outlives a long
+// outage, yet a channel that refuses every message never blocks the head of the outbox (oldest first) for good.
+const clearKeep = 7 * 24 * time.Hour
 
 // maxDueScan bounds the due rows one step reads to find its batch.
 const maxDueScan = 10 * dueBatch
@@ -154,19 +171,43 @@ func (e *Engine) sendable(ctx context.Context, now time.Time) ([]*store.Alert, [
 			if a.DueAt != nil {
 				at, id = *a.DueAt, a.ID
 			}
-			// A clearing of what the recipients know open never ages out: dropped, they would believe it open for
-			// good. It goes once the channel takes it again.
-			stale := a.DueAt == nil || nowMS-*a.DueAt > staleAfter.Milliseconds()
-			if heard := a.Due == "clear" && a.Told == "open"; stale && !heard {
+			// A clearing owed to a channel whose recipients know it open waits there up to clearKeep, not staleAfter:
+			// dropped, they would believe it open for good. It goes once the channel takes messages again; the other
+			// channels age out.
+			if stale := a.DueAt == nil || nowMS-*a.DueAt > staleAfter.Milliseconds(); stale {
+				var heard []string
+				switch {
+				case a.Due != "clear":
+				case a.DueAt != nil && nowMS-*a.DueAt <= clearKeep.Milliseconds():
+					heard = e.heardNow(a)
+				default:
+					// Past clearKeep the channels still owing it leave those that know it open: it is given up.
+					h := slices.DeleteFunc(slices.Clone(e.heardNow(a)), func(n string) bool {
+						return slices.Contains(a.Channels, n) && !slices.Contains(a.Delivered, n)
+					})
+					a.Heard = h
+					if len(h) == 0 {
+						a.Told = "clear"
+					}
+				}
+				aged := func(n string) bool { return !slices.Contains(a.Delivered, n) && !slices.Contains(heard, n) }
 				for _, n := range a.Channels {
-					if !slices.Contains(a.Delivered, n) && !slices.Contains(a.Failed, n) {
+					if aged(n) && !slices.Contains(a.Failed, n) {
 						a.Failed = append(a.Failed, n)
 					}
 				}
-				a.Due, a.DueAt = "", nil
-				delete(e.retry, a.ID)
-				errs = append(errs, e.o.Store.UpdateAlert(ctx, a))
-				continue
+				if !slices.ContainsFunc(a.Channels, func(n string) bool {
+					return !slices.Contains(a.Delivered, n) && slices.Contains(heard, n)
+				}) {
+					a.Due, a.DueAt = "", nil
+					delete(e.retry, a.ID)
+					errs = append(errs, e.o.Store.UpdateAlert(ctx, a))
+					continue
+				}
+				if slices.ContainsFunc(a.Channels, aged) {
+					a.Channels = slices.DeleteFunc(slices.Clone(a.Channels), aged)
+					errs = append(errs, e.o.Store.UpdateAlert(ctx, a))
+				}
 			}
 			if next, ok := e.retry[a.ID]; ok && now.Before(next) {
 				continue
