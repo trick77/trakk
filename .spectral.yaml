@@ -1,0 +1,11 @@
+extends: ["spectral:oas"]
+
+rules:
+  # There is no contact to give. Every trakk instance is run by its own
+  # operator, and that operator is the contact: a name or address baked in
+  # here would be wrong for every deployment but one.
+  info-contact: off
+# NOTE: Spectral's nimma engine crashes (exit 2) on OAS 3.1 nullable enums
+# written as a `oneOf` with a `{type: "null"}` branch. Write nullable types as
+# `type: [string, "null"]`, which it handles; that keeps
+# `duplicated-entry-in-enum` on.

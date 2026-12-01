@@ -374,6 +374,35 @@ took a message in the last ten minutes gets none (a restart loop sends one, not 
 URL too: `-notify-test` always sends. A failed one is tested again at the next start. Nothing is sent with
 `"enabled": false`, in a file without a rule, or with simulated traffic.
 
+### Abusers list for nftables-blacklist
+
+`GET /api/abusers` serves networks that behaved as unknown automated scrapers or probers as plain CIDRs, one per
+line, IPv4 first, for nftables-blacklist to drop. Computed rules
+decide, never the model; each entry is the widest prefix the evidence allows. An entry's time starts at its first
+fetch and grows with every return. Contract: [backend/api/openapi.yaml](backend/api/openapi.yaml).
+
+Create a key and its hash with
+
+```sh
+docker compose run --rm trakk -new-abusers-key
+```
+
+The hash goes into `BACKEND_ABUSERS_KEY_SHA256` (empty: the endpoint is a 404), the key into nftables-blacklist's
+`BLACKLISTS` as the URL's password (the user is ignored; `Authorization: Bearer <key>` works too):
+
+```sh
+BLACKLISTS=(
+  "https://x:<key>@example.com/api/abusers"
+)
+```
+
+`BACKEND_ABUSERS_ENFORCE=false` (the default) is shadow mode: the list is decided and shown on the dashboard, a fetch
+gets it empty. Own networks are never listed: this host's interface addresses, `PUBLIC_FQDN`'s, the addresses that
+fetched the list, and once a day what ipv4.o11.net, ipv6.o11.net and icanhazip.com report as this host's public
+addresses (`BACKEND_ABUSERS_SELF_LOOKUP=false` turns those outside lookups off), each with its announced prefix and
+network. While no public own address is known, a fetch gets the list empty. `BACKEND_ABUSERS_NEVER` adds ranges
+never listed (comma-separated CIDRs or addresses); known bots' and private or reserved ranges never are either.
+
 ### Dashboard API
 
 `/api/dash/*` is the dashboard's own API (a session required). For links into it: the log's `addr` filter takes an

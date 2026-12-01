@@ -39,7 +39,30 @@ func newAuth(t *testing.T, disabled bool) *Auth {
 
 func routes(_ *testing.T, a *Auth) http.Handler {
 	return Build(Routes{Dashboard: echo("dashboard"), Tracker: echo("tracker"), Browser: echo("browser"),
-		Feed: echo("feed"), Dash: echo("dash"), Auth: a})
+		Feed: echo("feed"), Dash: echo("dash"), Abusers: echo("abusers"), Auth: a})
+}
+
+// The abusers list answers a firewall without a session, cross-site or not: it is outside the session and CSRF
+// guards, and only GET reaches it.
+func TestAbusersRoute(t *testing.T) {
+	h := routes(t, newAuth(t, false))
+	r := httptest.NewRequest("GET", "/api/abusers", nil)
+	r.Header.Set("Origin", "https://elsewhere.example.net")
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	if w := do(h, r); w.Code != http.StatusOK || w.Body.String() != "abusers /api/abusers" {
+		t.Errorf("GET /api/abusers: %d %q", w.Code, w.Body)
+	}
+	r = httptest.NewRequest("POST", "/api/abusers", nil)
+	r.Header.Set("Origin", "https://elsewhere.example.net")
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	if w := do(h, r); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("cross-site POST /api/abusers: %d, want 405 (the mux's, not the guard's 403)", w.Code)
+	}
+	// Left out when not configured.
+	h = Build(Routes{Auth: newAuth(t, false)})
+	if w := do(h, httptest.NewRequest("GET", "/api/abusers", nil)); w.Code != http.StatusNotFound {
+		t.Errorf("without a handler: %d", w.Code)
+	}
 }
 
 func TestRoutes(t *testing.T) {
