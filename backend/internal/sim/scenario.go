@@ -517,8 +517,8 @@ func expectBaseline(w *World, _ *Scenario) []Expectation {
 }
 
 // expectServices are the services list's rows of the world's own bot list on a site with a feed: the AI vendor's two
-// agents by purpose behind their one service, declared (one range serves both purposes), the fetcher's key directory;
-// a service of one purpose; the probe an older list names without agents. A real list's are another's.
+// agents by purpose behind their one service; a service of one purpose; the probe an older list names without agents.
+// A real list's are another's. The fetcher's key directory shows on its visitor detail.
 func expectServices(w *World, site string) []Expectation {
 	var out []Expectation
 	services := func(kv ...string) map[string]string {
@@ -528,25 +528,25 @@ func expectServices(w *World, site string) []Expectation {
 	crawler, cok := w.Ref.role("ai-crawler")
 	fetcher, fok := w.Ref.role("ai-fetcher")
 	if cok && fok && crawler.own && fetcher.own {
-		agent := func(name, purpose, says string) func(map[string]any) error {
+		agent := func(name, purpose string) func(map[string]any) error {
 			return rowWith(name, func(r map[string]any) error {
-				if r["category"] != purpose || r["service"] != AIService || r["declared"] != true || str(r["says"]) != says {
+				if r["category"] != purpose || r["service"] != AIService {
 					return fmt.Errorf("row %v", r)
 				}
 				return nil
 			})
 		}
 		out = append(out,
-			Expectation{Says: "the services list has the AI vendor's two agents by purpose, behind their service, " +
-				"the purpose declared, the fetcher saying who it is", Endpoint: "list", Params: services(),
+			Expectation{Says: "the services list has the AI vendor's two agents by purpose, behind their service",
+				Endpoint: "list", Params: services(),
 				Check: func(b map[string]any) error {
 					if gs, _ := b["groups"].([]any); !slices.Contains(gs, any("ai")) {
 						return fmt.Errorf("groups %v", b["groups"])
 					}
-					if err := agent(AICrawler, "ai-training", "")(b); err != nil {
+					if err := agent(AICrawler, "ai-training")(b); err != nil {
 						return err
 					}
-					return agent(AIFetcher, "ai-assistant", "ai.example.com")(b)
+					return agent(AIFetcher, "ai-assistant")(b)
 				}},
 			Expectation{Says: "the purpose group ai lists the AI vendor's agents alone", Endpoint: "list",
 				Params: services("cat", "ai"), Check: func(b map[string]any) error {
@@ -580,9 +580,9 @@ func expectServices(w *World, site string) []Expectation {
 		}
 	}
 	if role, ok := w.Ref.role("crawler"); ok && role.own {
-		out = append(out, Expectation{Says: "a service of one purpose lists it, not declared", Endpoint: "list",
+		out = append(out, Expectation{Says: "a service of one purpose lists it", Endpoint: "list",
 			Params: services(), Check: rowWith("Examplebot", func(r map[string]any) error {
-				if r["category"] != "search" || r["declared"] != nil || r["service"] != nil {
+				if r["category"] != "search" || r["service"] != nil {
 					return fmt.Errorf("row %v", r)
 				}
 				return nil
@@ -591,7 +591,7 @@ func expectServices(w *World, site string) []Expectation {
 	if role, ok := w.Ref.role("monitor"); ok && role.own {
 		out = append(out, Expectation{Says: "a service an older list names without agents is listed by its name alone",
 			Endpoint: "list", Params: services(), Check: rowWith("Uptimely", func(r map[string]any) error {
-				if r["category"] != nil || r["declared"] != nil || r["service"] != nil {
+				if r["category"] != nil || r["service"] != nil {
 					return fmt.Errorf("row %v", r)
 				}
 				return nil

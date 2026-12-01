@@ -333,18 +333,18 @@ func (b *Bots) nameAgents(declared map[*Provider][]agentDecl) {
 		if p.Agents == nil {
 			p.agentUA = nil
 		}
-		shared, differ := "", len(purposes[p.Name]) > 1
+		shared := ""
 		if len(purposes[p.Name]) == 1 {
 			for pu := range purposes[p.Name] {
 				shared = pu
 			}
 		}
 		for _, a := range p.Agents {
-			b.names[a.Name] = Named{Service: p.Name, Class: p.Class, Purpose: a.Purpose, Declared: differ,
+			b.names[a.Name] = Named{Service: p.Name, Class: p.Class, Purpose: a.Purpose,
 				Group: PurposeGroup(a.Purpose), Agent: true}
 		}
 		if _, ok := b.names[p.Name]; !ok {
-			b.names[p.Name] = Named{Service: p.Name, Class: p.Class, Purpose: shared, Declared: differ,
+			b.names[p.Name] = Named{Service: p.Name, Class: p.Class, Purpose: shared,
 				Group: sharedGroup(purposes[p.Name])}
 		}
 	}

@@ -129,52 +129,6 @@ func newestDays(from, to time.Time) [][2]time.Time {
 	return pcs[max(0, len(pcs)-sayDays):]
 }
 
-// servicesSay fills the services rows' says: of each name's events (any source: a bot's browser rows carry the name
-// too) over the newest raw days of the range, the host most claim. Raw whatever the source: no aggregate keeps it.
-// Only the rows' names, only events whose props mention a claim.
-func (s *Server) servicesSay(ctx context.Context, q *query, rows []listRow) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	pl, err := s.planOf(ctx, q)
-	if err != nil {
-		return err
-	}
-	byName := map[string]hostCounts{}
-	names := make([]any, 0, len(rows))
-	for _, r := range rows {
-		byName[r.Key] = hostCounts{}
-		names = append(names, r.Key)
-	}
-	in := strings.TrimSuffix(strings.Repeat("?, ", len(names)), ", ")
-	for _, pc := range newestDays(pl.rawFrom(q.p.win.From), q.p.win.End) {
-		// The day's bounds last: the plan test reads them there.
-		if err := s.each(ctx, `SELECT svc, `+sigAgentSQL+`, COUNT(*) FROM event WHERE site_id = ? AND svc IN (`+in+`)
-			AND `+mayClaimSQL+` AND `+audWhere(q.aud)+` AND ts >= ? AND ts < ? GROUP BY 1, 2`,
-			append(append([]any{q.site.ID}, names...), ms(pc[0]), ms(pc[1])),
-			func(r *sql.Rows) error {
-				var svc string
-				var raw sql.NullString
-				var n int64
-				if err := r.Scan(&svc, &raw, &n); err != nil {
-					return err
-				}
-				if c, ok := byName[svc]; ok {
-					c.add(raw, n)
-				}
-				return nil
-			}); err != nil {
-			return err
-		}
-	}
-	for i := range rows {
-		if top := byName[rows[i].Key].top(1); len(top) > 0 {
-			rows[i].Says = top[0]
-		}
-	}
-	return nil
-}
-
 // actorSays are the hosts an actor's events claim most, at most three, over the newest days to its last event within
 // [from, to) (unix ms of the last: last).
 func (s *Server) actorSays(ctx context.Context, site int64, key string, from, to time.Time, last int64) ([]string, error) {

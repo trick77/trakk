@@ -120,9 +120,6 @@ type Named struct {
 	// Purpose is the agent's, for a service the one all of its agents in both listings share, "" when they differ or
 	// there are none.
 	Purpose string
-	// Declared is whether the service's agents differ in purpose, those of both listings and those left out counted:
-	// the purpose then rests on the user agent alone, the address list cannot tell them apart.
-	Declared bool
 	// Group is the purpose's group (PurposeGroup), for a service the one all its purposes share, those of both
 	// listings and those left out counted: "" when they differ or one has none.
 	Group string

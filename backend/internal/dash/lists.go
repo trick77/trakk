@@ -447,14 +447,10 @@ type listRow struct {
 	Failed *float64 `json:"failed,omitempty"`
 	P50    *int64   `json:"p50,omitempty"`
 	P95    *int64   `json:"p95,omitempty"`
-	// Category, Service, Declared and Says are the services list's, from today's bot list, never stored: the name's
-	// purpose as the list spells it, the service of an agent named otherwise, whether the purpose is only what the
-	// client declares (the service's addresses serve several), and the host its clients most often name in
-	// Signature-Agent (sigAgent), a claim nothing checks.
+	// Category and Service are the services list's, from today's bot list, never stored: the name's purpose as the
+	// list spells it and the service of an agent named otherwise.
 	Category string `json:"category,omitempty"`
 	Service  string `json:"service,omitempty"`
-	Declared bool   `json:"declared,omitempty"`
-	Says     string `json:"says,omitempty"`
 	// group is the services row's purpose group (refdata.Named.Group): its category's, for a service without one the
 	// group all its purposes share. What cat= and groups go by; not shown, cat= picks a tab's rows.
 	group string
@@ -746,7 +742,7 @@ func (s *Server) cheapLabels(dim string, rows []listRow) {
 			if !ok {
 				continue
 			}
-			rows[i].Category, rows[i].Declared, rows[i].group = n.Purpose, n.Purpose != "" && n.Declared, n.Group
+			rows[i].Category, rows[i].group = n.Purpose, n.Group
 			if n.Agent && n.Service != rows[i].Key {
 				rows[i].Service = n.Service
 			}
@@ -838,8 +834,6 @@ func (s *Server) richLabels(ctx context.Context, q *query, dim string, o listOpt
 			}
 			rows[i].Entry = &e
 		}
-	case "services":
-		return s.servicesSay(ctx, q, rows)
 	case "probed":
 		if s.Model == nil {
 			return nil
