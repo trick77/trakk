@@ -780,3 +780,340 @@ func TestRemindOnlyToThoseThatHeard(t *testing.T) {
 		t.Errorf("row %+v", row)
 	}
 }
+
+// restart replaces the engine with a new one over the same store, sites, board and source, configured by file: a
+// restart with a new notify file.
+func (r *rig) restart(file string) {
+	r.t.Helper()
+	c := alert.Parse([]byte(file), alert.Known{Domains: []string{"example.com"}, Products: []string{"Lens"}})
+	if len(c.Faults) > 0 {
+		r.t.Fatal(c.Faults)
+	}
+	r.e = New(Options{Store: r.st, Sites: r.e.o.Sites, Config: c, Senders: r.rec.Senders(c), Board: r.board,
+		Source: r.src, PublicFQDN: "trakk.example.com", Log: slog.New(slog.DiscardHandler)})
+}
+
+// jobsTo is a job rule over the channels a and b, sent to those it names.
+const jobsTo = `{"channels": {"a": "ntfy://ntfy.example.com/a", "b": "ntfy://ntfy.example.com/b"},
+	"defaults": {"cooldown": "2h"}, "rules": [{"name": "jobs", "on": "job.failed", "repeat": "1h", "channels": %s}]}`
+
+// The rule's channels changed at a restart: no reminder goes to a channel no longer wanted, nor to one that never
+// heard the opening; the one now wanted gets the opening, once.
+func TestRemindWithChangedChannels(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(jobsTo, `["a"]`))
+	r.step(0)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute) // opened, a took it
+	if row := r.rows("jobs")[0]; !slices.Equal(row.Heard, []string{"a"}) || row.Due != "" {
+		t.Fatalf("opened %+v", row)
+	}
+	r.now = r.now.Add(time.Hour)
+	r.restart(fmt.Sprintf(jobsTo, `["b"]`))
+	r.step(5 * time.Minute) // past the repeat
+	r.step(5 * time.Minute)
+	got := r.byChannel()
+	if len(got["a"]) != 1 || len(got["b"]) != 1 || strings.Contains(got["b"][0], "Still open") ||
+		!strings.Contains(got["b"][0], "The aggregate build failed") {
+		t.Fatalf("messages %v", got)
+	}
+	if row := r.rows("jobs")[0]; row.Due != "" || !slices.Contains(row.Heard, "b") || row.Told != "open" {
+		t.Errorf("row %+v", row)
+	}
+}
+
+// legacyRow inserts an open job row as written before the channels that heard it were recorded: its opening taken by
+// a, still on its way to b; edit, when set, changes it before.
+func (r *rig) legacyRow(edit func(*store.Alert)) {
+	r.t.Helper()
+	at, due := r.now.UnixMilli(), r.now.Add(-10*time.Minute).UnixMilli()
+	a := store.Alert{Rule: "jobs", Kind: alert.KindJobFailed, Key: alert.JobAgg, State: store.AlertOpen,
+		Severity: "normal", Text: "The aggregate build failed", FirstAt: due, LastAt: at, Told: "open", Due: "open",
+		DueAt: &due, NotifiedAt: &due, Attempts: 1, Channels: []string{"a", "b"}, Delivered: []string{"a"}}
+	if edit != nil {
+		edit(&a)
+	}
+	if err := r.st.InsertAlert(r.t.Context(), &a); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// A row from before with its opening still owed to b: b gets the opening, the clearing goes to both.
+func TestLegacyOpeningOnItsWay(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, ""))
+	r.legacyRow(nil)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(time.Minute)
+	got := r.byChannel()
+	if len(got["a"]) != 0 || len(got["b"]) != 1 || !strings.Contains(got["b"][0], "The aggregate build failed") ||
+		strings.Contains(got["b"][0], "Cleared") {
+		t.Fatalf("opening %v", got)
+	}
+	if row := r.rows("jobs")[0]; row.Due != "" || !slices.Equal(row.Heard, []string{"a", "b"}) {
+		t.Fatalf("row %+v", row)
+	}
+	alert.Fail(r.board, alert.JobAgg, nil)
+	r.step(5 * time.Minute)
+	got = r.byChannel()
+	if len(got["a"]) != 1 || len(got["b"]) != 2 || !strings.Contains(got["a"][0], "Cleared") ||
+		!strings.Contains(got["b"][1], "Cleared") {
+		t.Fatalf("clearing %v", got)
+	}
+	if row := r.rows("jobs")[0]; row.Due != "" || len(row.Heard) != 0 || row.Told != "clear" {
+		t.Errorf("row %+v", row)
+	}
+}
+
+// A row from before whose opening to b is given up: the clearing goes to a only.
+func TestLegacyOpeningGivenUp(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, ""))
+	r.legacyRow(nil)
+	r.down(true)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(time.Minute)   // b refuses
+	r.step(7 * time.Hour) // given up for b
+	if row := r.rows("jobs")[0]; row.Due != "" || !slices.Contains(row.Failed, "b") {
+		t.Fatalf("given up %+v", row)
+	}
+	r.down(false)
+	alert.Fail(r.board, alert.JobAgg, nil)
+	r.step(5 * time.Minute)
+	r.step(time.Hour)
+	got := r.byChannel()
+	if len(got["a"]) != 1 || !strings.Contains(got["a"][0], "Cleared") || len(got["b"]) != 0 {
+		t.Fatalf("messages %v", got)
+	}
+	if row := r.rows("jobs")[0]; row.Due != "" || len(row.Heard) != 0 || row.Told != "clear" {
+		t.Errorf("row %+v", row)
+	}
+}
+
+// A row from before with a reminder on its way: every channel of it heard the opening, the one that took the reminder
+// or not. Given up for both, the clearing goes to both.
+func TestLegacyRemindGivenUp(t *testing.T) {
+	for name, delivered := range map[string][]string{"nobody took it": nil, "a took it": {"a"}} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, fmt.Sprintf(twoChannels, ""))
+			r.legacyRow(func(a *store.Alert) { a.Due, a.Delivered = "remind", delivered })
+			alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+			r.rec.Fail = errors.New("down")
+			r.step(time.Minute)
+			r.step(7 * time.Hour) // given up for those that did not take it
+			if row := r.rows("jobs")[0]; row.Due != "" || !slices.Equal(row.Heard, delivered) {
+				t.Fatalf("given up %+v", row)
+			}
+			r.rec.Fail = nil
+			alert.Fail(r.board, alert.JobAgg, nil)
+			r.step(5 * time.Minute)
+			got := r.byChannel()
+			if len(got["a"]) != len(delivered) || len(got["b"]) != 0 ||
+				(len(delivered) > 0 && !strings.Contains(got["a"][0], "Cleared")) {
+				t.Fatalf("messages %v", got)
+			}
+		})
+	}
+}
+
+// A row from before with nothing on its way, its last message refused by b: b never heard it, and gets the opening
+// once it may.
+func TestLegacyLastMessageRefused(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, ""))
+	r.legacyRow(func(a *store.Alert) { a.Due, a.DueAt, a.Failed = "", nil, []string{"b"} })
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(time.Minute)
+	got := r.byChannel()
+	if len(got["a"]) != 0 || len(got["b"]) != 1 || !strings.Contains(got["b"][0], "The aggregate build failed") {
+		t.Fatalf("messages %v", got)
+	}
+}
+
+// A clearing from before partly taken, withdrawn as the key came back within the cooldown: the channel still owed it
+// knows it open and is reminded.
+func TestLegacyPartClearWithdrawn(t *testing.T) {
+	file := fmt.Sprintf(jobsTo, `["a", "b"]`)
+	r := newRig(t, file)
+	r.legacyRow(func(a *store.Alert) {
+		a.State, a.LeftAt, a.Told, a.Due = store.AlertCleared, new(a.LastAt), "clear", "clear"
+	})
+	if err := r.st.SetAlertRule(t.Context(), store.AlertRule{Rule: "jobs", Sig: r.e.o.Config.Rules[0].Sig,
+		CheckedAt: r.now.UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(time.Minute) // back within the cooldown: the clearing to b is withdrawn
+	if row := r.rows("jobs")[0]; row.State != store.AlertOpen || row.Due != "" || row.Told != "open" ||
+		!slices.Equal(row.Heard, []string{"b"}) {
+		t.Fatalf("reopened %+v", row)
+	}
+	r.step(time.Hour)
+	got := r.byChannel()
+	if len(got["a"]) != 0 || len(got["b"]) != 1 || !strings.Contains(got["b"][0], "Still open") {
+		t.Fatalf("messages %v", got)
+	}
+}
+
+// A reminder from before with sending switched off: its channels leave the message, not those that know it open.
+func TestLegacyRemindSendingOff(t *testing.T) {
+	r := newRig(t, `{"enabled": false, "channels": {"a": "ntfy://ntfy.example.com/a", "b": "ntfy://ntfy.example.com/b"},
+		"defaults": {"channels": ["a", "b"]}, "rules": [{"name": "jobs", "on": "job.failed"}]}`)
+	r.legacyRow(func(a *store.Alert) { a.Due, a.Delivered = "remind", nil })
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(time.Minute)
+	if row := r.rows("jobs")[0]; row.Due != "" || row.Told != "open" || !slices.Equal(row.Heard, []string{"a", "b"}) {
+		t.Fatalf("row %+v", row)
+	}
+}
+
+// A row from before with its clearing taken by a, still owed to b: b's recipients know it open, so it waits for b past
+// six hours and reaches b once b is back.
+func TestLegacyClearOwed(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, ""))
+	r.legacyRow(func(a *store.Alert) {
+		a.State, a.LeftAt, a.Told, a.Due = store.AlertCleared, new(a.LastAt), "clear", "clear"
+	})
+	r.down(true)
+	r.step(time.Minute)
+	r.step(8 * time.Hour)
+	if row := r.rows("jobs")[0]; row.Due != "clear" || !slices.Equal(row.Heard, []string{"b"}) {
+		t.Fatalf("the clearing aged out for b: %+v", row)
+	}
+	r.down(false)
+	r.step(time.Hour)
+	got := r.byChannel()
+	if len(got["a"]) != 0 || len(got["b"]) != 1 || !strings.Contains(got["b"][0], "Cleared") {
+		t.Fatalf("messages %v", got)
+	}
+	if row := r.rows("jobs")[0]; row.Due != "" || len(row.Heard) != 0 || row.Told != "clear" {
+		t.Errorf("row %+v", row)
+	}
+}
+
+// A row from before with nothing on its way, its last message to a, the rule now sent to b: no reminder to b, b gets
+// the opening; the clearing goes to b, and to a while a is configured.
+func TestLegacyNothingOnItsWay(t *testing.T) {
+	for name, file := range map[string]string{
+		"a configured": fmt.Sprintf(jobsTo, `["b"]`),
+		"a gone": `{"channels": {"b": "ntfy://ntfy.example.com/b"}, "defaults": {"cooldown": "2h"},
+			"rules": [{"name": "jobs", "on": "job.failed", "repeat": "1h", "channels": ["b"]}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, file)
+			r.legacyRow(func(a *store.Alert) {
+				a.Due, a.DueAt, a.Channels, a.Delivered = "", nil, []string{"a"}, []string{"a"}
+				a.NotifiedAt = new(r.now.Add(-2 * time.Hour).UnixMilli())
+			})
+			alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+			r.step(5 * time.Minute)
+			r.step(5 * time.Minute)
+			got := r.byChannel()
+			if len(got["a"]) != 0 || len(got["b"]) != 1 || strings.Contains(got["b"][0], "Still open") ||
+				!strings.Contains(got["b"][0], "The aggregate build failed") {
+				t.Fatalf("opening %v", got)
+			}
+			if row := r.rows("jobs")[0]; !slices.Equal(row.Heard, []string{"a", "b"}) {
+				t.Fatalf("row %+v", row)
+			}
+			alert.Fail(r.board, alert.JobAgg, nil)
+			r.step(5 * time.Minute)
+			got = r.byChannel()
+			wantA := 0
+			if name == "a configured" {
+				wantA = 1
+			}
+			if len(got["a"]) != wantA || len(got["b"]) != 2 || !strings.Contains(got["b"][1], "Cleared") ||
+				(wantA == 1 && !strings.Contains(got["a"][0], "Cleared")) {
+				t.Fatalf("clearing %v", got)
+			}
+		})
+	}
+}
+
+// A row from before whose opening nobody took clears: nobody was told, so back within the cooldown its opening goes to
+// a channel that may take it.
+func TestLegacyNeverHeardLeaves(t *testing.T) {
+	r := newRig(t, fmt.Sprintf(twoChannels, ""))
+	r.legacyRow(func(a *store.Alert) { a.Channels, a.Delivered = []string{"b"}, nil })
+	r.down(true)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(time.Minute) // b refuses
+	alert.Fail(r.board, alert.JobAgg, nil)
+	r.step(5 * time.Minute)
+	if row := r.rows("jobs")[0]; row.Due != "" || row.Told != "" || len(row.Heard) != 0 {
+		t.Fatalf("cleared %+v", row)
+	}
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute)
+	if got := r.byChannel(); len(got["a"]) != 1 || !strings.Contains(got["a"][0], "The aggregate build failed") {
+		t.Fatalf("messages %v", got)
+	}
+}
+
+// A row from before of a rule gone at a restart is closed with who heard it: the rule back within the cooldown, its
+// opening goes to the channel that never took it.
+func TestLegacyRetired(t *testing.T) {
+	both := fmt.Sprintf(twoChannels, "")
+	r := newRig(t, `{"channels": {"a": "ntfy://ntfy.example.com/a", "b": "ntfy://ntfy.example.com/b"}, "rules": []}`)
+	r.legacyRow(nil)
+	c := alert.Parse([]byte(both), alert.Known{Domains: []string{"example.com"}, Products: []string{"Lens"}})
+	if err := r.st.SetAlertRule(t.Context(), store.AlertRule{Rule: "jobs", Sig: c.Rules[0].Sig,
+		CheckedAt: r.now.UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	r.step(time.Minute)
+	if row := r.rows("jobs")[0]; row.State != store.AlertCleared || row.Due != "" ||
+		!slices.Equal(row.Heard, []string{"a"}) {
+		t.Fatalf("retired %+v", row)
+	}
+	r.restart(both)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute)
+	if got := r.byChannel(); len(got["a"]) != 0 || len(got["b"]) != 1 ||
+		!strings.Contains(got["b"][0], "The aggregate build failed") {
+		t.Fatalf("messages %v", got)
+	}
+}
+
+// A row from before whose opening was owed only to a channel gone from the file: nobody was told, so it goes to the
+// channel the rule sends to now.
+func TestLegacyOpeningToAChannelGone(t *testing.T) {
+	r := newRig(t, `{"channels": {"a": "ntfy://ntfy.example.com/a"}, "defaults": {"channels": ["a"], "cooldown": "2h"},
+		"rules": [{"name": "jobs", "on": "job.failed"}]}`)
+	r.legacyRow(func(a *store.Alert) { a.Channels, a.Delivered = []string{"b"}, nil })
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(time.Minute) // b is gone: the opening ends
+	if row := r.rows("jobs")[0]; row.Due != "" || row.Told != "" {
+		t.Fatalf("ended %+v", row)
+	}
+	r.step(5 * time.Minute)
+	if got := r.byChannel(); len(got["a"]) != 1 || !strings.Contains(got["a"][0], "The aggregate build failed") {
+		t.Fatalf("messages %v", got)
+	}
+}
+
+// A clearing for a channel gone at a restart reaches nobody: nothing is due, nobody knows it open, and its last
+// delivery stays shown.
+func TestClearReachesNoChannel(t *testing.T) {
+	r := newRig(t, `{"channels": {"x": "ntfy://ntfy.example.com/x"}, "rules": [{"name": "jobs", "on": "job.failed",
+		"channels": ["x"]}]}`)
+	r.step(0)
+	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
+	r.step(5 * time.Minute) // opened, x took it
+	if row := r.rows("jobs")[0]; !slices.Equal(row.Heard, []string{"x"}) {
+		t.Fatalf("opened %+v", row)
+	}
+	r.restart(`{"channels": {"ops": "ntfy://ntfy.example.com/o"}, "rules": [{"name": "jobs", "on": "job.failed",
+		"channels": []}]}`)
+	r.step(5 * time.Minute)
+	alert.Fail(r.board, alert.JobAgg, nil)
+	r.step(5 * time.Minute)
+	row := r.rows("jobs")[0]
+	if row.State != store.AlertCleared || row.Due != "" || row.DueAt != nil || len(row.Heard) != 0 ||
+		row.Told != "clear" {
+		t.Fatalf("row %+v", row)
+	}
+	if !slices.Equal(row.Channels, []string{"x"}) || !slices.Equal(row.Delivered, []string{"x"}) || len(row.Failed) != 0 {
+		t.Errorf("last delivery wiped %+v", row)
+	}
+	if msgs := r.rec.Messages(); len(msgs) != 1 {
+		t.Errorf("messages %+v", msgs)
+	}
+}
