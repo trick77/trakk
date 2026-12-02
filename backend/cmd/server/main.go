@@ -350,7 +350,13 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 	// ranges. A simulated world lives in the documentation ranges and asks no outside service. Without a key the list
 	// is off: no job, no outside lookups, the dashboard says so; the endpoint answers 404.
 	simWorld := simulated != nil || mode == demoRun
-	abusers := &abuse.Job{Store: st, Ref: ref, Manual: cfg.AbusersNever, AllowDocs: simWorld, Report: board}
+	// A simulated world keeps the default threshold: its stories and simcli's check are written against it.
+	tooMany := int64(cfg.AbusersTooMany)
+	if simWorld {
+		tooMany = abuse.DefaultTooMany
+	}
+	abusers := &abuse.Job{Store: st, Ref: ref, Manual: cfg.AbusersNever, TooMany: tooMany, AllowDocs: simWorld,
+		Report: board}
 	if len(cfg.AbusersKeys) > 0 || simWorld {
 		// The tracked sites' addresses join the never-list too; a simulated world answers them from its own DNS.
 		selfOpts := abuse.SelfOptions{FQDN: cfg.PublicFQDN, Lookup: cfg.AbusersSelfLookup && !simWorld,

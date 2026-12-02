@@ -84,6 +84,8 @@ type Config struct {
 	// AbusersSelfLookup asks the public-address services for this host's addresses once a day; off: interfaces,
 	// DNS and the list's fetchers only.
 	AbusersSelfLookup bool
+	// AbusersTooMany is the 429s on one UTC day that make an unknown automated address an offender.
+	AbusersTooMany int
 }
 
 // LoadConfig reads the configuration through lookup, every fault at once.
@@ -117,6 +119,7 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 
 		AbusersEnforce:    r.Bool("BACKEND_ABUSERS_ENFORCE", false),
 		AbusersSelfLookup: r.Bool("BACKEND_ABUSERS_SELF_LOOKUP", true),
+		AbusersTooMany:    r.Int("BACKEND_ABUSERS_TOO_MANY", 20),
 	}
 	for _, k := range r.List("BACKEND_ABUSERS_KEY_SHA256", nil) {
 		if !sha256Hex(k) {
@@ -169,6 +172,9 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 	}
 	if cfg.MaxDBMB < 0 || cfg.LLMDailyCalls < 0 || cfg.LLMDailyTokens < 0 {
 		r.Fail("BACKEND_MAX_DB_MB, BACKEND_LLM_DAILY_CALLS and BACKEND_LLM_DAILY_TOKENS cannot be negative")
+	}
+	if cfg.AbusersTooMany < 1 {
+		r.Fail("BACKEND_ABUSERS_TOO_MANY must be at least 1")
 	}
 	if cfg.SessionSecret != "" && len(cfg.SessionSecret) < 32 {
 		r.Fail("BACKEND_SESSION_SECRET is shorter than 32 characters")

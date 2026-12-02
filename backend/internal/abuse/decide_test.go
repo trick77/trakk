@@ -9,10 +9,10 @@ import (
 	"time"
 )
 
-// suspect is a key whose every request is unknown automated and that was answered minTooMany 429s on a day.
+// suspect is a key whose every request is unknown automated and that was answered DefaultTooMany 429s on a day.
 func suspect(prefix, kind string, requests int64) Key {
 	return Key{Prefix: netip.MustParsePrefix(prefix), ASN: 64500, Kind: kind, Requests: requests, Unknown: requests,
-		TooMany: minTooMany}
+		TooMany: DefaultTooMany}
 }
 
 // polite is a key whose every request is unknown automated, with a person's handful of 404s and no 429.
@@ -348,7 +348,7 @@ func TestDecide(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := summary(Decide(tt.keys, tt.skip))
+			got := summary(Decide(tt.keys, tt.skip, 0))
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("Decide:\n got %q\nwant %q", got, tt.want)
 			}
@@ -474,7 +474,7 @@ func TestDecideWider(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var f *Finding
-			fs := Decide(tt.keys, tt.skip)
+			fs := Decide(tt.keys, tt.skip, 0)
 			for i := range fs {
 				if fs[i].Prefix.String() == tt.prefix {
 					f = &fs[i]
@@ -508,7 +508,7 @@ func TestDecideShareAndSites(t *testing.T) {
 	for i := range 12 {
 		keys[2].Sites = append(keys[2].Sites, fmt.Sprintf("s%02d.example.com", i))
 	}
-	fs := Decide(keys, nil)
+	fs := Decide(keys, nil, 0)
 	if len(fs) != 1 {
 		t.Fatalf("findings %q", summary(fs))
 	}
@@ -520,7 +520,7 @@ func TestDecideShareAndSites(t *testing.T) {
 		t.Errorf("share = %v, want %v", ev.Share, want)
 	}
 	// The suspect keys' errors only: the mixed key's 429s are not summed.
-	if ev.TooMany != 3*minTooMany || ev.NotFound != 60 {
+	if ev.TooMany != 3*DefaultTooMany || ev.NotFound != 60 {
 		t.Errorf("too many %d, not found %d", ev.TooMany, ev.NotFound)
 	}
 	want := []string{"a.example.com", "b.example.com", "s00.example.com", "s01.example.com", "s02.example.com",
@@ -530,9 +530,23 @@ func TestDecideShareAndSites(t *testing.T) {
 	}
 
 	prober := Decide([]Key{{Prefix: netip.MustParsePrefix("198.51.100.7/32"), Kind: "hosting", Requests: 5,
-		Unknown: 0, Protects: true, Probes: []string{"/.env", "/.git/config"}}}, nil)
+		Unknown: 0, Protects: true, Probes: []string{"/.env", "/.git/config"}}}, nil, 0)
 	if len(prober) != 1 || prober[0].Evidence.Share != 1 {
 		t.Errorf("prober share: %+v", prober)
+	}
+}
+
+// The 429 threshold is the caller's (BACKEND_ABUSERS_TOO_MANY), below 1 the default.
+func TestDecideTooMany(t *testing.T) {
+	k := suspect("198.51.100.1/32", "isp", 400)
+	k.TooMany = 5
+	for _, tt := range []struct {
+		tooMany int64
+		want    int
+	}{{5, 1}, {6, 0}, {0, 0}, {-1, 0}} {
+		if got := len(Decide([]Key{k}, nil, tt.tooMany)); got != tt.want {
+			t.Errorf("threshold %d: %d findings, want %d", tt.tooMany, got, tt.want)
+		}
 	}
 }
 
@@ -541,7 +555,7 @@ func TestDecideSkipGetsASN(t *testing.T) {
 	Decide([]Key{suspect("198.51.100.1/32", "isp", 400)}, func(_ netip.Prefix, asn int64) bool {
 		asns = append(asns, asn)
 		return false
-	})
+	}, 0)
 	if !slices.Equal(asns, []int64{64500}) {
 		t.Errorf("skip asns = %v", asns)
 	}
