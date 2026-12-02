@@ -595,6 +595,9 @@ export type AbuserRow = {
   probes: string[];
   share: number;
   sites: string[];
+  // The server's 429s and 404s the listing stood on, 0 when none.
+  too_many: number;
+  not_found: number;
   wider: string;
   wider_prefix: string;
   strikes: number;

@@ -380,7 +380,8 @@ URL too: `-notify-test` always sends. A failed one is tested again at the next s
 line, IPv4 first, for nftables-blacklist to drop. Computed rules
 decide, never the model; each entry is the widest prefix the evidence allows. An unknown automated key is listed only
 when it probed or provoked errors on one UTC day (20 or more 429s, or 50 or more 404s at 30% of its requests), never
-for its volume alone. An entry's time starts at its first
+for its volume alone. Only a site with a server feed (`/api/feed`) lists anyone: the 429s, the 404s and the probes
+are its server's answers. An entry's time starts at its first
 fetch and grows with every return. Contract: [backend/api/openapi.yaml](backend/api/openapi.yaml).
 
 Create a key and its hash with

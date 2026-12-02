@@ -28,6 +28,9 @@ type abuserRow struct {
 	Probes   []string `json:"probes"`
 	Share    float64  `json:"share"`
 	Sites    []string `json:"sites"`
+	// TooMany and NotFound are the evidence's 429s and 404s, 0 when none.
+	TooMany  int64 `json:"too_many"`
+	NotFound int64 `json:"not_found"`
 	// Wider is why the next wider level was not listed (abuse.Wider*), "" when none is left; WiderPrefix that level.
 	Wider       string `json:"wider"`
 	WiderPrefix string `json:"wider_prefix"`
@@ -165,7 +168,7 @@ func (s *Server) abuserRow(a store.Abuser) abuserRow {
 	}
 	return abuserRow{Prefix: a.Prefix, ASN: a.ASN, Network: name, Kind: kind, Rule: a.Rule, Level: ev.Level,
 		Requests: ev.Requests, Keys: ev.Keys, Children: ev.Children, Probes: probes, Share: ev.Share, Sites: sites,
-		Wider: ev.Wider, WiderPrefix: ev.WiderPrefix, Strikes: a.Strikes,
+		TooMany: ev.TooMany, NotFound: ev.NotFound, Wider: ev.Wider, WiderPrefix: ev.WiderPrefix, Strikes: a.Strikes,
 		DecidedAt: iso(a.DecidedAt), ServedAt: iso(a.ServedAt), UntilAt: iso(a.UntilAt)}
 }
 

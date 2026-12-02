@@ -1,11 +1,12 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { Addresses, ladder, widePrefix } from "./AbusersPage";
+import { Addresses, Errors, ladder, widePrefix } from "./AbusersPage";
 import type { Abusers } from "./api";
+import { SEP, num } from "./format";
 import { fixtureFetch } from "./fixtures";
 
 describe("abusers fetchers", () => {
-  it("names each fetcher's key and none for the own addresses", async () => {
+  it("names each fetcher's key and a dash for the own addresses", async () => {
     const d = (await (
       await fixtureFetch()("/api/dash/abusers")
     ).json()) as Abusers;
@@ -21,7 +22,28 @@ describe("abusers fetchers", () => {
     screen.getByRole("columnheader", { name: "Key" });
     expect(cells("192.0.2.10").slice(1, 3)).toEqual(["Fetcher", "3f9a1c07"]);
     expect(cells("198.51.100.40").slice(1, 3)).toEqual(["Fetcher", "b84e52d1"]);
-    expect(cells("2001:db8::1")[2]).toBe("");
+    expect(cells("2001:db8::1")[2]).toBe("–");
+  });
+});
+
+describe("abusers evidence", () => {
+  it("shows the 429s and the 404s a prefix was listed for, none without", async () => {
+    const d = (await (
+      await fixtureFetch()("/api/dash/abusers")
+    ).json()) as Abusers;
+    const row = (prefix: string) => d.listed.find((r) => r.prefix === prefix)!;
+    const { container, rerender } = render(
+      <Errors r={row("2001:db8:4f2a::/48")} />,
+    );
+    expect(container.textContent).toBe(`${num(1340)}× 429`);
+    rerender(<Errors r={row("2001:db8:ff00:1::/64")} />);
+    expect(container.textContent).toBe("870× 404");
+    rerender(
+      <Errors r={{ ...row("198.51.100.23/32"), too_many: 5, not_found: 9 }} />,
+    );
+    expect(container.textContent).toBe(`5× 429${SEP}9× 404`);
+    rerender(<Errors r={row("198.51.100.23/32")} />);
+    expect(container.textContent).toBe("");
   });
 });
 

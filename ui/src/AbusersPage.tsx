@@ -107,6 +107,15 @@ function Small({ children }: { children: ReactNode }) {
   return <span className="block text-[12px] text-muted">{children}</span>;
 }
 
+// The server's 429s and 404s the listing stood on, none when it had neither.
+export function Errors({ r }: { r: AbuserRow }) {
+  const parts = [
+    r.too_many > 0 && `${num(r.too_many)}× 429`,
+    r.not_found > 0 && `${num(r.not_found)}× 404`,
+  ].filter(Boolean);
+  return parts.length ? <Small>{parts.join(SEP)}</Small> : null;
+}
+
 function RulePill({ rule }: { rule: string }) {
   const [text, color] = Object.hasOwn(RULE, rule) ? RULE[rule] : [rule, null];
   return (
@@ -302,6 +311,7 @@ function PrefixRow({
         <td className="n">
           {num(r.requests)} {r.requests === 1 ? "request" : "requests"}
           <Small>{keysText(r)}</Small>
+          <Errors r={r} />
         </td>
       </tr>
       {open && (
@@ -565,7 +575,13 @@ export function Addresses({ d }: { d: Abusers }) {
                 <tr key={`${a.role}|${a.addr}`}>
                   <td className="min-w-[140px]">{mono(a.addr)}</td>
                   <td className="whitespace-nowrap">{a.role}</td>
-                  <td>{a.key ? mono(a.key, false) : null}</td>
+                  <td>
+                    {a.key ? (
+                      mono(a.key, false)
+                    ) : (
+                      <span className="text-muted">–</span>
+                    )}
+                  </td>
                   <td className="min-w-[140px]">
                     {a.network || <span className="text-muted">–</span>}
                   </td>

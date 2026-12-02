@@ -179,13 +179,22 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 		if e.Requests == 0 && len(e.probes) == 0 {
 			continue
 		}
-		// The day with most 429s, and the day with most 404s, the earliest of a tie: map order must not pick its
-		// requests.
-		notFoundDay := int64(-1)
+		// The day with most 429s; for 404s a day whose 404s are at least 30% of its served requests (mirrors
+		// abuse.minNotFoundShare) over any day under it, then the most 404s, then the earliest: a busy day's many
+		// 404s at a low share must not hide a day that qualifies, and map order must not pick its requests.
+		notFoundDay, notFoundShare := int64(-1), false
 		for d, l := range days[p] {
 			e.TooMany = max(e.TooMany, l.tooMany)
-			if l.notFound > e.NotFound || (l.notFound > 0 && l.notFound == e.NotFound && d < notFoundDay) {
-				e.NotFound, e.NotFoundOf, notFoundDay = l.notFound, l.served, d
+			if l.notFound == 0 {
+				continue
+			}
+			share := l.notFound*10 >= l.served*3
+			better := notFoundDay < 0 || (share && !notFoundShare)
+			if !better && share == notFoundShare {
+				better = l.notFound > e.NotFound || (l.notFound == e.NotFound && d < notFoundDay)
+			}
+			if better {
+				e.NotFound, e.NotFoundOf, notFoundDay, notFoundShare = l.notFound, l.served, d, share
 			}
 		}
 		for path := range e.probes {
