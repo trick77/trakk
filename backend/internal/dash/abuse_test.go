@@ -98,10 +98,10 @@ func TestAbuseKeys(t *testing.T) {
 	if len(keys) != 5 {
 		t.Errorf("%d keys: %+v", len(keys), keys)
 	}
-	// The 20th on both sites is its busiest day: 30 + 20 429s over the 18th's 40, 35 + 30 404s of 400 + 50 over the
-	// 18th's 60; its latest request on the other.
-	if k := by["203.0.113.5/32"]; k.Requests != 550 || k.Unknown != 550 || k.TooMany != 50 || k.NotFound != 65 ||
-		k.NotFoundOf != 450 || k.Protects || k.ASN != 64500 || len(k.Probes) != 0 ||
+	// The 20th on both sites is its busiest day for 429s: 30 + 20 over the 18th's 40. Its 404s, 35 + 30 of 400 + 50,
+	// stay under 30%: the 18th's 60 of 100 count. Its latest request on the other.
+	if k := by["203.0.113.5/32"]; k.Requests != 550 || k.Unknown != 550 || k.TooMany != 50 || k.NotFound != 60 ||
+		k.NotFoundOf != 100 || k.Protects || k.ASN != 64500 || len(k.Probes) != 0 ||
 		!k.LastSeen.Equal(time.UnixMilli(at("2026-11-20T12:00:49Z"))) ||
 		!slices.Equal(k.Sites, []string{plainSite, feedSite}) {
 		t.Errorf("scraper %+v", k)
@@ -159,7 +159,7 @@ func TestAbuseKeys(t *testing.T) {
 		t.Fatalf("addrs cut, raw there: complete %v, %v", complete, err)
 	}
 	for _, k := range keys {
-		if k.Prefix.String() == "203.0.113.5/32" && (k.Requests != 550 || k.TooMany != 50 || k.NotFound != 65 ||
+		if k.Prefix.String() == "203.0.113.5/32" && (k.Requests != 550 || k.TooMany != 50 || k.NotFound != 60 ||
 			!slices.Equal(k.Sites, []string{plainSite, feedSite})) {
 			t.Errorf("addrs cut, raw there: scraper %+v", k)
 		}
@@ -197,8 +197,8 @@ func TestAbuseKeysPendingToday(t *testing.T) {
 	}
 }
 
-// A key's errors are summed over the sites per UTC day: 10 429s and 15 404s on each of four sites the 20th beat one
-// site's 30 429s and 50 404s the 19th. A browser's event never counts.
+// A key's errors are summed over the sites per UTC day: 10 429s and 50 404s of 150 on each of four sites the 20th
+// beat one site's 30 429s and 50 404s of 80 the 19th, both days at 30% or more. A browser's event never counts.
 func TestAbuseKeysErrorsAcrossSites(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "app.db"))
@@ -231,7 +231,7 @@ func TestAbuseKeysErrorsAcrossSites(t *testing.T) {
 			switch {
 			case i < 10:
 				status = 429
-			case i < 25:
+			case i < 60:
 				status = 404
 			}
 			ev := abuseEvent(at("2026-11-20T10:00:00Z")+int64(n)*3_600_000+int64(i)*1000, "203.0.113.5", "curl/8",
@@ -262,7 +262,38 @@ func TestAbuseKeysErrorsAcrossSites(t *testing.T) {
 	if err != nil || !complete || len(keys) != 1 {
 		t.Fatalf("keys %+v, complete %v, %v", keys, complete, err)
 	}
-	if k := keys[0]; k.TooMany != 40 || k.NotFound != 60 || k.NotFoundOf != 600 || !slices.Equal(k.Sites, domains) {
+	if k := keys[0]; k.TooMany != 40 || k.NotFound != 200 || k.NotFoundOf != 600 || !slices.Equal(k.Sites, domains) {
+		t.Errorf("key %+v", k)
+	}
+}
+
+// A day whose 404s are at least 30% of its served requests beats a day with more 404s under 30%: 60 of 100 the 18th
+// over 70 of 1000 the 20th, so the key's 404s qualify.
+func TestAbuseKeysNotFoundShare(t *testing.T) {
+	r, insert := exactRig(t)
+	var evs []store.Event
+	for i := range 1000 {
+		status := 200
+		if i < 70 {
+			status = 404
+		}
+		evs = append(evs, abuseEvent(at("2026-11-20T10:00:00Z")+int64(i)*1000, "203.0.113.5", "curl/8", "/p",
+			status, store.ClsUnknown, 64500))
+	}
+	for i := range 100 {
+		status := 200
+		if i < 60 {
+			status = 404
+		}
+		evs = append(evs, abuseEvent(at("2026-11-18T10:00:00Z")+int64(i)*1000, "203.0.113.5", "curl/8", "/p",
+			status, store.ClsUnknown, 64500))
+	}
+	insert(evs...)
+	keys, complete, err := r.s.AbuseKeys(t.Context(), time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), r.end)
+	if err != nil || !complete || len(keys) != 1 {
+		t.Fatalf("keys %+v, complete %v, %v", keys, complete, err)
+	}
+	if k := keys[0]; k.NotFound != 60 || k.NotFoundOf != 100 {
 		t.Errorf("key %+v", k)
 	}
 }
