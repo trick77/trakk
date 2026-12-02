@@ -1,6 +1,13 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { Addresses, Errors, Prefixes, ladder, widePrefix } from "./AbusersPage";
+import {
+  Addresses,
+  Errors,
+  Health,
+  Prefixes,
+  ladder,
+  widePrefix,
+} from "./AbusersPage";
 import type { Abusers } from "./api";
 import { SEP, num, when } from "./format";
 import { fixtureFetch } from "./fixtures";
@@ -66,6 +73,54 @@ describe("abusers fetchers", () => {
       .filter((r) => within(r).queryByText("192.0.2.10"));
     expect(rows).toHaveLength(1);
     expect(within(rows[0]).getAllByRole("cell")[1].textContent).toBe("Fetcher");
+  });
+});
+
+describe("abusers health", () => {
+  it("counts every never-listed address once and this host's apart", async () => {
+    const d = (await (
+      await fixtureFetch()("/api/dash/abusers")
+    ).json()) as Abusers;
+    const own = d.self.find((a) => !a.host)!;
+    // A fetcher also held as a self row: one address, not this host's.
+    const fetcher = { ...own, addr: "192.0.2.10", source: "fetcher" };
+    const { rerender } = render(
+      <Health d={{ ...d, self: [...d.self, fetcher] }} now={Date.now()} />,
+    );
+    screen.getByText("Addresses never listed");
+    const row = () => screen.getByText(/this host$/).textContent;
+    // 2 own, 1 site, 2 fetchers (one of them also a self row).
+    expect(row()).toBe(`5 addresses${SEP}2 this host`);
+
+    // Two own rows and a site's two: four never listed, two this host's.
+    const site = d.self.find((a) => a.host)!;
+    const self = [
+      ...d.self.filter((a) => !a.host),
+      site,
+      { ...site, addr: "2001:db8::80" },
+    ];
+    rerender(<Health d={{ ...d, self, fetches: [] }} now={Date.now()} />);
+    expect(row()).toBe(`4 addresses${SEP}2 this host`);
+  });
+
+  it("leaves out a fetcher the never-list has forgotten", async () => {
+    const d = (await (
+      await fixtureFetch()("/api/dash/abusers")
+    ).json()) as Abusers;
+    const now = Date.now();
+    const ago = (days: number) =>
+      new Date(now - days * 86_400_000).toISOString();
+    const [a, b] = d.fetches;
+    const fetches = [
+      { ...a, last_at: ago(29) },
+      { ...b, last_at: ago(31) },
+      { ...b, addr: "198.51.100.41", last_at: null },
+    ];
+    render(<Health d={{ ...d, fetches }} now={now} />);
+    // 2 own, 1 site, the fetcher fetched 29 days ago.
+    expect(screen.getByText(/this host$/).textContent).toBe(
+      `4 addresses${SEP}2 this host`,
+    );
   });
 });
 
