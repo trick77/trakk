@@ -12,20 +12,19 @@ const (
 	// minProbes: one 4xx on /.env is a typo or a stale link; two distinct probe targets are a scan. WordPress's own
 	// endpoints count only on a key nobody protects: a site's owner gets 403s there from a security plugin.
 	minProbes = 2
-	// scrapeMinRequests and scrapeMinPace match dash/block.go's blockMinRequests and blockMinPace: one key alone is
-	// listed only at the volume the dashboard already proposes to block.
-	scrapeMinRequests = 300
-	scrapeMinPace     = 0.1
+	// minTooMany: the site told it to slow down, twenty times in a day it did not.
+	minTooMany = 20
+	// minNotFound, minNotFoundShare: a person's stale links stay a handful; a scanner guessing URLs misses at a high
+	// share.
+	minNotFound      = 50
+	minNotFoundShare = 0.30
 	// minShare: a wider prefix holds strangers too; nine in ten of its requests automated keeps people out.
 	minShare = 0.90
-	// wideMinUnknown: a wider level needs the volume of one blockable key, unless a prober is inside.
-	wideMinUnknown = 300
-	// minChildren56, minChildren48, minChildren24, minChildrenAnnounced: one suspect key is listed as itself, a
-	// wider level needs several distinct suspect children so one tenant does not list its neighbours.
-	minChildren56        = 2
-	minChildren48        = 3
-	minChildren24        = 3
-	minChildrenAnnounced = 3
+	// minChildren56, minChildren48, minChildren24: one suspect key is listed as itself, a wider level needs several
+	// distinct suspect children so one tenant does not list its neighbours. The announced level's scale with its size.
+	minChildren56 = 2
+	minChildren48 = 3
+	minChildren24 = 3
 	// minAnnouncedBits4, minAnnouncedBits6: an announced prefix wider than these is a carrier's aggregate, not a
 	// tenant's range.
 	minAnnouncedBits4 = 16
@@ -55,12 +54,14 @@ type Key struct {
 	Announced netip.Prefix // announced prefix holding the key; invalid when unknown
 	Requests  int64        // every request in the window
 	Unknown   int64        // requests classed unknown automated (pending counts as unknown)
-	PeakDay   int64        // most unknown requests on one UTC day
-	PeakMS    int64        // active ms of that day (pace = PeakDay / (PeakMS/1000))
-	Probes    []string     // distinct probe paths it got a 4xx on
-	Protects  bool         // a human, known bot, monitor or api client was seen on this key in the window
-	LastSeen  time.Time    // the key's latest request in the window
-	Sites     []string     // domains the key was seen on, sorted
+	// TooMany, NotFound, NotFoundOf: summed over the sites per UTC day, then the window's busiest day.
+	TooMany    int64     // most 429 answers on one UTC day
+	NotFound   int64     // most 404 answers on one UTC day
+	NotFoundOf int64     // the server-answered requests of NotFound's day
+	Probes     []string  // distinct probe paths it got a 4xx on
+	Protects   bool      // a human, known bot, monitor or api client was seen on this key in the window
+	LastSeen   time.Time // the key's latest request in the window
+	Sites      []string  // domains the key was seen on, sorted
 }
 
 // Evidence is what a finding rests on, stored as JSON with the row.
@@ -78,6 +79,9 @@ type Evidence struct {
 	// is the ladder's widest; WiderPrefix is that level.
 	Wider       string `json:"wider,omitempty"`
 	WiderPrefix string `json:"wider_prefix,omitempty"`
+	// TooMany and NotFound are the suspect keys' TooMany and NotFound inside the listed prefix, summed.
+	TooMany  int64 `json:"too_many,omitempty"`
+	NotFound int64 `json:"not_found,omitempty"`
 }
 
 // Reasons in Evidence.Wider, the first one the next wider level failed.
@@ -85,7 +89,6 @@ const (
 	WiderPerson   = "person"   // a protector inside
 	WiderShare    = "share"    // automated share under minShare
 	WiderChildren = "children" // too few distinct suspect children
-	WiderVolume   = "volume"   // under wideMinUnknown unknown requests and no prober
 	WiderNever    = "never"    // the never-list refused it
 	WiderKind     = "kind"     // the network kind caps the width: not hosting
 	WiderFloor    = "floor"    // the announced prefix is a carrier's aggregate, or not wider
@@ -123,16 +126,20 @@ func (k *Key) prober() bool {
 	return len(strong) >= minProbes || (!k.Protects && len(all) >= minProbes)
 }
 
+// offender is a key the sites answered with errors it provoked: many 429s on a day, or many 404s at a high share of
+// that day's requests.
+func (k *Key) offender() bool {
+	return k.TooMany >= minTooMany ||
+		(k.NotFound >= minNotFound && float64(k.NotFound) >= minNotFoundShare*float64(k.NotFoundOf))
+}
+
+// suspect is a prober, or an unknown automated key nobody protects that provoked errors. Volume alone never makes
+// one: a polite crawler missing from the bot list (no IP list published) is not listed.
 func (k *Key) suspect() bool {
-	return k.prober() || (k.Requests > 0 && k.Unknown == k.Requests && !k.Protects)
+	return k.prober() || (k.Requests > 0 && k.Unknown == k.Requests && !k.Protects && k.offender())
 }
 
 func (k *Key) protector() bool { return k.Protects && !k.prober() }
-
-func (k *Key) scraper() bool {
-	return k.suspect() && k.PeakDay >= scrapeMinRequests &&
-		float64(k.PeakDay)*1000/float64(max(k.PeakMS, 1000)) >= scrapeMinPace
-}
 
 // automated is the key's requests counted as automated: a prober's all of them, whatever their class.
 func (k *Key) automated() int64 {
@@ -187,8 +194,8 @@ func child(k *Key, name string) netip.Prefix {
 	return netip.PrefixFrom(a, 48).Masked()
 }
 
-func minChildren(name string) int {
-	switch name {
+func minChildren(l level) int {
+	switch l.name {
 	case level56:
 		return minChildren56
 	case level48:
@@ -196,9 +203,22 @@ func minChildren(name string) int {
 	case level24:
 		return minChildren24
 	case levelAnnounced:
-		return minChildrenAnnounced
+		return minChildrenAnnounced(l.p)
 	}
 	return 1
+}
+
+// minChildrenAnnounced is the distinct suspect /24s (v4) or /48s (v6) an announced prefix needs: one in sixteen of
+// its blocks, at least 3. A /16 with 3 suspect /24s lists those, not 256 /24s of strangers. levels() keeps v4 at
+// /16 or narrower and v6 at /32 or narrower: at most 65536 blocks.
+func minChildrenAnnounced(p netip.Prefix) int {
+	var blocks int
+	if p.Addr().Is4() {
+		blocks = 1 << max(24-p.Bits(), 0)
+	} else {
+		blocks = 1 << max(48-p.Bits(), 0)
+	}
+	return max(3, (blocks+15)/16)
 }
 
 // beyond is the level past the end of the key's ladder and why levels() stopped short of it: the network kind for a
@@ -231,6 +251,8 @@ type stats struct {
 	probes         []string
 	sites          []string
 	lastSeen       time.Time // the suspect keys' latest request
+	tooMany        int64     // the suspect keys' TooMany, summed
+	notFound       int64     // the suspect keys' NotFound, summed
 	asns           []int64   // the distinct ASNs of the keys inside, sorted, 0 left out
 }
 
@@ -273,7 +295,7 @@ func (d *decider) stats(l level) *stats {
 	s := &stats{}
 	d.cache[l] = s
 	in := d.inside(l.p)
-	var automated, suspUnknown int64
+	var automated int64
 	protector, allHosting := false, true
 	children := map[netip.Prefix]bool{}
 	probes, sites := map[string]bool{}, map[string]bool{}
@@ -290,7 +312,8 @@ func (d *decider) stats(l level) *stats {
 			s.prober = true
 		}
 		if k.suspect() {
-			suspUnknown += k.Unknown
+			s.tooMany += k.TooMany
+			s.notFound += k.NotFound
 			children[child(k, l.name)] = true
 			if k.LastSeen.After(s.lastSeen) {
 				s.lastSeen = k.LastSeen
@@ -321,9 +344,9 @@ func (d *decider) stats(l level) *stats {
 		s.probes = s.probes[:maxEvidenceProbes]
 	}
 	if l.name == levelAddr {
-		// The key alone: a scraper or a prober, whatever its neighbours.
+		// The key alone: a suspect (an offender or a prober), whatever its neighbours.
 		for i := range in {
-			s.pass = s.pass || in[i].scraper() || in[i].prober()
+			s.pass = s.pass || in[i].suspect()
 		}
 		return s
 	}
@@ -333,10 +356,8 @@ func (d *decider) stats(l level) *stats {
 		s.fail = WiderPerson
 	case s.requests <= 0 || float64(automated) < minShare*float64(s.requests):
 		s.fail = WiderShare
-	case s.children < minChildren(l.name):
+	case s.children < minChildren(l):
 		s.fail = WiderChildren
-	case suspUnknown < wideMinUnknown && !s.prober:
-		s.fail = WiderVolume
 	case wide && !allHosting:
 		s.fail = WiderKind
 	}
@@ -428,7 +449,7 @@ func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool) []Finding {
 			rule = "prober"
 		}
 		ev := Evidence{Requests: s.requests, Keys: s.keys, Children: s.children, Probes: s.probes, Level: p.name,
-			Sites: s.sites, Wider: p.wider}
+			Sites: s.sites, Wider: p.wider, TooMany: s.tooMany, NotFound: s.notFound}
 		if s.requests > 0 {
 			ev.Share = min(1, float64(s.automated)/float64(s.requests))
 		}
