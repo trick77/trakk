@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // suspect is a key whose every request is unknown automated and that was answered minTooMany 429s on a day.
@@ -496,6 +497,11 @@ func TestDecideShareAndSites(t *testing.T) {
 		suspect("2001:db8:1:3::/64", "hosting", 100),
 		{Prefix: netip.MustParsePrefix("2001:db8:1:4::/64"), Kind: "hosting", Requests: 34, Unknown: 1, TooMany: 7},
 	}
+	seen := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	keys[0].LastSeen = seen.Add(-time.Hour)
+	keys[1].LastSeen = seen
+	keys[2].LastSeen = seen.Add(-2 * time.Hour)
+	keys[3].LastSeen = seen.Add(time.Hour) // not a suspect: moves nothing
 	keys[0].Sites = []string{"b.example.com", "a.example.com"}
 	keys[1].Sites = []string{"a.example.com"}
 	keys[2].NotFound, keys[2].NotFoundOf = 60, 100
@@ -507,6 +513,9 @@ func TestDecideShareAndSites(t *testing.T) {
 		t.Fatalf("findings %q", summary(fs))
 	}
 	ev := fs[0].Evidence
+	if ev.LastSeen != seen.UnixMilli() {
+		t.Errorf("last seen = %d, want %d", ev.LastSeen, seen.UnixMilli())
+	}
 	if want := 301.0 / 334; ev.Share != want {
 		t.Errorf("share = %v, want %v", ev.Share, want)
 	}
