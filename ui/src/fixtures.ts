@@ -2318,10 +2318,9 @@ function alerts(q: URLSearchParams): Alerts | null {
 // The abusers list in shadow mode, its times relative to now: a v4 prober at
 // strike 2 six days into its listing, a v6 scraper whose time has not
 // started (never fetched since) and that a person kept from going wider, a
-// listing the never-list covers now, one expired, one fetcher, two own
-// addresses and a complete pass 12 minutes ago. Last seen, requests and
-// strikes each order the listed rows differently; the never-listed one has no
-// last seen.
+// listing the never-list covers now, one fetcher, two own addresses and a
+// complete pass 12 minutes ago. Last seen, requests and strikes each order
+// the listed rows differently; the never-listed one has no last seen.
 function abusers(now = Date.now()): Abusers {
   const at = (msAgo: number) => new Date(now - msAgo).toISOString();
   const H = 3_600_000;
@@ -2401,32 +2400,6 @@ function abusers(now = Date.now()): Abusers {
         until_at: null,
         last_seen_at: null,
         never: true,
-      },
-    ],
-    expired: [
-      {
-        prefix: "203.0.113.0/24",
-        asn: 64502,
-        network: "AS64502 Example Datacenter",
-        kind: "hosting",
-        rule: "scraper",
-        level: "/24",
-        requests: 9610,
-        keys: 14,
-        children: 14,
-        probes: [],
-        share: 0.93,
-        sites: ["api.example.com"],
-        too_many: 0,
-        not_found: 0,
-        wider: "",
-        wider_prefix: "",
-        strikes: 1,
-        decided_at: at(10 * D + 5 * 60_000),
-        served_at: at(10 * D),
-        until_at: at(9 * D),
-        last_seen_at: at(9 * D + 2 * H),
-        expired_at: at(9 * D),
       },
     ],
     fetches: [
@@ -2677,7 +2650,6 @@ export function fixtureFetch(opt: FixtureOptions = {}) {
                 enforce: false,
                 no_self: true,
                 listed: [],
-                expired: [],
                 fetches: [],
                 self: [],
               }

@@ -4718,7 +4718,6 @@ describe("abusers page", () => {
     within(prefixes).getByText("never listed (own or protected address)");
     within(prefixes).getByText(/^starts at the first fetch · 1 day$/);
     within(prefixes).getByText(/^6 of 14 days/);
-    expect(within(prefixes).queryByText("203.0.113.0/24")).toBeNull();
     // The backend's name holds the AS number: beneath it the kind alone.
     const net = within(prefixes)
       .getByText("AS64500 Example Hosting")
@@ -4727,10 +4726,6 @@ describe("abusers page", () => {
 
     // The filters switch rows.
     const show = within(prefixes).getByRole("group", { name: "Show" });
-    fireEvent.click(within(show).getByRole("button", { name: "Expired 1" }));
-    within(prefixes).getByText("203.0.113.0/24");
-    expect(within(prefixes).queryByText("198.51.100.23/32")).toBeNull();
-    within(prefixes).getByText(/^ended /);
     fireEvent.click(within(show).getByRole("button", { name: "Probers" }));
     within(prefixes).getByText("198.51.100.23/32");
     expect(within(prefixes).queryByText("2001:db8:4f2a::/48")).toBeNull();
@@ -4780,7 +4775,7 @@ describe("abusers page", () => {
     within(who).getByText(/^This host · DNS$/);
     within(who).getByText(/^This host · interface$/);
     within(who).getByText("2001:db8::1");
-    for (const r of ["Listed", "Expired", "Fetchers", "Own addresses"])
+    for (const r of ["Listed", "Fetchers", "Own addresses"])
       expect(screen.queryByRole("region", { name: r })).toBeNull();
     expect(document.body.textContent).not.toMatch(/blacklist|block/i);
   });

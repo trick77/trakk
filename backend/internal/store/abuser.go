@@ -38,9 +38,25 @@ func msOf(t time.Time) sql.NullInt64 {
 	return sql.NullInt64{Int64: t.UnixMilli(), Valid: true}
 }
 
+// The abuser reads: every row, or the live ones only; both by prefix.
+const (
+	abusersAll  = `SELECT ` + abuserCols + ` FROM abuser ORDER BY prefix`
+	abusersLive = `SELECT ` + abuserCols + ` FROM abuser WHERE expired_at IS NULL ORDER BY prefix`
+)
+
 // Abusers are the list's rows, live and expired, by prefix.
 func (s *Store) Abusers(ctx context.Context) ([]Abuser, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+abuserCols+` FROM abuser ORDER BY prefix`)
+	return s.abusers(ctx, abusersAll)
+}
+
+// LiveAbusers are the list's live rows, by prefix; expired ones stay stored for the strike ladder.
+func (s *Store) LiveAbusers(ctx context.Context) ([]Abuser, error) {
+	return s.abusers(ctx, abusersLive)
+}
+
+// abusers are the rows query (abusersAll or abusersLive) reads.
+func (s *Store) abusers(ctx context.Context, query string) ([]Abuser, error) {
+	rows, err := s.DB.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
