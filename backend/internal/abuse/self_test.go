@@ -405,3 +405,101 @@ func TestSelf_NoPublic(t *testing.T) {
 		t.Error("NoSelf false without rows")
 	}
 }
+
+// A tracked site's A and AAAA records join as source dns with the domain as host; an address this host owns too keeps
+// its own source and no host, a failing site keeps its stored rows, and every lookup has a deadline.
+func TestSelf_Sites(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	now := time.UnixMilli(1_700_000_000_000)
+	if err := st.PutSelfAddrs(ctx, []store.SelfAddr{{Addr: "192.0.2.90", Source: "dns", Host: "example.net",
+		SeenAt: now.Add(-time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var asked []string
+	var buf bytes.Buffer
+	s := NewSelf(SelfOptions{
+		Sites:   []string{"example.com", "example.org", "example.net"},
+		Timeout: time.Minute,
+		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			mu.Lock()
+			asked = append(asked, host)
+			mu.Unlock()
+			if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > time.Minute {
+				t.Errorf("%s: lookup without the timeout's deadline", host)
+			}
+			switch host {
+			case "example.com":
+				return addrs("192.0.2.80", "2001:db8::80"), nil
+			case "example.org":
+				return addrs("198.51.100.4"), nil
+			}
+			return nil, errors.New("SERVFAIL")
+		},
+		Interfaces: func() ([]netip.Addr, error) { return addrs("198.51.100.4"), nil },
+		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
+		Now:        func() time.Time { return now },
+		AllowDocs:  true,
+	})
+	rows, err := s.Refresh(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byAddr(rows)
+	want := map[string]store.SelfAddr{
+		"192.0.2.80":   {Source: "dns", Host: "example.com"},
+		"2001:db8::80": {Source: "dns", Host: "example.com"},
+		"198.51.100.4": {Source: "iface"},
+		"192.0.2.90":   {Source: "dns", Host: "example.net"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("rows %+v", rows)
+	}
+	for a, w := range want {
+		if g := got[a]; g.Source != w.Source || g.Host != w.Host {
+			t.Errorf("%s = %+v, want %+v", a, g, w)
+		}
+	}
+	if len(asked) != 3 {
+		t.Errorf("asked %v", asked)
+	}
+	log := buf.String()
+	for _, l := range []string{
+		`level=WARN msg="Site address DNS lookup failed" domain=example.net`,
+		`level=INFO msg="Own address" addr=192.0.2.80 source=dns asn=0 prefix="" network="" host=example.com`,
+	} {
+		if !strings.Contains(log, l) {
+			t.Errorf("missing %q in:\n%s", l, log)
+		}
+	}
+	if NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
+		t.Error("NoSelf with a public interface address")
+	}
+}
+
+// Sites' addresses alone are no address of this host: the list stays empty and the error says so.
+func TestSelf_SitesOnly(t *testing.T) {
+	st := openStore(t)
+	var buf bytes.Buffer
+	s := NewSelf(SelfOptions{
+		Sites:      []string{"example.com"},
+		Resolve:    func(context.Context, string) ([]netip.Addr, error) { return addrs("192.0.2.80"), nil },
+		Interfaces: func() ([]netip.Addr, error) { return nil, nil },
+		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
+		AllowDocs:  true,
+	})
+	rows, err := s.Refresh(t.Context(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Host != "example.com" {
+		t.Errorf("rows %+v", rows)
+	}
+	if !strings.Contains(buf.String(), `level=ERROR msg="No public address of this host known`) {
+		t.Errorf("no error line:\n%s", buf.String())
+	}
+	if !NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
+		t.Error("a site's address ends NoSelf")
+	}
+}

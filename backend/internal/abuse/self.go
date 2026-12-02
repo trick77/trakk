@@ -23,6 +23,7 @@ import (
 // SelfOptions configures NewSelf.
 type SelfOptions struct {
 	FQDN       string                                                            // PUBLIC_FQDN; its A/AAAA records are own addresses
+	Sites      []string                                                          // tracked sites' domains: A/AAAA are site addresses
 	Lookup     bool                                                              // ask the public-address services; off: interfaces, DNS and fetchers only
 	V4URLs     []string                                                          // first answer wins
 	V6URLs     []string                                                          // first answer wins
@@ -113,7 +114,7 @@ func interfaceAddrs() ([]netip.Addr, error) {
 func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, error) {
 	now := s.o.Now()
 	found := map[string]store.SelfAddr{}
-	add := func(a netip.Addr, source string, seen time.Time) {
+	add := func(a netip.Addr, source, host string, seen time.Time) {
 		a = a.Unmap()
 		if !a.IsValid() || reserved(hostPrefix(a), s.o.AllowDocs) {
 			return
@@ -121,31 +122,41 @@ func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, 
 		if _, ok := found[a.String()]; ok {
 			return
 		}
-		found[a.String()] = store.SelfAddr{Addr: a.String(), Source: source, SeenAt: seen}
+		found[a.String()] = store.SelfAddr{Addr: a.String(), Source: source, Host: host, SeenAt: seen}
 	}
 
 	if s.o.Lookup {
 		if a, ok := s.lookup(ctx, "v4"); ok {
-			add(a, "lookup", now)
+			add(a, "lookup", "", now)
 		}
 		if a, ok := s.lookup(ctx, "v6"); ok {
-			add(a, "lookup", now)
+			add(a, "lookup", "", now)
 		}
 	}
 	if s.o.FQDN != "" {
-		as, err := s.o.Resolve(ctx, s.o.FQDN)
+		as, err := s.resolve(ctx, s.o.FQDN)
 		if err != nil {
 			s.o.Log.Warn("Own address DNS lookup failed", "fqdn", s.o.FQDN, logging.Err(err))
 		}
 		for _, a := range as {
-			add(a, "dns", now)
+			add(a, "dns", "", now)
 		}
 	}
 	if as, err := s.o.Interfaces(); err != nil {
 		s.o.Log.Warn("Own interface addresses unreadable", logging.Err(err))
 	} else {
 		for _, a := range as {
-			add(a, "iface", now)
+			add(a, "iface", "", now)
+		}
+	}
+	// A site's address after this host's own: an address both share keeps its own source and no host.
+	for _, d := range s.o.Sites {
+		as, err := s.resolve(ctx, d)
+		if err != nil {
+			s.o.Log.Warn("Site address DNS lookup failed", "domain", d, logging.Err(err))
+		}
+		for _, a := range as {
+			add(a, "dns", d, now)
 		}
 	}
 
@@ -168,7 +179,7 @@ func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, 
 		if err != nil || other[a.Unmap().String()] || f.LastAt.Before(now.Add(-selfForget)) {
 			continue
 		}
-		add(a, "fetcher", f.LastAt)
+		add(a, "fetcher", "", f.LastAt)
 	}
 
 	nets := s.o.Networks()
@@ -195,6 +206,13 @@ func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, 
 	return all, nil
 }
 
+// resolve is one DNS lookup under the request timeout: a hung resolver must not stall the pass.
+func (s *Self) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
+	defer cancel()
+	return s.o.Resolve(ctx, host)
+}
+
 // logChanges logs every public address on the first refresh, the changes since the previous one later.
 func (s *Self) logChanges(nets *refdata.Networks, found map[string]store.SelfAddr, all []store.SelfAddr) {
 	name := func(asn int64) string {
@@ -202,8 +220,11 @@ func (s *Self) logChanges(nets *refdata.Networks, found map[string]store.SelfAdd
 		return as.Name
 	}
 	line := func(msg string, r store.SelfAddr) {
-		s.o.Log.Info(msg, "addr", r.Addr, "source", r.Source, "asn", r.ASN, "prefix", r.Prefix, "network",
-			name(r.ASN))
+		args := []any{"addr", r.Addr, "source", r.Source, "asn", r.ASN, "prefix", r.Prefix, "network", name(r.ASN)}
+		if r.Host != "" {
+			args = append(args, "host", r.Host)
+		}
+		s.o.Log.Info(msg, args...)
 	}
 	public := false
 	for _, r := range all {
@@ -211,7 +232,8 @@ func (s *Self) logChanges(nets *refdata.Networks, found map[string]store.SelfAdd
 		if err != nil || reserved(hostPrefix(a), s.o.AllowDocs) {
 			continue
 		}
-		public = true
+		// A site's address proves nothing about this host: the site may run on another server.
+		public = public || r.Host == ""
 		if !s.logged {
 			line("Own address", r)
 		}

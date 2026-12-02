@@ -455,7 +455,9 @@ function Health({ d, now }: { d: Abusers; now: number }) {
     null,
   );
   const total = d.fetches.reduce((n, f) => n + f.fetches, 0);
-  const asns = [...new Set(d.self.map((a) => a.asn).filter(Boolean))];
+  // A site's address proves nothing about this host: the site may run elsewhere.
+  const own = d.self.filter((a) => !a.host);
+  const asns = [...new Set(own.map((a) => a.asn).filter(Boolean))];
   const p = d.pass;
   return (
     <Panel label="Health" className="card mt-3">
@@ -494,7 +496,7 @@ function Health({ d, now }: { d: Abusers; now: number }) {
           </HealthRow>
         ) : (
           <HealthRow tone="ok" title="Own networks known">
-            {plural(d.self.length, "address", "addresses")}
+            {plural(own.length, "address", "addresses")}
             {asns.length > 0 &&
               `${SEP}${asns.map((a) => `AS${a}`).join(", ")} never listed`}
           </HealthRow>
@@ -523,8 +525,10 @@ function Health({ d, now }: { d: Abusers; now: number }) {
   );
 }
 
-// Who fetches the list and the host's own addresses, which it never holds.
+// Who fetches the list, the host's own addresses and the tracked sites', which it
+// never holds.
 export function Addresses({ d }: { d: Abusers }) {
+  const sites = d.self.filter((a) => a.host).length;
   const rows = [
     ...d.fetches.map((f) => ({
       addr: f.addr,
@@ -535,7 +539,9 @@ export function Addresses({ d }: { d: Abusers }) {
     })),
     ...d.self.map((a) => ({
       addr: a.addr,
-      role: `This host${SEP}${label(SOURCE, a.source)}`,
+      role: a.host
+        ? `Site${SEP}${a.host}`
+        : `This host${SEP}${label(SOURCE, a.source)}`,
       key: "",
       network: a.network || (a.asn ? `AS${a.asn}` : ""),
       seen: a.seen_at,
@@ -548,9 +554,11 @@ export function Addresses({ d }: { d: Abusers }) {
         title={title}
         right={
           <span>
-            {plural(d.self.length, "own address", "own addresses")}
+            {plural(d.self.length - sites, "own address", "own addresses")}
             {SEP}
             {plural(d.fetches.length, "fetcher", "fetchers")}
+            {sites > 0 &&
+              `${SEP}${plural(sites, "site address", "site addresses")}`}
           </span>
         }
       />

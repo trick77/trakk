@@ -41,7 +41,8 @@ func TestAbusersEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := r.s.DB.PutSelfAddrs(ctx, []store.SelfAddr{{Addr: "198.51.100.9", Source: "iface", ASN: 64999,
-		Prefix: "198.51.100.0/24", SeenAt: at}}); err != nil {
+		Prefix: "198.51.100.0/24", SeenAt: at}, {Addr: "2001:db8:5e00::10", Source: "dns", Host: "example.com",
+		SeenAt: at}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,12 +129,16 @@ func TestAbusersEndpoint(t *testing.T) {
 		t.Errorf("fetch %v", f)
 	}
 	self := body["self"].([]any)
-	if len(self) != 1 {
+	if len(self) != 2 {
 		t.Fatalf("self %v", self)
 	}
-	if a := self[0].(map[string]any); a["addr"] != "198.51.100.9" || a["source"] != "iface" || a["asn"] != 64999.0 ||
-		a["network"] != "AS64999" || a["prefix"] != "198.51.100.0/24" || a["seen_at"] != iso(at) {
+	if a := self[0].(map[string]any); a["addr"] != "198.51.100.9" || a["source"] != "iface" || a["host"] != "" ||
+		a["asn"] != 64999.0 || a["network"] != "AS64999" || a["prefix"] != "198.51.100.0/24" || a["seen_at"] != iso(at) {
 		t.Errorf("self %v", a)
+	}
+	if a := self[1].(map[string]any); a["addr"] != "2001:db8:5e00::10" || a["source"] != "dns" ||
+		a["host"] != "example.com" {
+		t.Errorf("site self %v", a)
 	}
 }
 

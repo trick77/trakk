@@ -10,6 +10,7 @@ package sim
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"sort"
 	"time"
@@ -75,6 +76,23 @@ func DefaultSites() []*Site {
 // EmptySite is the configured site that never delivers (BACKEND_SIM_EMPTY_SITE).
 func EmptySite() *Site {
 	return &Site{Domain: "new.example.net", Product: "Blog", Kind: "site", Script: true, Silent: true}
+}
+
+// siteAddrs are the default sites' DNS answers, one IPv4 and one IPv6 each: in 198.19.224.0/19 and 2001:db8:5e00::/40,
+// which no network of the world announces and no story sends from, so the never-list they join hides nothing a
+// scenario expects listed.
+var siteAddrs = map[string][]netip.Addr{
+	"lens.example.com":    addrs("198.19.224.10", "2001:db8:5e00::10"),
+	"console.example.com": addrs("198.19.224.11", "2001:db8:5e00::11"),
+	"api.example.com":     addrs("198.19.224.12", "2001:db8:5e00::12"),
+	"blog.example.org":    addrs("198.19.224.20", "2001:db8:5e00::20"),
+	"new.example.net":     addrs("198.19.224.30", "2001:db8:5e00::30"),
+}
+
+// SiteAddrs is what the world's DNS answers for one of its sites' domains (the default ones and EmptySite's), nil for
+// any other host: the simulator never asks real DNS.
+func SiteAddrs(host string) []netip.Addr {
+	return slices.Clone(siteAddrs[host])
 }
 
 // Options make a world.

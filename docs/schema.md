@@ -477,7 +477,7 @@ Indexes:
 
 Go types:
 
-- `store.SelfAddr` (internal/store): SelfAddr is one public address of this host or of a list fetcher.
+- `store.SelfAddr` (internal/store): SelfAddr is one public address of this host, of a tracked site or of a list fetcher.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
@@ -486,6 +486,7 @@ Go types:
 | `asn` | INTEGER | no | `0` |  |
 | `prefix` | TEXT | no | `''` |  |
 | `seen_at` | INTEGER | no |  |  |
+| `host` | TEXT | no | `''` |  |
 
 Checks:
 
@@ -827,6 +828,7 @@ erDiagram
         INTEGER asn
         TEXT prefix
         INTEGER seen_at
+        TEXT host
     }
     site {
         INTEGER id PK

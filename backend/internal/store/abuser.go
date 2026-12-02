@@ -118,7 +118,7 @@ func (s *Store) AbuserFetches(ctx context.Context) ([]AbuserFetch, error) {
 
 // SelfAddrs are the addresses never listed, by address.
 func (s *Store) SelfAddrs(ctx context.Context) ([]SelfAddr, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT addr, source, asn, prefix, seen_at FROM self_addr ORDER BY addr`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT addr, source, host, asn, prefix, seen_at FROM self_addr ORDER BY addr`)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (s *Store) SelfAddrs(ctx context.Context) ([]SelfAddr, error) {
 	for rows.Next() {
 		var a SelfAddr
 		var seen int64
-		if err := rows.Scan(&a.Addr, &a.Source, &a.ASN, &a.Prefix, &seen); err != nil {
+		if err := rows.Scan(&a.Addr, &a.Source, &a.Host, &a.ASN, &a.Prefix, &seen); err != nil {
 			return nil, err
 		}
 		a.SeenAt = time.UnixMilli(seen)
@@ -149,9 +149,11 @@ func (s *Store) PutSelfAddrs(ctx context.Context, rows []SelfAddr) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, a := range rows {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO self_addr (addr, source, asn, prefix, seen_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (addr) DO UPDATE SET source = excluded.source, asn = excluded.asn, prefix = excluded.prefix,
-			seen_at = excluded.seen_at`, a.Addr, a.Source, a.ASN, a.Prefix, a.SeenAt.UnixMilli()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO self_addr (addr, source, host, asn, prefix, seen_at)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (addr) DO UPDATE SET source = excluded.source, host = excluded.host, asn = excluded.asn,
+			prefix = excluded.prefix, seen_at = excluded.seen_at`, a.Addr, a.Source, a.Host, a.ASN, a.Prefix,
+			a.SeenAt.UnixMilli()); err != nil {
 			return err
 		}
 	}

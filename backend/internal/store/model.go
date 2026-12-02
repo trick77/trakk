@@ -370,11 +370,12 @@ type AbuserFetch struct {
 	KeyID           string // the latest fetch's key: its hash's first 8 hex characters
 }
 
-// SelfAddr is one public address of this host or of a list fetcher.
+// SelfAddr is one public address of this host, of a tracked site or of a list fetcher.
 //
 // Table: self_addr
 type SelfAddr struct {
 	Addr, Source string // source: iface, lookup, dns or fetcher
+	Host         string // the tracked site's domain whose DNS gave Addr (source dns), "" for this host's own
 	ASN          int64
 	Prefix       string // announced prefix holding Addr, "" when unknown
 	SeenAt       time.Time

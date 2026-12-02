@@ -2443,6 +2443,7 @@ function abusers(now = Date.now()): Abusers {
       {
         addr: "192.0.2.1",
         source: "dns",
+        host: "",
         asn: 64496,
         network: "AS64496 Example Transit",
         prefix: "192.0.2.0/24",
@@ -2451,9 +2452,19 @@ function abusers(now = Date.now()): Abusers {
       {
         addr: "2001:db8::1",
         source: "iface",
+        host: "",
         asn: 64496,
         network: "AS64496 Example Transit",
         prefix: "2001:db8::/32",
+        seen_at: at(H),
+      },
+      {
+        addr: "192.0.2.80",
+        source: "dns",
+        host: "lens.example.com",
+        asn: 0,
+        network: "",
+        prefix: "",
         seen_at: at(H),
       },
     ],
