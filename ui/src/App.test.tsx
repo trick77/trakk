@@ -4715,7 +4715,7 @@ describe("abusers page", () => {
 
     // Listed by default; the never-listed row says why.
     within(prefixes).getByText("2001:db8:4f2a::/48");
-    within(prefixes).getByText("never listed (own or protected network)");
+    within(prefixes).getByText("never listed (own or protected address)");
     within(prefixes).getByText(/^starts at the first fetch · 1 day$/);
     within(prefixes).getByText(/^6 of 14 days/);
     expect(within(prefixes).queryByText("203.0.113.0/24")).toBeNull();

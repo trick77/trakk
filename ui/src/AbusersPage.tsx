@@ -1,10 +1,10 @@
 // The abusers list as the instance holds it: read only. Its health first
-// (served or shadow, fetched, own networks known, the last pass), then every
+// (served or shadow, fetched, own addresses known, the last pass), then every
 // prefix on one list with its place on the strike ladder and its listing's
 // time, the evidence inline, and last who fetches it and who it never holds.
 
 import { type ReactNode, useId, useState } from "react";
-import { api, type AbuserRow, type Abusers } from "./api";
+import { api, type AbuserRow, type Abusers, type SelfAddr } from "./api";
 import { SEP, dateTime, dayMonth, networkKind, num, when } from "./format";
 import { useApi } from "./hooks";
 import { scopeKey } from "./lists";
@@ -151,7 +151,7 @@ function Ladder({ r }: { r: AbuserRow }) {
 
 // How much of a listing's time is used: from the first fetch to its end.
 function Listing({ r, now }: { r: AbuserRow; now: number }) {
-  if (r.never) return <Small>never listed (own or protected network)</Small>;
+  if (r.never) return <Small>never listed (own or protected address)</Small>;
   if (r.expired_at) return <Small>ended {dayMonth(r.expired_at)}</Small>;
   if (r.served_at == null || r.until_at == null) {
     const { days, step } = ladder(r.prefix, r.strikes);
@@ -489,6 +489,12 @@ function HealthRow({
   );
 }
 
+// This host's own address: a site's proves nothing about this host (the site may
+// run elsewhere), a fetcher's is listed from the fetches.
+function isOwn(a: SelfAddr) {
+  return !a.host && a.source !== "fetcher";
+}
+
 function Health({ d, now }: { d: Abusers; now: number }) {
   const last = d.fetches.reduce<(typeof d.fetches)[number] | null>(
     (a, f) =>
@@ -496,8 +502,7 @@ function Health({ d, now }: { d: Abusers; now: number }) {
     null,
   );
   const total = d.fetches.reduce((n, f) => n + f.fetches, 0);
-  // A site's address proves nothing about this host: the site may run elsewhere.
-  const own = d.self.filter((a) => !a.host);
+  const own = d.self.filter(isOwn);
   const p = d.pass;
   return (
     <Panel label="Health" className="card mt-3">
@@ -567,6 +572,7 @@ function Health({ d, now }: { d: Abusers; now: number }) {
 // never holds.
 export function Addresses({ d }: { d: Abusers }) {
   const sites = d.self.filter((a) => a.host).length;
+  const own = d.self.filter(isOwn).length;
   const rows = [
     ...d.fetches.map((f) => ({
       addr: f.addr,
@@ -575,15 +581,17 @@ export function Addresses({ d }: { d: Abusers }) {
       network: "",
       seen: f.last_at,
     })),
-    ...d.self.map((a) => ({
-      addr: a.addr,
-      role: a.host
-        ? `Site${SEP}${a.host}`
-        : `This host${SEP}${label(SOURCE, a.source)}`,
-      key: "",
-      network: a.network || (a.asn ? `AS${a.asn}` : ""),
-      seen: a.seen_at,
-    })),
+    ...d.self
+      .filter((a) => a.host || a.source !== "fetcher")
+      .map((a) => ({
+        addr: a.addr,
+        role: a.host
+          ? `Site${SEP}${a.host}`
+          : `This host${SEP}${label(SOURCE, a.source)}`,
+        key: "",
+        network: a.network || (a.asn ? `AS${a.asn}` : ""),
+        seen: a.seen_at,
+      })),
   ];
   const title = "Who fetches it, and who is never listed";
   return (
@@ -592,7 +600,7 @@ export function Addresses({ d }: { d: Abusers }) {
         title={title}
         right={
           <span>
-            {plural(d.self.length - sites, "own address", "own addresses")}
+            {plural(own, "own address", "own addresses")}
             {SEP}
             {plural(d.fetches.length, "fetcher", "fetchers")}
             {sites > 0 &&

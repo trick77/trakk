@@ -467,7 +467,8 @@ func TestSelf_Sites(t *testing.T) {
 	log := buf.String()
 	for _, l := range []string{
 		`level=WARN msg="Site address DNS lookup failed" domain=example.net`,
-		`level=INFO msg="Own address" addr=192.0.2.80 source=dns asn=0 prefix="" network="" host=example.com`,
+		`level=INFO msg="Site address" addr=192.0.2.80 source=dns asn=0 prefix="" network="" host=example.com`,
+		`level=INFO msg="Own address" addr=198.51.100.4 source=iface`,
 	} {
 		if !strings.Contains(log, l) {
 			t.Errorf("missing %q in:\n%s", l, log)
@@ -501,5 +502,132 @@ func TestSelf_SitesOnly(t *testing.T) {
 	}
 	if !NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
 		t.Error("a site's address ends NoSelf")
+	}
+}
+
+// A stored own address stays own when one pass misses its source but a co-hosted site resolves to it: a site never
+// demotes it, or the list is served empty.
+func TestSelf_SiteKeepsOwn(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	now := time.UnixMilli(1_700_000_000_000)
+	seen := now.Add(-day)
+	// 192.0.2.81's own row has lapsed: the site's answer makes it a site address.
+	if err := st.PutSelfAddrs(ctx, []store.SelfAddr{
+		{Addr: "192.0.2.80", Source: "dns", SeenAt: seen},
+		{Addr: "192.0.2.81", Source: "dns", SeenAt: now.Add(-selfForget - time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSelf(SelfOptions{
+		FQDN:  "example.com",
+		Sites: []string{"example.org"},
+		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			if host == "example.org" {
+				return addrs("192.0.2.80", "192.0.2.81"), nil
+			}
+			return nil, errors.New("SERVFAIL")
+		},
+		Interfaces: func() ([]netip.Addr, error) { return nil, nil },
+		Log:        slog.New(slog.DiscardHandler),
+		Now:        func() time.Time { return now },
+		AllowDocs:  true,
+	})
+	rows, err := s.Refresh(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byAddr(rows)
+	if r := got["192.0.2.80"]; len(got) != 2 || r.Host != "" || r.Source != "dns" || !r.SeenAt.Equal(seen) {
+		t.Errorf("rows %+v", rows)
+	}
+	if r := got["192.0.2.81"]; r.Host != "example.org" || !r.SeenAt.Equal(now) {
+		t.Errorf("lapsed own row %+v, want a site address", r)
+	}
+	if NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
+		t.Error("NoSelf with a stored own address a site shares")
+	}
+}
+
+// Site lookups run side by side: many sites behind a hung resolver cost a few timeouts, not one each.
+func TestSelf_SitesConcurrent(t *testing.T) {
+	st := openStore(t)
+	sites := make([]string, 20)
+	for i := range sites {
+		sites[i] = fmt.Sprintf("s%d.example.com", i)
+	}
+	const timeout = 100 * time.Millisecond
+	s := NewSelf(SelfOptions{
+		Sites:   sites,
+		Timeout: timeout,
+		Resolve: func(ctx context.Context, _ string) ([]netip.Addr, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+		Interfaces: func() ([]netip.Addr, error) { return nil, nil },
+		Log:        slog.New(slog.DiscardHandler),
+		AllowDocs:  true,
+	})
+	start := time.Now()
+	if _, err := s.Refresh(t.Context(), st); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 8*timeout {
+		t.Errorf("20 hung sites took %v", took)
+	}
+}
+
+// Site rows log as such, and an address passing between this host and a site logs one line.
+func TestSelf_SiteLogs(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	now := time.UnixMilli(1_700_000_000_000)
+	if err := st.NoteAbuserFetch(ctx, "192.0.2.83", "", now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	iface, site := addrs("198.51.100.4"), addrs("192.0.2.80", "192.0.2.81")
+	var buf bytes.Buffer
+	s := NewSelf(SelfOptions{
+		Sites: []string{"example.org"},
+		Resolve: func(context.Context, string) ([]netip.Addr, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return site, nil
+		},
+		Interfaces: func() ([]netip.Addr, error) { mu.Lock(); defer mu.Unlock(); return iface, nil },
+		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
+		Now:        func() time.Time { return now },
+		AllowDocs:  true,
+	})
+	if _, err := s.Refresh(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	if l := `level=INFO msg="Site address" addr=192.0.2.81 source=dns asn=0 prefix="" network="" host=example.org`; !strings.Contains(buf.String(), l) {
+		t.Errorf("missing %q in:\n%s", l, buf.String())
+	}
+	// Second run: the interface now holds a site's address, the site resolves to the fetcher's, adds one and drops
+	// one.
+	buf.Reset()
+	mu.Lock()
+	iface, site = addrs("192.0.2.80", "198.51.100.4"), addrs("192.0.2.80", "192.0.2.82", "192.0.2.83")
+	mu.Unlock()
+	if _, err := s.Refresh(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	log := buf.String()
+	for _, l := range []string{
+		`level=INFO msg="Address now this host's" addr=192.0.2.80 host=example.org`,
+		`level=INFO msg="Address now a site's" addr=192.0.2.83 host=example.org`,
+		`level=INFO msg="Site address new" addr=192.0.2.82 source=dns asn=0 prefix="" network="" host=example.org`,
+		`level=INFO msg="Site address gone" addr=192.0.2.81 source=dns asn=0 prefix="" network="" host=example.org`,
+	} {
+		if !strings.Contains(log, l) {
+			t.Errorf("missing %q in:\n%s", l, log)
+		}
+	}
+	if strings.Contains(log, "Own address") || strings.Count(log, "192.0.2.80") != 1 ||
+		strings.Count(log, "192.0.2.83") != 1 {
+		t.Errorf("a site's address logged as own, or a change twice:\n%s", log)
 	}
 }
