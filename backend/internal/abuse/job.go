@@ -32,6 +32,7 @@ type Job struct {
 	Every     time.Duration  // default 1h
 	SelfEvery time.Duration  // default 24h: the outside lookups run daily, not hourly
 	Window    time.Duration  // default 7 * 24h
+	TooMany   int64          // BACKEND_ABUSERS_TOO_MANY; 0: DefaultTooMany
 	Log       *slog.Logger
 	Now       func() time.Time
 	Report    alert.Reporter
@@ -162,7 +163,7 @@ func (j *Job) Pass(ctx context.Context) (err error) {
 			return err
 		}
 		j.annotate(keys)
-		found = Decide(keys, never.Skip)
+		found = Decide(keys, never.Skip, j.TooMany)
 	} else {
 		j.log().Warn("Abusers pass read partial data, nothing new listed")
 	}

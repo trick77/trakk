@@ -8,8 +8,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/trakk/backend/internal/abuse"
 	"github.com/trick77/trakk/backend/internal/app"
 )
+
+// The config's BACKEND_ABUSERS_TOO_MANY default is the decider's: app does not import abuse (store and the rest with
+// it), so the two literals are held equal here.
+func TestAbusersTooManyDefault(t *testing.T) {
+	cfg, err := app.LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AbusersTooMany != abuse.DefaultTooMany {
+		t.Errorf("config default %d, abuse.DefaultTooMany %d", cfg.AbusersTooMany, abuse.DefaultTooMany)
+	}
+}
 
 // The shutdown fits compose.yaml's stop_grace_period: past it Docker kills the process and the writer's tail and
 // the last counters are lost.

@@ -8,12 +8,14 @@ import (
 	"time"
 )
 
+// DefaultTooMany is the 429s on one UTC day that make an offender when Decide is given none
+// (BACKEND_ABUSERS_TOO_MANY): the site told it to slow down, twenty times in a day it did not.
+const DefaultTooMany = 20
+
 const (
 	// minProbes: one 4xx on /.env is a typo or a stale link; two distinct probe targets are a scan. WordPress's own
 	// endpoints count only on a key nobody protects: a site's owner gets 403s there from a security plugin.
 	minProbes = 2
-	// minTooMany: the site told it to slow down, twenty times in a day it did not.
-	minTooMany = 20
 	// minNotFound, minNotFoundShare: a person's stale links stay a handful; a scanner guessing URLs misses at a high
 	// share.
 	minNotFound      = 50
@@ -131,15 +133,15 @@ func (k *Key) prober() bool {
 
 // offender is a key the sites answered with errors it provoked: many 429s on a day, or many 404s at a high share of
 // that day's requests.
-func (k *Key) offender() bool {
-	return k.TooMany >= minTooMany ||
+func (k *Key) offender(tooMany int64) bool {
+	return k.TooMany >= tooMany ||
 		(k.NotFound >= minNotFound && float64(k.NotFound) >= minNotFoundShare*float64(k.NotFoundOf))
 }
 
 // suspect is a prober, or an unknown automated key nobody protects that provoked errors. Volume alone never makes
 // one: a polite crawler missing from the bot list (no IP list published) is not listed.
-func (k *Key) suspect() bool {
-	return k.prober() || (k.Requests > 0 && k.Unknown == k.Requests && !k.Protects && k.offender())
+func (k *Key) suspect(tooMany int64) bool {
+	return k.prober() || (k.Requests > 0 && k.Unknown == k.Requests && !k.Protects && k.offender(tooMany))
 }
 
 func (k *Key) protector() bool { return k.Protects && !k.prober() }
@@ -277,8 +279,9 @@ func (d *decider) refused(l level, asn int64, skip func(p netip.Prefix, asn int6
 }
 
 type decider struct {
-	keys  []Key // sorted by address
-	cache map[level]*stats
+	keys    []Key // sorted by address
+	cache   map[level]*stats
+	tooMany int64 // Key.offender's 429 threshold
 }
 
 // inside is the keys whose address p holds.
@@ -314,7 +317,7 @@ func (d *decider) stats(l level) *stats {
 		if k.prober() {
 			s.prober = true
 		}
-		if k.suspect() {
+		if k.suspect(d.tooMany) {
 			s.tooMany += k.TooMany
 			s.notFound += k.NotFound
 			children[child(k, l.name)] = true
@@ -349,7 +352,7 @@ func (d *decider) stats(l level) *stats {
 	if l.name == levelAddr {
 		// The key alone: a suspect (an offender or a prober), whatever its neighbours.
 		for i := range in {
-			s.pass = s.pass || in[i].suspect()
+			s.pass = s.pass || in[i].suspect(d.tooMany)
 		}
 		return s
 	}
@@ -389,9 +392,12 @@ func (d *decider) wider(k *Key, ls []level, j int, skip func(p netip.Prefix, asn
 }
 
 // Decide lists the widest prefixes the rules allow; skip(p, asn) true means p may not be listed (never-list), a
-// narrower level is tried instead.
-func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool) []Finding {
-	d := &decider{cache: map[level]*stats{}}
+// narrower level is tried instead. tooMany is the 429s on one UTC day that make an offender, below 1 DefaultTooMany.
+func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool, tooMany int64) []Finding {
+	if tooMany < 1 {
+		tooMany = DefaultTooMany
+	}
+	d := &decider{cache: map[level]*stats{}, tooMany: tooMany}
 	for _, k := range keys {
 		if !k.Prefix.IsValid() {
 			continue
@@ -416,7 +422,7 @@ func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool) []Finding {
 	seen := map[netip.Prefix]bool{}
 	for i := range d.keys {
 		k := &d.keys[i]
-		if !k.suspect() {
+		if !k.suspect(d.tooMany) {
 			continue
 		}
 		ls := levels(k)

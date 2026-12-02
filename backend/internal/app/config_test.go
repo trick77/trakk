@@ -113,6 +113,7 @@ func TestLoadConfig_Faults(t *testing.T) {
 		"key not hex": {"BACKEND_ABUSERS_KEY_SHA256": strings.Repeat("g", 64)},
 		"never bad":   {"BACKEND_ABUSERS_NEVER": "192.0.2.0/24, example.com"},
 		"enforce":     {"BACKEND_ABUSERS_ENFORCE": "maybe"},
+		"too many 0":  {"BACKEND_ABUSERS_TOO_MANY": "0"},
 	} {
 		if _, err := LoadConfig(lookup(vars)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -139,13 +140,14 @@ func TestLoadConfig_Abusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.AbusersKeys) != 0 || cfg.AbusersEnforce || !cfg.AbusersSelfLookup || len(cfg.AbusersNever) != 0 {
+	if len(cfg.AbusersKeys) != 0 || cfg.AbusersEnforce || !cfg.AbusersSelfLookup || len(cfg.AbusersNever) != 0 ||
+		cfg.AbusersTooMany != 20 {
 		t.Errorf("defaults %+v", cfg)
 	}
 	key := strings.Repeat("0123456789abcdef", 4)
 	other := strings.Repeat("fedcba9876543210", 4)
 	cfg, err = LoadConfig(lookup(map[string]string{"BACKEND_ABUSERS_KEY_SHA256": key + ", " + other + "," + key,
-		"BACKEND_ABUSERS_ENFORCE": "true", "BACKEND_ABUSERS_SELF_LOOKUP": "false",
+		"BACKEND_ABUSERS_ENFORCE": "true", "BACKEND_ABUSERS_SELF_LOOKUP": "false", "BACKEND_ABUSERS_TOO_MANY": "5",
 		"BACKEND_ABUSERS_NEVER": "192.0.2.0/24, 198.51.100.7, 2001:db8::1, 2001:db8:1::/48, 203.0.113.9/24"}))
 	if err != nil {
 		t.Fatal(err)
@@ -155,6 +157,7 @@ func TestLoadConfig_Abusers(t *testing.T) {
 		never = append(never, p.String())
 	}
 	if strings.Join(cfg.AbusersKeys, " ") != key+" "+other || !cfg.AbusersEnforce || cfg.AbusersSelfLookup ||
+		cfg.AbusersTooMany != 5 ||
 		strings.Join(never, " ") != "192.0.2.0/24 198.51.100.7/32 2001:db8::1/128 2001:db8:1::/48 203.0.113.0/24" {
 		t.Errorf("cfg %+v, never %v", cfg, never)
 	}
