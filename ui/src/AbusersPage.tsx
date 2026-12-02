@@ -466,7 +466,11 @@ function isOwn(a: SelfAddr) {
   return !a.host && a.source !== "fetcher";
 }
 
-function Health({ d, now }: { d: Abusers; now: number }) {
+// A fetcher leaves the never-list this long after its last fetch (the
+// backend's selfForget).
+const FETCHER_FORGET_MS = 30 * DAY;
+
+export function Health({ d, now }: { d: Abusers; now: number }) {
   const last = d.fetches.reduce<(typeof d.fetches)[number] | null>(
     (a, f) =>
       !a || Date.parse(f.last_at ?? "") > Date.parse(a.last_at ?? "") ? f : a,
@@ -474,6 +478,15 @@ function Health({ d, now }: { d: Abusers; now: number }) {
   );
   const total = d.fetches.reduce((n, f) => n + f.fetches, 0);
   const own = d.self.filter(isOwn);
+  // Own, site and fetcher addresses the never-list holds (manual and bot ranges
+  // not counted); a fetcher with a self row counts once. The fetches are never
+  // pruned, so a fetcher past the backend's selfForget is left out.
+  const protectedAddrs = new Set([
+    ...d.self.map((a) => a.addr),
+    ...d.fetches
+      .filter((f) => now - Date.parse(f.last_at ?? "") <= FETCHER_FORGET_MS)
+      .map((f) => f.addr),
+  ]).size;
   const p = d.pass;
   return (
     <Panel label="Health" className="card mt-3">
@@ -511,8 +524,10 @@ function Health({ d, now }: { d: Abusers; now: number }) {
             The list is served empty until one is.
           </HealthRow>
         ) : (
-          <HealthRow tone="ok" title="Own addresses known">
-            {plural(own.length, "address", "addresses")}
+          <HealthRow tone="ok" title="Addresses never listed">
+            {plural(protectedAddrs, "address", "addresses")}
+            {SEP}
+            {num(own.length)} this host
           </HealthRow>
         )}
         {p &&

@@ -4708,7 +4708,7 @@ describe("abusers page", () => {
     within(health).getByText("Fetched 3 h ago");
     within(health).getByText("192.0.2.10");
     within(health).getByText(/2'028 fetches|2,028 fetches|2028 fetches/);
-    within(health).getByText("Own addresses known");
+    within(health).getByText("Addresses never listed");
     expect(within(health).queryByText(/AS64496/)).toBeNull();
     within(health).getByText("Last pass complete");
     within(health).getByText("12 min ago");
