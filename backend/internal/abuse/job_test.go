@@ -73,7 +73,7 @@ func TestJobListsAndExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines, served := Serve(now, rows, never.Blocks)
+	lines, served := Serve(now, rows, never.Skip)
 	if len(lines) != 1 || len(served) != 1 {
 		t.Fatalf("served %v %+v", lines, served)
 	}
@@ -160,8 +160,8 @@ func TestJobNeverListsReserved(t *testing.T) {
 	}
 }
 
-// A fetcher is never listed from its first fetch on, with its announced prefix and its network, until it has not
-// fetched for selfForget.
+// A fetcher's address is never listed from its first fetch on, until it has not fetched for selfForget. Its announced
+// prefix and its network are: abusers come from the same hosters.
 func TestJobNeverHoldsFetchers(t *testing.T) {
 	ctx := t.Context()
 	st := jobStore(t)
@@ -189,13 +189,38 @@ func TestJobNeverHoldsFetchers(t *testing.T) {
 		want bool
 	}{
 		{"203.0.113.9/32", 0, true},
-		{"203.0.113.200/32", 0, true}, // its announced prefix
-		{"192.0.2.0/24", 64500, true}, // its network
+		{"203.0.113.200/32", 64500, false}, // its announced prefix
+		{"192.0.2.0/24", 64500, false},     // its network
 		{"198.51.100.9/32", 64501, false},
 	} {
-		if got := never.Blocks(netip.MustParsePrefix(c.p), c.asn); got != c.want {
-			t.Errorf("Blocks(%s, %d) = %v, want %v", c.p, c.asn, got, c.want)
+		if got := never.Skip(netip.MustParsePrefix(c.p), c.asn); got != c.want {
+			t.Errorf("Skip(%s, %d) = %v, want %v", c.p, c.asn, got, c.want)
 		}
+	}
+}
+
+// A pass lists a neighbour in an own address's announced prefix and AS: only the address itself is spared.
+func TestJobListsOwnNeighbour(t *testing.T) {
+	ctx := t.Context()
+	st := jobStore(t)
+	now := time.Date(2026, 11, 22, 13, 30, 0, 0, time.UTC)
+	if err := st.PutSelfAddrs(ctx, []store.SelfAddr{{Addr: "203.0.113.9", Source: "iface", ASN: 64500,
+		Prefix: "203.0.113.0/24", SeenAt: now}}); err != nil {
+		t.Fatal(err)
+	}
+	own := scraperKey()
+	own.Prefix = netip.MustParsePrefix("203.0.113.9/32")
+	j := &Job{Store: st, Read: &fakeReader{keys: []Key{scraperKey(), own}, complete: true}, AllowDocs: true,
+		Now: func() time.Time { return now }, Log: slog.New(slog.DiscardHandler)}
+	if err := j.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.Abusers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Prefix != "203.0.113.5/32" || rows[0].ASN != 64500 {
+		t.Errorf("rows %+v", rows)
 	}
 }
 

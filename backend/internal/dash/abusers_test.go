@@ -24,7 +24,7 @@ func TestAbusersEndpoint(t *testing.T) {
 			Evidence: `{"requests":900,"keys":4,"children":3,"level":"/24","share":0.95,` +
 				`"sites":["a.example.com","b.example.com"],"wider":"floor","wider_prefix":"203.0.0.0/15",` +
 				`"too_many":120,"not_found":45}`},
-		{Prefix: "198.51.100.7/32", ASN: 64502, Rule: "scraper", Strikes: 1, DecidedAt: at, Evidence: `{}`},
+		{Prefix: "198.51.100.9/32", ASN: 64502, Rule: "scraper", Strikes: 1, DecidedAt: at, Evidence: `{}`},
 	}
 	for i := range 52 {
 		rows = append(rows, store.Abuser{Prefix: fmt.Sprintf("192.0.2.%d/32", i), ASN: 64500, Rule: "scraper",
@@ -77,12 +77,12 @@ func TestAbusersEndpoint(t *testing.T) {
 	for _, x := range listed {
 		prefixes = append(prefixes, x.(map[string]any)["prefix"].(string))
 	}
-	if fmt.Sprint(prefixes) != "[198.51.100.7/32 203.0.113.0/24 2001:db8:5::/64]" {
+	if fmt.Sprint(prefixes) != "[198.51.100.9/32 203.0.113.0/24 2001:db8:5::/64]" {
 		t.Fatalf("listed %v", prefixes)
 	}
 	own := listed[0].(map[string]any)
 	if own["never"] != true {
-		t.Errorf("own network's row not marked never: %v", own)
+		t.Errorf("own address's row not marked never: %v", own)
 	}
 	wide := listed[1].(map[string]any)
 	if wide["never"] != nil || wide["asn"] != 64500.0 || wide["network"] != "AS64500" || wide["rule"] != "scraper" ||

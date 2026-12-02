@@ -410,13 +410,15 @@ its hash's first 8 characters). Rotate without a gap by adding the new hash, swi
 removing the old hash; dropping one hash revokes that host alone.
 
 `BACKEND_ABUSERS_ENFORCE=false` (the default) is shadow mode: the list is decided and shown on the dashboard, a fetch
-gets it empty. Own networks are never listed: this host's interface addresses, `PUBLIC_FQDN`'s, the A and AAAA
-addresses of every tracked site's domain (`sites.json`), the addresses that
-fetched the list (from their first fetch), and once a day what ipv4.o11.net, ipv6.o11.net and icanhazip.com report as this host's public
-addresses (`BACKEND_ABUSERS_SELF_LOOKUP=false` turns those outside lookups off), each with its announced prefix and
-network; one not seen for 30 days is forgotten. While no public address of this host is known (from
-its interfaces, `PUBLIC_FQDN` or the outside lookups; a fetcher's or a site's address does not count, the site may run elsewhere), a fetch gets the list empty. `BACKEND_ABUSERS_NEVER` adds ranges
-never listed (comma-separated CIDRs or addresses); known bots' and private or reserved ranges never are either.
+gets it empty. Own addresses are never listed: this host's interface addresses, `PUBLIC_FQDN`'s, the A and AAAA
+addresses of every tracked site's domain (`sites.json`), the addresses that fetched the list (from their first fetch),
+and once a day what ipv4.o11.net, ipv6.o11.net and icanhazip.com report as this host's public addresses
+(`BACKEND_ABUSERS_SELF_LOOKUP=false` turns those outside lookups off); an IPv6 address covers its /64. Only the
+address itself is spared: a neighbour in the same network or AS can be listed, abusers come from the same hosters. One
+not seen for 30 days is forgotten. While no public address of this host is known (from its interfaces, `PUBLIC_FQDN`
+or the outside lookups; a fetcher's or a site's address does not count, the site may run elsewhere), a fetch gets the
+list empty. `BACKEND_ABUSERS_NEVER` adds ranges never listed (comma-separated CIDRs or addresses); known bots' and
+private or reserved ranges never are either.
 
 ### Dashboard API
 

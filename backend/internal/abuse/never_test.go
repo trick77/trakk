@@ -39,16 +39,16 @@ func TestNever_AllowDocs(t *testing.T) {
 	strict, sim := NewNever(NeverOptions{}), NewNever(NeverOptions{AllowDocs: true})
 	for _, s := range docs {
 		p := netip.MustParsePrefix(s)
-		if !strict.Blocks(p, 0) {
+		if !strict.Blocks(p) {
 			t.Errorf("without AllowDocs %s not blocked", s)
 		}
-		if sim.Blocks(p, 0) {
+		if sim.Blocks(p) {
 			t.Errorf("with AllowDocs %s blocked", s)
 		}
 	}
 	for _, s := range []string{"10.0.0.0/8", "10.9.9.9/32", "fc00::/7", "fd00::1/128", "127.0.0.1/32", "::1/128",
 		"224.0.0.1/32", "ff02::1/128", "192.0.0.0/22"} {
-		if !sim.Blocks(netip.MustParsePrefix(s), 0) {
+		if !sim.Blocks(netip.MustParsePrefix(s)) {
 			t.Errorf("with AllowDocs %s not blocked", s)
 		}
 	}
@@ -76,10 +76,10 @@ func TestNever_Blocks(t *testing.T) {
 	}{
 		{"203.0.113.9/32", 0, true},         // own address
 		{"203.0.113.0/24", 0, true},         // holds it
-		{"203.0.113.64/26", 0, true},        // its announced prefix
+		{"203.0.113.10/32", 64500, false},   // a neighbour in its announced prefix and AS
+		{"203.0.113.64/26", 0, false},       // its announced prefix, without the address
 		{"203.0.113.128/25", 0, false},      // beside it
-		{"198.51.100.0/26", 64500, true},    // another prefix of the own AS
-		{"198.51.100.0/26", 64501, false},   // same prefix, other AS
+		{"198.51.100.0/26", 64500, false},   // another prefix of the own AS
 		{"198.51.100.200/32", 0, true},      // monitor range
 		{"2001:db8:ff:1::/64", 0, true},     // crawler range
 		{"2001:db8:1:2:ffff::/80", 0, true}, // own /64
@@ -89,8 +89,12 @@ func TestNever_Blocks(t *testing.T) {
 		{"::ffff:203.0.113.9/128", 0, true}, // own address, mapped
 		{"198.51.100.0/26", 64999, false},   // an unreadable row adds nothing
 	} {
-		if got := n.Blocks(netip.MustParsePrefix(c.p), c.asn); got != c.block {
-			t.Errorf("Blocks(%s, %d) = %v", c.p, c.asn, got)
+		p := netip.MustParsePrefix(c.p)
+		if got := n.Blocks(p); got != c.block {
+			t.Errorf("Blocks(%s) = %v", c.p, got)
+		}
+		if got := n.Skip(p, c.asn); got != c.block {
+			t.Errorf("Skip(%s, %d) = %v", c.p, c.asn, got)
 		}
 	}
 	if n.NoSelf() {
@@ -115,7 +119,7 @@ func TestNever_NoSelf(t *testing.T) {
 	if !fn.NoSelf() {
 		t.Error("a fetcher row alone ends NoSelf")
 	}
-	if !fn.Blocks(netip.MustParsePrefix("198.51.100.4/32"), 0) {
+	if !fn.Blocks(netip.MustParsePrefix("198.51.100.4/32")) {
 		t.Error("a fetcher row is not on the never-list")
 	}
 	site := []store.SelfAddr{{Addr: "192.0.2.80", Source: "dns", Host: "example.com"}}
@@ -123,14 +127,14 @@ func TestNever_NoSelf(t *testing.T) {
 	if !sn.NoSelf() {
 		t.Error("a site's address alone ends NoSelf")
 	}
-	if !sn.Blocks(netip.MustParsePrefix("192.0.2.80/32"), 0) {
+	if !sn.Blocks(netip.MustParsePrefix("192.0.2.80/32")) {
 		t.Error("a site's address is not on the never-list")
 	}
 	withIface := []store.SelfAddr{fetcher[0], {Addr: "203.0.113.9", Source: "iface"}}
 	if NewNever(NeverOptions{Self: withIface, AllowDocs: true}).NoSelf() {
 		t.Error("a public interface address beside a fetcher: NoSelf true")
 	}
-	if NewNever(NeverOptions{AllowDocs: true}).Blocks(netip.MustParsePrefix("203.0.113.0/24"), 0) {
+	if NewNever(NeverOptions{AllowDocs: true}).Blocks(netip.MustParsePrefix("203.0.113.0/24")) {
 		t.Error("an empty never set blocks a public prefix")
 	}
 }

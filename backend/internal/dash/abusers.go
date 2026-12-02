@@ -132,7 +132,7 @@ func (s *Server) handleAbusers(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, a := range live {
 		row := s.abuserRow(a)
-		if p, err := netip.ParsePrefix(a.Prefix); never != nil && err == nil && never.Blocks(p, a.ASN) {
+		if p, err := netip.ParsePrefix(a.Prefix); never != nil && err == nil && never.Blocks(p) {
 			row.Never = true
 		}
 		out.Listed = append(out.Listed, row)

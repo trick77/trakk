@@ -457,7 +457,6 @@ function Health({ d, now }: { d: Abusers; now: number }) {
   const total = d.fetches.reduce((n, f) => n + f.fetches, 0);
   // A site's address proves nothing about this host: the site may run elsewhere.
   const own = d.self.filter((a) => !a.host);
-  const asns = [...new Set(own.map((a) => a.asn).filter(Boolean))];
   const p = d.pass;
   return (
     <Panel label="Health" className="card mt-3">
@@ -495,10 +494,8 @@ function Health({ d, now }: { d: Abusers; now: number }) {
             The list is served empty until one is.
           </HealthRow>
         ) : (
-          <HealthRow tone="ok" title="Own networks known">
+          <HealthRow tone="ok" title="Own addresses known">
             {plural(own.length, "address", "addresses")}
-            {asns.length > 0 &&
-              `${SEP}${asns.map((a) => `AS${a}`).join(", ")} never listed`}
           </HealthRow>
         )}
         {p &&
