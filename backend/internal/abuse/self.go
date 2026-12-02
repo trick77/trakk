@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -149,25 +150,33 @@ func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, 
 			add(a, "iface", "", now)
 		}
 	}
-	// A site's address after this host's own: an address both share keeps its own source and no host.
-	for _, d := range s.o.Sites {
-		as, err := s.resolve(ctx, d)
-		if err != nil {
-			s.o.Log.Warn("Site address DNS lookup failed", "domain", d, logging.Err(err))
-		}
-		for _, a := range as {
-			add(a, "dns", d, now)
-		}
-	}
-
 	stored, err := st.SelfAddrs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	other := map[string]bool{}
+	own := map[string]store.SelfAddr{}
 	for _, r := range stored {
 		if r.Source != "fetcher" {
 			other[r.Addr] = true
+			if r.Host == "" && !r.SeenAt.Before(now.Add(-selfForget)) {
+				own[r.Addr] = r
+			}
+		}
+	}
+	// A site's address after this host's own: an address both share keeps its own source and no host. A stored own
+	// address stays own when this pass missed it, a co-hosted site never demotes it. It keeps its stored seen time, so
+	// it still lapses under selfForget; once lapsed, a site's answer makes it a site address.
+	for _, sa := range s.resolveSites(ctx) {
+		if sa.err != nil {
+			s.o.Log.Warn("Site address DNS lookup failed", "domain", sa.domain, logging.Err(sa.err))
+		}
+		for _, a := range sa.addrs {
+			if r, ok := own[a.Unmap().String()]; ok {
+				add(a, r.Source, "", r.SeenAt)
+				continue
+			}
+			add(a, "dns", sa.domain, now)
 		}
 	}
 	fetches, err := st.AbuserFetches(ctx)
@@ -213,15 +222,46 @@ func (s *Self) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	return s.o.Resolve(ctx, host)
 }
 
+// siteResolveLimit bounds the site lookups in flight.
+const siteResolveLimit = 8
+
+type siteAddrs struct {
+	domain string
+	addrs  []netip.Addr
+	err    error
+}
+
+// resolveSites looks up every site, siteResolveLimit at a time, each under the request timeout: many sites behind a
+// hung resolver must not stall the pass. The answers come in the order of o.Sites.
+func (s *Self) resolveSites(ctx context.Context) []siteAddrs {
+	out := make([]siteAddrs, len(s.o.Sites))
+	sem := make(chan struct{}, siteResolveLimit)
+	var wg sync.WaitGroup
+	for i, d := range s.o.Sites {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			as, err := s.resolve(ctx, d)
+			out[i] = siteAddrs{domain: d, addrs: as, err: err}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
 // logChanges logs every public address on the first refresh, the changes since the previous one later.
 func (s *Self) logChanges(nets *refdata.Networks, found map[string]store.SelfAddr, all []store.SelfAddr) {
 	name := func(asn int64) string {
 		as, _ := nets.ByASN(asn)
 		return as.Name
 	}
-	line := func(msg string, r store.SelfAddr) {
+	// line logs an own row under own's message, a site's row under site's.
+	line := func(own, site string, r store.SelfAddr) {
+		msg := own
 		args := []any{"addr", r.Addr, "source", r.Source, "asn", r.ASN, "prefix", r.Prefix, "network", name(r.ASN)}
 		if r.Host != "" {
+			msg = site
 			args = append(args, "host", r.Host)
 		}
 		s.o.Log.Info(msg, args...)
@@ -235,7 +275,7 @@ func (s *Self) logChanges(nets *refdata.Networks, found map[string]store.SelfAdd
 		// A site's address proves nothing about this host: the site may run on another server.
 		public = public || r.Host == ""
 		if !s.logged {
-			line("Own address", r)
+			line("Own address", "Site address", r)
 		}
 	}
 	if s.logged {
@@ -243,14 +283,21 @@ func (s *Self) logChanges(nets *refdata.Networks, found map[string]store.SelfAdd
 			was, ok := s.last[r.Addr]
 			switch {
 			case !ok:
-				line("Own address new", r)
+				line("Own address new", "Site address new", r)
+			case was.Host != r.Host && r.Host != "":
+				s.o.Log.Info("Address now a site's", "addr", r.Addr, "host", r.Host)
+			case was.Host != r.Host:
+				s.o.Log.Info("Address now this host's", "addr", r.Addr, "host", was.Host)
+			case was.ASN != r.ASN && r.Host != "":
+				s.o.Log.Info("Site address moved network", "addr", r.Addr, "asn_was", was.ASN, "asn", r.ASN,
+					"host", r.Host)
 			case was.ASN != r.ASN:
 				s.o.Log.Info("Own address moved network", "addr", r.Addr, "asn_was", was.ASN, "asn", r.ASN)
 			}
 		}
 		for _, r := range sortedRows(s.last) {
 			if _, ok := found[r.Addr]; !ok {
-				line("Own address no longer detected", r)
+				line("Own address no longer detected", "Site address gone", r)
 			}
 		}
 	}

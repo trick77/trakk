@@ -50,6 +50,23 @@ describe("abusers fetchers", () => {
     rerender(<Addresses d={{ ...d, self: d.self.filter((a) => !a.host) }} />);
     expect(head()).toBe(`2 own addresses${SEP}2 fetchers`);
   });
+
+  it("neither counts a fetcher's own row nor shows it twice", async () => {
+    const d = (await (
+      await fixtureFetch()("/api/dash/abusers")
+    ).json()) as Abusers;
+    const own = d.self.find((a) => !a.host)!;
+    const fetcher = { ...own, addr: "192.0.2.10", source: "fetcher" };
+    render(<Addresses d={{ ...d, self: [...d.self, fetcher] }} />);
+    expect(screen.getByText(/own address/).textContent).toBe(
+      `2 own addresses${SEP}2 fetchers${SEP}1 site address`,
+    );
+    const rows = screen
+      .getAllByRole("row")
+      .filter((r) => within(r).queryByText("192.0.2.10"));
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]).getAllByRole("cell")[1].textContent).toBe("Fetcher");
+  });
 });
 
 describe("abusers evidence", () => {
