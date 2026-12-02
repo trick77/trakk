@@ -17,6 +17,7 @@ import {
   SectionHead,
   Seg,
   Skeleton,
+  Tabs,
 } from "./ui";
 
 const DAY = 86_400_000;
@@ -308,6 +309,9 @@ function PrefixRow({
         <td className="min-w-[180px]">
           <Listing r={r} now={now} />
         </td>
+        <td className="font-mono text-[12.5px] whitespace-nowrap">
+          {when(r.last_seen_at)}
+        </td>
         <td className="n">
           {num(r.requests)} {r.requests === 1 ? "request" : "requests"}
           <Small>{keysText(r)}</Small>
@@ -316,7 +320,7 @@ function PrefixRow({
       </tr>
       {open && (
         <tr id={id} className="ab-detail">
-          <td colSpan={6}>
+          <td colSpan={7}>
             <Detail r={r} />
           </td>
         </tr>
@@ -336,17 +340,51 @@ const EMPTY: Record<Filter, string> = {
 
 const rowKey = (r: AbuserRow) => `${r.prefix}|${r.expired_at ?? ""}`;
 
-function Prefixes({ d, now }: { d: Abusers; now: number }) {
+// The server's order, or newest last seen (unknown last), most requests,
+// most strikes first; ties keep the server's order.
+type Sort = "default" | "seen" | "requests" | "strikes";
+
+const seenAt = (r: AbuserRow) =>
+  r.last_seen_at ? Date.parse(r.last_seen_at) : -Infinity;
+
+const ORDER: Record<
+  Exclude<Sort, "default">,
+  (a: AbuserRow, b: AbuserRow) => number
+> = {
+  seen: (a, b) => {
+    const x = seenAt(a);
+    const y = seenAt(b);
+    return x === y ? 0 : x < y ? 1 : -1;
+  },
+  requests: (a, b) => b.requests - a.requests,
+  strikes: (a, b) => b.strikes - a.strikes,
+};
+
+function sortRows(rows: AbuserRow[], sort: Sort): AbuserRow[] {
+  return sort === "default" ? rows : [...rows].sort(ORDER[sort]);
+}
+
+export function Prefixes({ d, now }: { d: Abusers; now: number }) {
   const [filter, setFilter] = useState<Filter>("listed");
+  const [sort, setSort] = useState<Sort>("default");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [all, setAll] = useState(false);
   const base = useId();
-  const rows =
+  const rows = sortRows(
     filter === "listed"
       ? d.listed
       : filter === "expired"
         ? d.expired
-        : d.listed.filter((r) => r.rule === filter);
+        : d.listed.filter((r) => r.rule === filter),
+    sort,
+  );
+  // The server orders expired rows by their end, latest first.
+  const sorts: { key: Sort; label: string }[] = [
+    { key: "default", label: filter === "expired" ? "Ended" : "Prefix" },
+    { key: "seen", label: "Last seen" },
+    { key: "requests", label: "Most requests" },
+    { key: "strikes", label: "Most strikes" },
+  ];
   const cut = filter === "expired" && !all;
   const shown = cut ? rows.slice(0, EXPIRED_SHOWN) : rows;
   const toggle = (k: string) =>
@@ -372,7 +410,9 @@ function Prefixes({ d, now }: { d: Abusers; now: number }) {
             ]}
           />
         }
-      />
+      >
+        <Tabs label="Sort" options={sorts} value={sort} onChange={setSort} />
+      </CardHead>
       {!rows.length ? (
         <Empty>{EMPTY[filter]}</Empty>
       ) : (
@@ -386,6 +426,7 @@ function Prefixes({ d, now }: { d: Abusers; now: number }) {
                   <th>Network</th>
                   <th>Strike</th>
                   <th>Listing</th>
+                  <th>Last seen</th>
                   <th className="n">Evidence</th>
                 </tr>
               </thead>
