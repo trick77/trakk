@@ -4701,15 +4701,15 @@ describe("abusers page", () => {
       expect(screen.queryByRole("group", { name: g })).toBeNull();
     expect(Object.fromEntries(lastCall("/api/dash/abusers"))).toEqual({});
 
-    // Health: shadow mode, the last fetch, own networks, the last pass.
+    // Health: shadow mode, the last fetch, own addresses, the last pass.
     const health = screen.getByRole("region", { name: "Health" });
     within(health).getByText("Shadow mode: nothing is served");
     within(health).getByText("BACKEND_ABUSERS_ENFORCE=true");
     within(health).getByText("Fetched 3 h ago");
     within(health).getByText("192.0.2.10");
     within(health).getByText(/2'028 fetches|2,028 fetches|2028 fetches/);
-    within(health).getByText("Own networks known");
-    within(health).getByText(/AS64496 never listed/);
+    within(health).getByText("Own addresses known");
+    expect(within(health).queryByText(/AS64496/)).toBeNull();
     within(health).getByText("Last pass complete");
     within(health).getByText("12 min ago");
 

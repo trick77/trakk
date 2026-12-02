@@ -78,10 +78,10 @@ func hostPrefix(a netip.Addr) netip.Prefix {
 	return netip.PrefixFrom(a, a.BitLen())
 }
 
-// Never is the set of ranges and ASNs the list must never touch.
+// Never is the set of ranges the list must never touch. An own address covers itself (an IPv6 one its /64), never
+// its announced prefix or its AS: abusers come from the same big hosters.
 type Never struct {
 	ranges    []netip.Prefix
-	asns      map[int64]bool
 	allowDocs bool
 	noSelf    bool
 }
@@ -97,7 +97,7 @@ type NeverOptions struct {
 
 // NewNever builds the never set from o.
 func NewNever(o NeverOptions) *Never {
-	n := &Never{asns: map[int64]bool{}, allowDocs: o.AllowDocs, noSelf: true}
+	n := &Never{allowDocs: o.AllowDocs, noSelf: true}
 	add := func(p netip.Prefix) {
 		if p.IsValid() {
 			n.ranges = append(n.ranges, norm(p))
@@ -116,14 +116,6 @@ func NewNever(o NeverOptions) *Never {
 		add(host)
 		if a.Is6() {
 			add(netip.PrefixFrom(a, 64).Masked())
-		}
-		if s.Prefix != "" {
-			if p, err := netip.ParsePrefix(s.Prefix); err == nil {
-				add(p)
-			}
-		}
-		if s.ASN > 0 {
-			n.asns[s.ASN] = true
 		}
 		// A fetcher joins the never-list but proves nothing about this host: anyone holding the key can fetch. Nor
 		// does a site's address: the site may run on another server.
@@ -144,13 +136,10 @@ func NewNever(o NeverOptions) *Never {
 	return n
 }
 
-// Blocks is true when listing p (announced by asn) would touch a never range: an overlap, not containment, either way.
-func (n *Never) Blocks(p netip.Prefix, asn int64) bool {
+// Blocks is true when listing p would touch a never range: an overlap, not containment, either way.
+func (n *Never) Blocks(p netip.Prefix) bool {
 	p = norm(p)
 	if reserved(p, n.allowDocs) {
-		return true
-	}
-	if asn > 0 && n.asns[asn] {
 		return true
 	}
 	for _, r := range n.ranges {
@@ -160,6 +149,9 @@ func (n *Never) Blocks(p netip.Prefix, asn int64) bool {
 	}
 	return false
 }
+
+// Skip is Blocks as Decide's and Serve's skip: the announcing AS plays no part.
+func (n *Never) Skip(p netip.Prefix, _ int64) bool { return n.Blocks(p) }
 
 // NoSelf is true when no public address of this host is known (a fetcher's or a site's does not count): the list is then served
 // empty (fail-safe).

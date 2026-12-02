@@ -13,9 +13,9 @@ info:
 
     Only computed rules decide, never a model. Each entry is the widest
     prefix the evidence allows: a single address, or a wider network when
-    enough of its addresses behaved the same. Own networks (this host's
-    addresses and their announced prefixes, the list's fetchers, the
-    configured never-ranges), known bots' ranges and private or reserved
+    enough of its addresses behaved the same. Own addresses (this host's,
+    the tracked sites', the list's fetchers; an IPv6 one with its /64), the
+    configured never-ranges, known bots' ranges and private or reserved
     ranges are never listed.
 
     An entry's listing time starts at its first fetch, not when it was

@@ -104,8 +104,8 @@ func (j *Job) Run(ctx context.Context) {
 // bot list's ranges.
 func (j *Job) Never(ctx context.Context) (*Never, error) { return j.never(ctx, j.now()) }
 
-// never is Never at now. A fetcher counts from its first fetch, not from the next daily refresh; with its network:
-// the fetchers are our firewalls' hosts.
+// never is Never at now. A fetcher's address (an IPv6 one with its /64) counts from its first fetch, not from the next
+// daily refresh.
 func (j *Job) never(ctx context.Context, now time.Time) (*Never, error) {
 	self, err := j.Store.SelfAddrs(ctx)
 	if err != nil {
@@ -115,20 +115,12 @@ func (j *Job) never(ctx context.Context, now time.Time) (*Never, error) {
 	if err != nil {
 		return nil, err
 	}
-	var nets *refdata.Networks
-	if j.Ref != nil {
-		nets = j.Ref.Networks()
-	}
 	for _, f := range fetches {
 		a, err := netip.ParseAddr(f.Addr)
 		if err != nil || f.LastAt.Before(now.Add(-selfForget)) {
 			continue
 		}
-		s := store.SelfAddr{Addr: a.Unmap().String(), Source: "fetcher", SeenAt: f.LastAt}
-		if as, p, ok := nets.LookupPrefix(a.Unmap()); ok {
-			s.ASN, s.Prefix = as.ASN, p.String()
-		}
-		self = append(self, s)
+		self = append(self, store.SelfAddr{Addr: a.Unmap().String(), Source: "fetcher", SeenAt: f.LastAt})
 	}
 	o := NeverOptions{Manual: j.Manual, Self: self, AllowDocs: j.AllowDocs}
 	if j.Ref != nil {
@@ -170,7 +162,7 @@ func (j *Job) Pass(ctx context.Context) (err error) {
 			return err
 		}
 		j.annotate(keys)
-		found = Decide(keys, never.Blocks)
+		found = Decide(keys, never.Skip)
 	} else {
 		j.log().Warn("Abusers pass read partial data, nothing new listed")
 	}
@@ -252,7 +244,7 @@ func (j *Job) Serve(ctx context.Context, now time.Time) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	lines, served := Serve(now, rows, never.Blocks)
+	lines, served := Serve(now, rows, never.Skip)
 	if len(served) > 0 {
 		// Their TTL clocks start with this fetch.
 		if err := j.Store.WriteAbusers(ctx, served, nil); err != nil {
