@@ -1,8 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { Addresses, Errors, ladder, widePrefix } from "./AbusersPage";
+import { Addresses, Errors, Prefixes, ladder, widePrefix } from "./AbusersPage";
 import type { Abusers } from "./api";
-import { SEP, num } from "./format";
+import { SEP, num, when } from "./format";
 import { fixtureFetch } from "./fixtures";
 
 describe("abusers fetchers", () => {
@@ -100,5 +100,95 @@ describe("abusers ladder", () => {
     expect(ladder("198.51.100.23/32", 9).step).toBe(3);
     expect(ladder("203.0.113.0/24", 9).step).toBe(4);
     expect(ladder("203.0.113.0/24", 0).step).toBe(0);
+  });
+});
+
+describe("abusers sort", () => {
+  const load = async () =>
+    (await (await fixtureFetch()("/api/dash/abusers")).json()) as Abusers;
+  // The prefixes as the table shows them, top to bottom.
+  const order = () =>
+    screen
+      .getAllByRole("button", { expanded: false })
+      .map((b) => b.textContent?.replace(/^[▸▾]/, ""));
+  const sortBy = (name: string) =>
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Sort" })).getByRole("button", {
+        name,
+      }),
+    );
+
+  it("orders the listed rows by last seen, requests and strikes", async () => {
+    const d = await load();
+    render(<Prefixes d={d} now={Date.now()} />);
+    const a = "198.51.100.23/32";
+    const b = "2001:db8:4f2a::/48";
+    const c = "2001:db8:ff00:1::/64";
+    expect(order()).toEqual([a, b, c]);
+    sortBy("Last seen");
+    expect(order()).toEqual([b, a, c]);
+    sortBy("Most requests");
+    expect(order()).toEqual([b, c, a]);
+    sortBy("Most strikes");
+    expect(order()).toEqual([c, a, b]);
+    sortBy("Prefix");
+    expect(order()).toEqual([a, b, c]);
+  });
+
+  it("shows each row's last seen, a dash when unknown", async () => {
+    const d = await load();
+    render(<Prefixes d={d} now={Date.now()} />);
+    screen.getByRole("columnheader", { name: "Last seen" });
+    const seen = (prefix: string) => {
+      const row = screen
+        .getAllByRole("row")
+        .find((r) => within(r).queryByText(prefix))!;
+      const head = screen
+        .getAllByRole("columnheader")
+        .findIndex((h) => h.textContent === "Last seen");
+      return within(row).getAllByRole("cell")[head].textContent;
+    };
+    const r = d.listed.find((x) => x.prefix === "198.51.100.23/32")!;
+    expect(seen("198.51.100.23/32")).toBe(when(r.last_seen_at));
+    expect(seen("2001:db8:ff00:1::/64")).toBe("–");
+  });
+
+  it("names the server's order Ended under the expired filter", async () => {
+    const d = await load();
+    render(<Prefixes d={d} now={Date.now()} />);
+    const sort = screen.getByRole("group", { name: "Sort" });
+    within(sort).getByRole("button", { name: "Prefix" });
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
+        name: /^Expired/,
+      }),
+    );
+    within(sort).getByRole("button", { name: "Ended" });
+    expect(within(sort).queryByRole("button", { name: "Prefix" })).toBeNull();
+  });
+
+  it("cuts the expired rows after sorting", async () => {
+    const d = await load();
+    const e = d.expired[0];
+    // Seven expired rows, the server's order by end; requests grow down the
+    // list, so the busiest two sit below the cut until sorted.
+    const expired = Array.from({ length: 7 }, (_, i) => ({
+      ...e,
+      prefix: `203.0.113.${i}/32`,
+      requests: 100 + i,
+    }));
+    render(<Prefixes d={{ ...d, expired }} now={Date.now()} />);
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
+        name: /^Expired/,
+      }),
+    );
+    expect(order()).toEqual([0, 1, 2, 3, 4].map((i) => `203.0.113.${i}/32`));
+    sortBy("Most requests");
+    expect(order()).toEqual([6, 5, 4, 3, 2].map((i) => `203.0.113.${i}/32`));
+    fireEvent.click(screen.getByRole("button", { name: /^Show all 7/ }));
+    expect(order()).toEqual(
+      [6, 5, 4, 3, 2, 1, 0].map((i) => `203.0.113.${i}/32`),
+    );
   });
 });

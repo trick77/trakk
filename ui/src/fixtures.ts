@@ -2319,7 +2319,9 @@ function alerts(q: URLSearchParams): Alerts | null {
 // strike 2 six days into its listing, a v6 scraper whose time has not
 // started (never fetched since) and that a person kept from going wider, a
 // listing the never-list covers now, one expired, one fetcher, two own
-// addresses and a complete pass 12 minutes ago.
+// addresses and a complete pass 12 minutes ago. Last seen, requests and
+// strikes each order the listed rows differently; the never-listed one has no
+// last seen.
 function abusers(now = Date.now()): Abusers {
   const at = (msAgo: number) => new Date(now - msAgo).toISOString();
   const H = 3_600_000;
@@ -2351,6 +2353,7 @@ function abusers(now = Date.now()): Abusers {
         decided_at: at(6 * D + 5 * 60_000),
         served_at: at(6 * D),
         until_at: at(6 * D - 14 * D),
+        last_seen_at: at(40 * 60_000),
       },
       {
         prefix: "2001:db8:4f2a::/48",
@@ -2373,6 +2376,7 @@ function abusers(now = Date.now()): Abusers {
         decided_at: at(2 * H),
         served_at: null,
         until_at: null,
+        last_seen_at: at(5 * 60_000),
       },
       {
         prefix: "2001:db8:ff00:1::/64",
@@ -2391,10 +2395,11 @@ function abusers(now = Date.now()): Abusers {
         not_found: 870,
         wider: "kind",
         wider_prefix: "2001:db8:ff00::/48",
-        strikes: 1,
+        strikes: 3,
         decided_at: at(D),
         served_at: null,
         until_at: null,
+        last_seen_at: null,
         never: true,
       },
     ],
@@ -2420,6 +2425,7 @@ function abusers(now = Date.now()): Abusers {
         decided_at: at(10 * D + 5 * 60_000),
         served_at: at(10 * D),
         until_at: at(9 * D),
+        last_seen_at: at(9 * D + 2 * H),
         expired_at: at(9 * D),
       },
     ],

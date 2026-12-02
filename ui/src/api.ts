@@ -604,6 +604,8 @@ export type AbuserRow = {
   decided_at: string | null;
   served_at: string | null;
   until_at: string | null;
+  // The suspect keys' latest request inside the prefix, null when unknown.
+  last_seen_at: string | null;
   expired_at?: string | null;
   never?: boolean;
 };
