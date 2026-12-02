@@ -82,6 +82,9 @@ type Evidence struct {
 	// TooMany and NotFound are the suspect keys' TooMany and NotFound inside the listed prefix, summed.
 	TooMany  int64 `json:"too_many,omitempty"`
 	NotFound int64 `json:"not_found,omitempty"`
+	// LastSeen is the suspect keys' latest request inside the prefix, Unix milliseconds; 0 for evidence written
+	// before it existed.
+	LastSeen int64 `json:"last_seen,omitempty"`
 }
 
 // Reasons in Evidence.Wider, the first one the next wider level failed.
@@ -452,6 +455,9 @@ func Decide(keys []Key, skip func(p netip.Prefix, asn int64) bool) []Finding {
 			Sites: s.sites, Wider: p.wider, TooMany: s.tooMany, NotFound: s.notFound}
 		if s.requests > 0 {
 			ev.Share = min(1, float64(s.automated)/float64(s.requests))
+		}
+		if !s.lastSeen.IsZero() {
+			ev.LastSeen = s.lastSeen.UnixMilli()
 		}
 		if p.widerPrefix.IsValid() {
 			ev.WiderPrefix = p.widerPrefix.String()

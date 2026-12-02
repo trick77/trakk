@@ -201,6 +201,24 @@ func TestMerge(t *testing.T) {
 			complete: true,
 		},
 		{
+			name: "a live row found with only a newer last request rewrites its evidence, nothing else",
+			rows: []store.Abuser{fresh("198.51.100.7/32", "scraper", 2)},
+			found: []Finding{func() Finding {
+				f := find("198.51.100.7/32", "scraper")
+				f.Evidence.LastSeen = f.LastSeen.UnixMilli()
+				return f
+			}()},
+			complete: true,
+			put: []store.Abuser{func() store.Abuser {
+				a := fresh("198.51.100.7/32", "scraper", 2)
+				e := ev
+				e.LastSeen = ago(time.Hour).UnixMilli()
+				j, _ := json.Marshal(e)
+				a.Evidence = string(j)
+				return a
+			}()},
+		},
+		{
 			name: "widening carries an expired narrower row's strikes and drops it, running bans stay",
 			rows: []store.Abuser{
 				expired("2001:db8:1:1::/64", 2, ago(day)),

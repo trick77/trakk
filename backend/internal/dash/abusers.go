@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sort"
+	"time"
 
 	"github.com/trick77/trakk/backend/internal/abuse"
 	"github.com/trick77/trakk/backend/internal/apix"
@@ -38,7 +39,9 @@ type abuserRow struct {
 	DecidedAt   any    `json:"decided_at"`
 	ServedAt    any    `json:"served_at"`
 	UntilAt     any    `json:"until_at"`
-	ExpiredAt   any    `json:"expired_at,omitempty"`
+	// LastSeenAt is the suspect keys' latest request inside the prefix, null for evidence without it.
+	LastSeenAt any `json:"last_seen_at"`
+	ExpiredAt  any `json:"expired_at,omitempty"`
 	// Never: listed, yet the never-list covers it now, so no fetch serves it.
 	Never bool `json:"never,omitempty"`
 }
@@ -167,10 +170,14 @@ func (s *Server) abuserRow(a store.Abuser) abuserRow {
 	if sites == nil {
 		sites = []string{}
 	}
+	var lastSeen any
+	if ev.LastSeen > 0 {
+		lastSeen = iso(time.UnixMilli(ev.LastSeen))
+	}
 	return abuserRow{Prefix: a.Prefix, ASN: a.ASN, Network: name, Kind: kind, Rule: a.Rule, Level: ev.Level,
 		Requests: ev.Requests, Keys: ev.Keys, Children: ev.Children, Probes: probes, Share: ev.Share, Sites: sites,
 		TooMany: ev.TooMany, NotFound: ev.NotFound, Wider: ev.Wider, WiderPrefix: ev.WiderPrefix, Strikes: a.Strikes,
-		DecidedAt: iso(a.DecidedAt), ServedAt: iso(a.ServedAt), UntilAt: iso(a.UntilAt)}
+		DecidedAt: iso(a.DecidedAt), ServedAt: iso(a.ServedAt), UntilAt: iso(a.UntilAt), LastSeenAt: lastSeen}
 }
 
 // lessCIDR orders prefixes IPv4 first, then by address and length; one that does not parse sorts last, by text.
