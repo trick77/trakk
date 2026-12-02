@@ -24,20 +24,20 @@ type abuseKey struct {
 
 // AbuseKeys reads every configured site's address keys over [from, to), a UTC day per statement, and merges each key
 // across the sites: its requests, the unknown automated ones (a day counts only when every request of the key that
-// day is unknown or still pending, no person's among them), its busiest unknown UTC day and that day's active time
-// (both summed over the sites), its latest request, the domains it was seen on, the probe paths it got a 401, 403 or
-// 404 on, and whether a human, a known bot, a monitor or an API client was seen on it. A day whose per-address rows
-// the size cap cut is read from raw. complete is false when part of the range read as nothing: a day not read, a day
-// whose raw (the probes) retention deleted.
+// day is unknown or still pending, no person's among them), the most 429 answers it got on one UTC day, the most 404
+// answers on one UTC day with that day's server-answered requests (each day summed over the sites, raw), its latest
+// request, the domains it was seen on, the probe paths it got a 401, 403 or 404 on, and whether a human, a known bot,
+// a monitor or an API client was seen on it. A day whose per-address rows the size cap cut is read from raw. complete
+// is false when part of the range read as nothing: a day not read, a day whose raw (the probes, the errors) retention
+// deleted.
 func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abuse.Key, complete bool, err error) {
 	complete = true
 	if !to.After(from) {
 		return nil, complete, nil
 	}
 	merged := map[netip.Prefix]*abuseKey{}
-	// A key's unknown requests and active time per UTC day, summed over the sites: a scraper spread over four sites
-	// scrapes at their sum.
-	type dayLoad struct{ unknown, activeMS int64 }
+	// A key's server answers per UTC day, summed over the sites: a scraper spread over four sites provokes their sum.
+	type dayLoad struct{ tooMany, notFound, served int64 }
 	days := map[netip.Prefix]map[int64]*dayLoad{}
 	for _, site := range s.Sites.All() {
 		q := &query{site: site, rng: "7d", loc: time.UTC, tz: "UTC", aud: "all", cmp: "off",
@@ -105,18 +105,6 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 				}
 				if unknown && !a.human {
 					e.Unknown += a.requests
-					byDay := days[e.Prefix]
-					if byDay == nil {
-						byDay = map[int64]*dayLoad{}
-						days[e.Prefix] = byDay
-					}
-					l := byDay[day]
-					if l == nil {
-						l = &dayLoad{}
-						byDay[day] = l
-					}
-					l.unknown += a.requests
-					l.activeMS += a.activeMS
 				}
 				if last := time.UnixMilli(a.last); a.last > 0 && last.After(e.LastSeen) {
 					e.LastSeen = last
@@ -135,6 +123,27 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 						e.probes[path] = true
 					}
 				}
+			}); err != nil {
+				return nil, false, err
+			}
+			if err := s.errorsIn(ctx, site.ID, pc[0], pc[1], func(k string, tooMany, notFound, served int64) {
+				p, ok := keyPrefix(k)
+				if !ok {
+					return
+				}
+				byDay := days[p]
+				if byDay == nil {
+					byDay = map[int64]*dayLoad{}
+					days[p] = byDay
+				}
+				l := byDay[day]
+				if l == nil {
+					l = &dayLoad{}
+					byDay[day] = l
+				}
+				l.tooMany += tooMany
+				l.notFound += notFound
+				l.served += served
 			}); err != nil {
 				return nil, false, err
 			}
@@ -170,11 +179,13 @@ func (s *Server) AbuseKeys(ctx context.Context, from, to time.Time) (keys []abus
 		if e.Requests == 0 && len(e.probes) == 0 {
 			continue
 		}
-		// The busiest day, the earliest of a tie: map order must not pick it.
-		peak := int64(-1)
+		// The day with most 429s, and the day with most 404s, the earliest of a tie: map order must not pick its
+		// requests.
+		notFoundDay := int64(-1)
 		for d, l := range days[p] {
-			if l.unknown > e.PeakDay || (l.unknown == e.PeakDay && d < peak) {
-				e.PeakDay, e.PeakMS, peak = l.unknown, l.activeMS, d
+			e.TooMany = max(e.TooMany, l.tooMany)
+			if l.notFound > e.NotFound || (l.notFound > 0 && l.notFound == e.NotFound && d < notFoundDay) {
+				e.NotFound, e.NotFoundOf, notFoundDay = l.notFound, l.served, d
 			}
 		}
 		for path := range e.probes {
@@ -257,6 +268,27 @@ func (s *Server) probesIn(ctx context.Context, site int64, from, to time.Time, f
 			path = path[:i]
 		}
 		fn(k, path)
+	}
+	return rows.Err()
+}
+
+// errorsIn hands fn each address key's 429 and 404 answers and all its server-answered requests in [from, to), one
+// piece, raw.
+func (s *Server) errorsIn(ctx context.Context, site int64, from, to time.Time,
+	fn func(key string, tooMany, notFound, served int64)) error {
+	rows, err := s.query(ctx, `SELECT ip_key, SUM(status = 429), SUM(status = 404), COUNT(*) FROM event
+		WHERE site_id = ? AND ts >= ? AND ts < ? AND source = 'server' GROUP BY ip_key`, site, ms(from), ms(to))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var k string
+		var tooMany, notFound, served int64
+		if err := rows.Scan(&k, &tooMany, &notFound, &served); err != nil {
+			return err
+		}
+		fn(k, tooMany, notFound, served)
 	}
 	return rows.Err()
 }

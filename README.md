@@ -378,7 +378,9 @@ URL too: `-notify-test` always sends. A failed one is tested again at the next s
 
 `GET /api/abusers` serves networks that behaved as unknown automated scrapers or probers as plain CIDRs, one per
 line, IPv4 first, for nftables-blacklist to drop. Computed rules
-decide, never the model; each entry is the widest prefix the evidence allows. An entry's time starts at its first
+decide, never the model; each entry is the widest prefix the evidence allows. An unknown automated key is listed only
+when it probed or provoked errors on one UTC day (20 or more 429s, or 50 or more 404s at 30% of its requests), never
+for its volume alone. An entry's time starts at its first
 fetch and grows with every return. Contract: [backend/api/openapi.yaml](backend/api/openapi.yaml).
 
 Create a key and its hash with

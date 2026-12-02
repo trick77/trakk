@@ -51,9 +51,13 @@ func spreadKeys() []netip.Prefix {
 	return out
 }
 
-// spreadRequests is the pages each of the spread scraper's /64s fetches over its window: a few dozen, far below a
-// key's blockable volume alone.
-const spreadRequests = 40
+// spreadRequests is the pages each of the spread scraper's /64s fetches over its window: a few dozen, all but the
+// first spreadServed refused with 429. A midnight inside the window still leaves each /64 a day of 20 429s: the
+// larger half holds 25 requests, at most spreadServed of them served.
+const (
+	spreadRequests = 50
+	spreadServed   = 3
+)
 
 // ProbeSweepPaths are what the probe sweep asks for, each answered 404.
 var ProbeSweepPaths = []string{"/.env", "/.git/config", "/wp-login.php"}
@@ -440,9 +444,13 @@ func (w *World) abuseStories(p *dayPlan, s *Site, d int64) {
 				// Another address of the /64 each request.
 				b := key.Addr().As16()
 				r.fill(b[8:])
-				add(record{t: from.Add(off + to.Sub(from)*time.Duration(j)/time.Duration(n)), ip: netip.AddrFrom16(b),
+				rec := record{t: from.Add(off + to.Sub(from)*time.Duration(j)/time.Duration(n)), ip: netip.AddrFrom16(b),
 					ua: SpreadUA, method: "GET", path: s.paths.page(r), status: 200, dur: int64(6 + r.IntN(30)),
-					bytes: 4200})
+					bytes: 4200}
+				if j >= spreadServed {
+					rec.status, rec.dur, rec.bytes = 429, 1, 162
+				}
+				add(rec)
 			}
 		}
 	}
@@ -455,15 +463,21 @@ func (w *World) abuseStories(p *dayPlan, s *Site, d int64) {
 	}
 	if sc := w.scenario("shared-48"); sc != nil {
 		from, to := sc.start(w.Anchor), sc.end(w.Anchor)
-		// Each scraper at a block candidate's pace and volume alone, on a beat of its own.
+		// Each scraper on a beat of its own, guessing URLs: every second request a build's asset that does not exist,
+		// answered 404, hundreds a day at half its requests. Assets share one template: the guesses are one probed
+		// path, not hundreds crowding the scans out of the new ones.
 		n := max(1, int(to.Sub(from)/scrapeBeat))
 		for i, key := range Shared48Scrapers {
 			r := newRng(w.Seed, 35, int64(i))
 			off := time.Duration(r.Int64N(int64(scrapeBeat)))
 			addr := hostIn(key, 16+i)
 			for j := range n {
-				add(record{t: from.Add(off + time.Duration(j)*scrapeBeat), ip: addr, ua: SpreadUA, method: "GET",
-					path: s.paths.page(r), status: 200, dur: int64(6 + r.IntN(30)), bytes: 4200})
+				rec := record{t: from.Add(off + time.Duration(j)*scrapeBeat), ip: addr, ua: SpreadUA, method: "GET",
+					path: s.paths.page(r), status: 200, dur: int64(6 + r.IntN(30)), bytes: 4200}
+				if j%2 == 1 {
+					rec.path, rec.status, rec.dur, rec.bytes = "/assets/index-"+r.hex32()[:8]+".js", 404, 1, 153
+				}
+				add(rec)
 			}
 		}
 		// The person in the scrapers' /48: three visits over the window, the script running.

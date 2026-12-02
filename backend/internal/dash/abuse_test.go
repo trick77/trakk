@@ -32,14 +32,24 @@ func TestAbuseKeys(t *testing.T) {
 	const browser = "Mozilla/5.0 (Macintosh) Chrome/142 Safari/537.36"
 
 	var evs []store.Event
-	// 400 unknown requests a 5 s apart on the 20th, 100 on the 18th, and 50 on the other site on the 20th.
+	// 400 unknown requests a 5 s apart on the 20th (35 answered 404, 30 answered 429), 100 on the 18th (60 404s, 40
+	// 429s), and 50 on the other site on the 20th (30 404s, 20 429s).
+	status := func(i, notFound, tooManyFrom int) int {
+		switch {
+		case i < notFound:
+			return 404
+		case i >= tooManyFrom:
+			return 429
+		}
+		return 200
+	}
 	for i := range 400 {
 		evs = append(evs, abuseEvent(at("2026-11-20T10:00:00Z")+int64(i)*5000, "203.0.113.5", "curl/8", "/p",
-			200, store.ClsUnknown, 64500))
+			status(i, 35, 370), store.ClsUnknown, 64500))
 	}
 	for i := range 100 {
 		evs = append(evs, abuseEvent(at("2026-11-18T10:00:00Z")+int64(i)*5000, "203.0.113.5", "curl/8", "/p",
-			200, store.ClsUnknown, 64500))
+			status(i, 60, 60), store.ClsUnknown, 64500))
 	}
 	for _, path := range []string{"/.env", "/.env?x=1", "/wp-login.php", "/missing"} {
 		evs = append(evs, abuseEvent(at("2026-11-21T03:00:00Z"), "198.51.100.7", browser, path, 404,
@@ -58,7 +68,7 @@ func TestAbuseKeys(t *testing.T) {
 	var other []store.Event
 	for i := range 50 {
 		other = append(other, abuseEvent(at("2026-11-20T12:00:00Z")+int64(i)*1000, "203.0.113.5", "curl/8", "/q",
-			200, store.ClsUnknown, 64500))
+			status(i, 30, 30), store.ClsUnknown, 64500))
 	}
 	for i := range other {
 		other[i].SiteID = plain.ID
@@ -88,9 +98,10 @@ func TestAbuseKeys(t *testing.T) {
 	if len(keys) != 5 {
 		t.Errorf("%d keys: %+v", len(keys), keys)
 	}
-	// The 20th on both sites is its busiest day: 400 + 50, active 399 * 5 s + 49 s; its latest request on the other.
-	if k := by["203.0.113.5/32"]; k.Requests != 550 || k.Unknown != 550 || k.PeakDay != 450 ||
-		k.PeakMS != 399*5000+49*1000 || k.Protects || k.ASN != 64500 || len(k.Probes) != 0 ||
+	// The 20th on both sites is its busiest day: 30 + 20 429s over the 18th's 40, 35 + 30 404s of 400 + 50 over the
+	// 18th's 60; its latest request on the other.
+	if k := by["203.0.113.5/32"]; k.Requests != 550 || k.Unknown != 550 || k.TooMany != 50 || k.NotFound != 65 ||
+		k.NotFoundOf != 450 || k.Protects || k.ASN != 64500 || len(k.Probes) != 0 ||
 		!k.LastSeen.Equal(time.UnixMilli(at("2026-11-20T12:00:49Z"))) ||
 		!slices.Equal(k.Sites, []string{plainSite, feedSite}) {
 		t.Errorf("scraper %+v", k)
@@ -113,8 +124,9 @@ func TestAbuseKeys(t *testing.T) {
 
 	own := 0
 	for q, calls := range seen {
-		// The probes' and the known classes' statements; the actors' are the visitors table's.
-		if !strings.Contains(q, "status IN (401, 403, 404)") && !strings.Contains(q, "cls IN (2, 3, 5)") {
+		// The probes', the errors' and the known classes' statements; the actors' are the visitors table's.
+		if !strings.Contains(q, "status IN (401, 403, 404)") && !strings.Contains(q, "cls IN (2, 3, 5)") &&
+			!strings.Contains(q, "SUM(status = 429)") {
 			continue
 		}
 		own++
@@ -131,7 +143,7 @@ func TestAbuseKeys(t *testing.T) {
 			}
 		}
 	}
-	if own != 2 {
+	if own != 3 {
 		t.Errorf("%d own statements", own)
 	}
 
@@ -147,7 +159,7 @@ func TestAbuseKeys(t *testing.T) {
 		t.Fatalf("addrs cut, raw there: complete %v, %v", complete, err)
 	}
 	for _, k := range keys {
-		if k.Prefix.String() == "203.0.113.5/32" && (k.Requests != 550 || k.PeakDay != 450 ||
+		if k.Prefix.String() == "203.0.113.5/32" && (k.Requests != 550 || k.TooMany != 50 || k.NotFound != 65 ||
 			!slices.Equal(k.Sites, []string{plainSite, feedSite})) {
 			t.Errorf("addrs cut, raw there: scraper %+v", k)
 		}
@@ -180,13 +192,14 @@ func TestAbuseKeysPendingToday(t *testing.T) {
 	if err != nil || !complete || len(keys) != 1 {
 		t.Fatalf("keys %+v, complete %v, %v", keys, complete, err)
 	}
-	if k := keys[0]; k.Requests != 420 || k.Unknown != 420 || k.PeakDay != 400 || k.Protects {
+	if k := keys[0]; k.Requests != 420 || k.Unknown != 420 || k.TooMany != 0 || k.NotFound != 0 || k.Protects {
 		t.Errorf("key %+v", k)
 	}
 }
 
-// A key's busiest day is summed over the sites: 150 unknown requests on each of four sites the same day scrape at 600.
-func TestAbuseKeysPeakAcrossSites(t *testing.T) {
+// A key's errors are summed over the sites per UTC day: 10 429s and 15 404s on each of four sites the 20th beat one
+// site's 30 429s and 50 404s the 19th. A browser's event never counts.
+func TestAbuseKeysErrorsAcrossSites(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "app.db"))
 	if err != nil {
@@ -214,10 +227,32 @@ func TestAbuseKeysPeakAcrossSites(t *testing.T) {
 	for n, d := range domains {
 		var evs []store.Event
 		for i := range 150 {
+			status := 200
+			switch {
+			case i < 10:
+				status = 429
+			case i < 25:
+				status = 404
+			}
 			ev := abuseEvent(at("2026-11-20T10:00:00Z")+int64(n)*3_600_000+int64(i)*1000, "203.0.113.5", "curl/8",
-				"/p", 200, store.ClsUnknown, 64500)
+				"/p", status, store.ClsUnknown, 64500)
 			ev.SiteID = ids[d].ID
 			evs = append(evs, ev)
+		}
+		if n == 0 {
+			for i := range 80 {
+				status := 404
+				if i < 30 {
+					status = 429
+				}
+				ev := abuseEvent(at("2026-11-19T10:00:00Z")+int64(i)*1000, "203.0.113.5", "curl/8", "/p", status,
+					store.ClsUnknown, 64500)
+				ev.SiteID = ids[d].ID
+				evs = append(evs, ev)
+				// A browser's event of the same key: never a server answer.
+				ev.Source, ev.TS = "browser", ev.TS+500
+				evs = append(evs, ev)
+			}
 		}
 		if err := st.InsertEvents(ctx, evs); err != nil {
 			t.Fatal(err)
@@ -227,8 +262,7 @@ func TestAbuseKeysPeakAcrossSites(t *testing.T) {
 	if err != nil || !complete || len(keys) != 1 {
 		t.Fatalf("keys %+v, complete %v, %v", keys, complete, err)
 	}
-	if k := keys[0]; k.Requests != 600 || k.PeakDay != 600 || k.PeakMS != 4*149*1000 ||
-		!slices.Equal(k.Sites, domains) {
+	if k := keys[0]; k.TooMany != 40 || k.NotFound != 60 || k.NotFoundOf != 600 || !slices.Equal(k.Sites, domains) {
 		t.Errorf("key %+v", k)
 	}
 }

@@ -39,10 +39,10 @@ func jobStore(t *testing.T) *store.Store {
 	return st
 }
 
-// scraperKey is one address with a blockable day of unknown requests.
+// scraperKey is one address of unknown requests the site answered 429 to on a day, 40 times.
 func scraperKey() Key {
 	return Key{Prefix: netip.MustParsePrefix("203.0.113.5/32"), ASN: 64500, Requests: 400, Unknown: 400,
-		PeakDay: 400, PeakMS: 2000 * 1000}
+		TooMany: 40}
 }
 
 // A pass lists a scraper (no reference data: no kinds, no announced prefixes, no bots); once served and its time

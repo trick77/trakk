@@ -91,12 +91,14 @@ var catalogue = []Scenario{
 		"person browses the site from the same /24.", From: -66 * h, To: -30 * h, expect: expectScrape},
 	// The abusers list's stories, out of the last 24 hours too, each in a network of its own.
 	{Name: "scrape-spread", Story: "A scraper rotates through 60 IPv6 /64s spread over four /48s of one hosting " +
-		"network, each address fetching a few dozen pages.", From: -54 * h, To: -30 * h, expect: expectAbusers},
+		"network, each address fetching a few dozen pages, most of them refused with 429.", From: -54 * h, To: -30 * h,
+		expect: expectAbusers},
 	{Name: "probe-sweep", Story: "A browser's client on a home connection asks for /.env, /.git/config and " +
 		"/wp-login.php, each answered 404.", From: -26 * h, To: -25 * h, expect: expectAbusers},
-	// Three hours: a day's midnight inside still leaves each scraper a blockable day.
+	// Three hours: a day's midnight inside still leaves each scraper a day of hundreds of 404s.
 	{Name: "shared-48", Story: "Three scrapers in one IPv6 /48 of a hosting network, each in a /56 of its own, fetch " +
-		"pages for three hours; a person browses the site from the same /48.", From: -54 * h, To: -51 * h,
+		"pages for three hours, every second one a guessed URL answered 404; a person browses the site from the " +
+		"same /48.", From: -54 * h, To: -51 * h,
 		expect: expectAbusers},
 	{Name: "feed-outage", Story: "The product's feed emitter is down for six hours, then recovers; its records " +
 		"of that time are lost.", From: -20 * h, To: -14 * h, expect: expectOutage},
@@ -845,24 +847,36 @@ func mixedBlockPace(w *World, sc *Scenario) func(map[string]any) error {
 	}
 }
 
-// expectAbusers: the abusers list (its job passed at the anchor) takes a scraper spread thin over one hosting network
-// as that network's announced prefix, a prober from a home connection as its address, and a shared /48's scrapers
-// each alone, never the /48 a person browses from.
+// expectAbusers: the abusers list (its job passed at the anchor) takes a scraper spread thin over four /48s of one
+// hosting network as those /48s, too few for the announced prefix, a prober from a home connection as its address,
+// and a shared /48's scrapers each alone, never the /48 a person browses from.
 func expectAbusers(_ *World, sc *Scenario) []Expectation {
 	abusers := func(says string, check func(map[string]any) error) Expectation {
 		return Expectation{Says: says, Endpoint: "abusers", Check: check}
 	}
 	switch sc.Name {
 	case "scrape-spread":
+		// Four suspect /48s of the announced /40's 256 are too few for it: each /48 is listed, the /40 is not.
 		spread := ScrapeSpreadNet
-		return []Expectation{
-			abusers("the abusers list has the spread scraper's announced network "+spread.String(),
-				listedAs(spread.String(), "scraper", "announced", nil)),
-			abusers("the abusers list has none of the spread scraper's /64s or /48s apart",
-				noneListed("a prefix inside "+spread.String(), func(p netip.Prefix) bool {
-					return p.Bits() > spread.Bits() && spread.Contains(p.Addr())
+		out := []Expectation{
+			abusers("the abusers list has not the spread scraper's announced network "+spread.String(),
+				notListed(spread.String())),
+			abusers("the abusers list has none of the spread scraper's /64s or /56s apart",
+				noneListed("a prefix narrower than a /48 inside "+spread.String(), func(p netip.Prefix) bool {
+					return p.Bits() > 48 && spread.Contains(p.Addr())
 				})),
 		}
+		seen := map[netip.Prefix]bool{}
+		for _, key := range ScrapeSpread {
+			p48 := netip.PrefixFrom(key.Addr(), 48).Masked()
+			if seen[p48] {
+				continue
+			}
+			seen[p48] = true
+			out = append(out, abusers("the abusers list has the spread scraper's /48 "+p48.String(),
+				listedAs(p48.String(), "scraper", "/48", nil)))
+		}
+		return out
 	case "probe-sweep":
 		key := netip.PrefixFrom(ProbeSweepAddr, 32).String()
 		return []Expectation{abusers("the abusers list has the prober's address, /.env among its probes",
