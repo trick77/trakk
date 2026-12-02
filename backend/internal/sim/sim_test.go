@@ -704,3 +704,53 @@ func TestSmallScale(t *testing.T) {
 	}
 	t.Log(s)
 }
+
+// Every default site resolves to an IPv4 and an IPv6 address apart from every network, bot range and story address
+// of the world: the never-list they join must hide nothing a scenario expects listed.
+func TestSiteAddrs(t *testing.T) {
+	var taken []netip.Prefix
+	add := func(ss ...string) {
+		for _, s := range ss {
+			taken = append(taken, netip.MustParsePrefix(s))
+		}
+	}
+	for i, n := range networks {
+		add(n.V4...)
+		taken = append(taken, v6Block(i))
+	}
+	for _, m := range []map[string]botService{worldCrawlers, worldMonitors} {
+		for _, b := range m {
+			add(b.IPv4...)
+			add(b.IPv6...)
+		}
+	}
+	for _, a := range []netip.Addr{WalkerAddr, FloodAddr, ProberAddr, HammerAddr, HeadlessAddr, OwnProbeAddr,
+		ScrapeMixedPerson, Shared48Person, ProbeSweepAddr} {
+		taken = append(taken, netip.PrefixFrom(a, a.BitLen()))
+	}
+	taken = append(taken, Flood64, Flood48, ScrapeSpreadNet, Shared48)
+	taken = append(taken, scannerPrefixes...)
+	taken = append(taken, Shared48Scrapers...)
+	for _, s := range append(DefaultSites(), EmptySite()) {
+		as := SiteAddrs(s.Domain)
+		var v4, v6 int
+		for _, a := range as {
+			if a.Is4() {
+				v4++
+			} else {
+				v6++
+			}
+			for _, p := range taken {
+				if p.Contains(a) {
+					t.Errorf("%s: %v inside %v", s.Domain, a, p)
+				}
+			}
+		}
+		if v4 != 1 || v6 != 1 {
+			t.Errorf("%s: %v, want one IPv4 and one IPv6", s.Domain, as)
+		}
+	}
+	if as := SiteAddrs("example.com"); as != nil {
+		t.Errorf("unknown host: %v", as)
+	}
+}

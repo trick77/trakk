@@ -94,7 +94,7 @@ func TestSelfAddrs(t *testing.T) {
 	at := time.UnixMilli(1_700_000_000_000)
 	if err := st.PutSelfAddrs(ctx, []SelfAddr{
 		{Addr: "192.0.2.10", Source: "iface", SeenAt: at},
-		{Addr: "2001:db8::10", Source: "dns", ASN: 64500, Prefix: "2001:db8::/32", SeenAt: at},
+		{Addr: "2001:db8::10", Source: "dns", Host: "example.com", ASN: 64500, Prefix: "2001:db8::/32", SeenAt: at},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -107,11 +107,12 @@ func TestSelfAddrs(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Fatalf("rows %+v %v", got, err)
 	}
-	if a := got[0]; a.Addr != "192.0.2.10" || a.Source != "lookup" || a.ASN != 64501 || a.Prefix != "192.0.2.0/24" ||
-		!a.SeenAt.Equal(at.Add(time.Hour)) {
+	if a := got[0]; a.Addr != "192.0.2.10" || a.Source != "lookup" || a.Host != "" || a.ASN != 64501 ||
+		a.Prefix != "192.0.2.0/24" || !a.SeenAt.Equal(at.Add(time.Hour)) {
 		t.Errorf("replaced row %+v", a)
 	}
-	if a := got[1]; a.Addr != "2001:db8::10" || a.Source != "dns" || a.ASN != 64500 || !a.SeenAt.Equal(at) {
+	if a := got[1]; a.Addr != "2001:db8::10" || a.Source != "dns" || a.Host != "example.com" || a.ASN != 64500 ||
+		!a.SeenAt.Equal(at) {
 		t.Errorf("kept row %+v", a)
 	}
 

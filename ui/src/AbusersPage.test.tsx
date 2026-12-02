@@ -24,6 +24,32 @@ describe("abusers fetchers", () => {
     expect(cells("198.51.100.40").slice(1, 3)).toEqual(["Fetcher", "b84e52d1"]);
     expect(cells("2001:db8::1")[2]).toBe("–");
   });
+
+  it("names a site's address by its domain and counts it apart", async () => {
+    const d = (await (
+      await fixtureFetch()("/api/dash/abusers")
+    ).json()) as Abusers;
+    const { rerender } = render(<Addresses d={d} />);
+    const row = screen
+      .getAllByRole("row")
+      .find((r) => within(r).queryByText("192.0.2.80"))!;
+    const cells = within(row).getAllByRole("cell");
+    expect(cells[1].textContent).toBe(`Site${SEP}lens.example.com`);
+    expect(cells[2].textContent).toBe("–");
+    screen.getByText(/^This host · DNS$/);
+    const head = () => screen.getByText(/own address/).textContent;
+    expect(head()).toBe(`2 own addresses${SEP}2 fetchers${SEP}1 site address`);
+
+    // Two sites' addresses; none: the part is gone.
+    const site = d.self.find((a) => a.host)!;
+    const more = { ...site, addr: "192.0.2.81", host: "x.example" };
+    rerender(<Addresses d={{ ...d, self: [...d.self, more] }} />);
+    expect(head()).toBe(
+      `2 own addresses${SEP}2 fetchers${SEP}2 site addresses`,
+    );
+    rerender(<Addresses d={{ ...d, self: d.self.filter((a) => !a.host) }} />);
+    expect(head()).toBe(`2 own addresses${SEP}2 fetchers`);
+  });
 });
 
 describe("abusers evidence", () => {

@@ -61,6 +61,7 @@ type abuserPass struct {
 type selfAddr struct {
 	Addr    string `json:"addr"`
 	Source  string `json:"source"`
+	Host    string `json:"host"` // the tracked site's domain whose DNS gave Addr, "" for this host's own
 	ASN     int64  `json:"asn"`
 	Network string `json:"network"`
 	Prefix  string `json:"prefix"`
@@ -147,7 +148,7 @@ func (s *Server) handleAbusers(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, a := range self {
 		name, _ := s.networkName(a.ASN)
-		out.Self = append(out.Self, selfAddr{Addr: a.Addr, Source: a.Source, ASN: a.ASN, Network: name,
+		out.Self = append(out.Self, selfAddr{Addr: a.Addr, Source: a.Source, Host: a.Host, ASN: a.ASN, Network: name,
 			Prefix: a.Prefix, SeenAt: iso(a.SeenAt)})
 	}
 	apix.JSON(w, http.StatusOK, out)

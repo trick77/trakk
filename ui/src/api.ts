@@ -622,6 +622,8 @@ export type AbuserFetch = {
 export type SelfAddr = {
   addr: string;
   source: string;
+  // The tracked site's domain whose DNS gave addr, "" for this host's own.
+  host: string;
   asn: number;
   network: string;
   prefix: string;

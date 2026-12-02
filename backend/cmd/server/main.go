@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -351,8 +352,18 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 	simWorld := simulated != nil || mode == demoRun
 	abusers := &abuse.Job{Store: st, Ref: ref, Manual: cfg.AbusersNever, AllowDocs: simWorld, Report: board}
 	if len(cfg.AbusersKeys) > 0 || simWorld {
-		abusers.Self = abuse.NewSelf(abuse.SelfOptions{FQDN: cfg.PublicFQDN,
-			Lookup: cfg.AbusersSelfLookup && !simWorld, Networks: ref.Networks, AllowDocs: simWorld})
+		// The tracked sites' addresses join the never-list too; a simulated world answers them from its own DNS.
+		selfOpts := abuse.SelfOptions{FQDN: cfg.PublicFQDN, Lookup: cfg.AbusersSelfLookup && !simWorld,
+			Networks: ref.Networks, AllowDocs: simWorld}
+		for _, s := range reg.All() {
+			selfOpts.Sites = append(selfOpts.Sites, s.Domain)
+		}
+		if simWorld {
+			selfOpts.Resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
+				return sim.SiteAddrs(host), nil
+			}
+		}
+		abusers.Self = abuse.NewSelf(selfOpts)
 		abusers.Read = &dash.Server{DB: st, Sites: reg, Ref: ref, RetentionMonths: cfg.RetentionMonths,
 			RawDays: cfg.RawRetentionDays}
 		afterRef(abusers.Run)
