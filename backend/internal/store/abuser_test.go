@@ -67,8 +67,10 @@ func TestAbuserFetch(t *testing.T) {
 	st := open(t)
 	ctx := t.Context()
 	at := time.UnixMilli(1_700_000_000_000)
-	for i, addr := range []string{"192.0.2.1", "192.0.2.1", "192.0.2.2", "192.0.2.1"} {
-		if err := st.NoteAbuserFetch(ctx, addr, at.Add(time.Duration(i)*time.Minute)); err != nil {
+	// 192.0.2.1 switches keys on its last fetch: the latest key wins.
+	for i, f := range []struct{ addr, key string }{{"192.0.2.1", "0123abcd"}, {"192.0.2.1", "0123abcd"},
+		{"192.0.2.2", "fedc9876"}, {"192.0.2.1", "4567ef01"}} {
+		if err := st.NoteAbuserFetch(ctx, f.addr, f.key, at.Add(time.Duration(i)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -76,12 +78,12 @@ func TestAbuserFetch(t *testing.T) {
 	if err != nil || len(fs) != 2 {
 		t.Fatalf("fetches %+v %v", fs, err)
 	}
-	if f := fs[0]; f.Addr != "192.0.2.1" || f.Fetches != 3 || !f.FirstAt.Equal(at) ||
+	if f := fs[0]; f.Addr != "192.0.2.1" || f.Fetches != 3 || f.KeyID != "4567ef01" || !f.FirstAt.Equal(at) ||
 		!f.LastAt.Equal(at.Add(3*time.Minute)) {
 		t.Errorf("first fetcher %+v", f)
 	}
-	if f := fs[1]; f.Addr != "192.0.2.2" || f.Fetches != 1 || !f.FirstAt.Equal(at.Add(2*time.Minute)) ||
-		!f.LastAt.Equal(f.FirstAt) {
+	if f := fs[1]; f.Addr != "192.0.2.2" || f.Fetches != 1 || f.KeyID != "fedc9876" ||
+		!f.FirstAt.Equal(at.Add(2*time.Minute)) || !f.LastAt.Equal(f.FirstAt) {
 		t.Errorf("second fetcher %+v", f)
 	}
 }

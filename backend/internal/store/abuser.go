@@ -86,17 +86,18 @@ func (s *Store) PruneAbusers(ctx context.Context, before time.Time) (int64, erro
 	return s.execRows(ctx, `DELETE FROM abuser WHERE expired_at < ?`, before.UnixMilli())
 }
 
-// NoteAbuserFetch counts a fetch of the list by addr at at.
-func (s *Store) NoteAbuserFetch(ctx context.Context, addr string, at time.Time) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO abuser_fetch (addr, first_at, last_at, fetches) VALUES (?, ?, ?, 1)
-		ON CONFLICT (addr) DO UPDATE SET last_at = excluded.last_at, fetches = fetches + 1`, addr, at.UnixMilli(),
-		at.UnixMilli())
+// NoteAbuserFetch counts a fetch of the list by addr at at with the key keyID names; the latest key wins.
+func (s *Store) NoteAbuserFetch(ctx context.Context, addr, keyID string, at time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO abuser_fetch (addr, first_at, last_at, fetches, key_id)
+		VALUES (?, ?, ?, 1, ?)
+		ON CONFLICT (addr) DO UPDATE SET last_at = excluded.last_at, fetches = fetches + 1, key_id = excluded.key_id`,
+		addr, at.UnixMilli(), at.UnixMilli(), keyID)
 	return err
 }
 
 // AbuserFetches are the list's fetchers, latest fetch first.
 func (s *Store) AbuserFetches(ctx context.Context) ([]AbuserFetch, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT addr, first_at, last_at, fetches FROM abuser_fetch
+	rows, err := s.DB.QueryContext(ctx, `SELECT addr, first_at, last_at, fetches, key_id FROM abuser_fetch
 		ORDER BY last_at DESC, addr`)
 	if err != nil {
 		return nil, err
@@ -106,7 +107,7 @@ func (s *Store) AbuserFetches(ctx context.Context) ([]AbuserFetch, error) {
 	for rows.Next() {
 		var f AbuserFetch
 		var first, last int64
-		if err := rows.Scan(&f.Addr, &first, &last, &f.Fetches); err != nil {
+		if err := rows.Scan(&f.Addr, &first, &last, &f.Fetches, &f.KeyID); err != nil {
 			return nil, err
 		}
 		f.FirstAt, f.LastAt = time.UnixMilli(first), time.UnixMilli(last)

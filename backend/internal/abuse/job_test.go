@@ -170,7 +170,7 @@ func TestJobNeverHoldsFetchers(t *testing.T) {
 		"203.0.113.9":  now.Add(-day),
 		"198.51.100.9": now.Add(-selfForget - time.Hour),
 	} {
-		if err := st.NoteAbuserFetch(ctx, addr, at); err != nil {
+		if err := st.NoteAbuserFetch(ctx, addr, "", at); err != nil {
 			t.Fatal(err)
 		}
 	}

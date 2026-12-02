@@ -45,6 +45,7 @@ type abuserFetch struct {
 	FirstAt any    `json:"first_at"`
 	LastAt  any    `json:"last_at"`
 	Fetches int64  `json:"fetches"`
+	KeyID   string `json:"key_id"` // the latest fetch's key: its hash's first 8 hex characters
 }
 
 // abuserPass is the job's last pass: its start (null before the first), whether it read the whole window, its error.
@@ -139,7 +140,7 @@ func (s *Server) handleAbusers(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, f := range fetches {
 		out.Fetches = append(out.Fetches, abuserFetch{Addr: f.Addr, FirstAt: iso(f.FirstAt), LastAt: iso(f.LastAt),
-			Fetches: f.Fetches})
+			Fetches: f.Fetches, KeyID: f.KeyID})
 	}
 	for _, a := range self {
 		name, _ := s.networkName(a.ASN)

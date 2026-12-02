@@ -152,7 +152,7 @@ func TestSelf_Refresh(t *testing.T) {
 	f, v4 := newFakeNet(t)
 	at := time.UnixMilli(1_700_000_000_000)
 	for _, a := range []string{"192.0.2.77", "203.0.113.9", "10.1.1.1"} {
-		if err := st.NoteAbuserFetch(ctx, a, at); err != nil {
+		if err := st.NoteAbuserFetch(ctx, a, "", at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -302,7 +302,7 @@ func TestSelf_LookupsFailKeepStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A fetch from a stored own address keeps its source.
-	if err := st.NoteAbuserFetch(ctx, "203.0.113.9", seen.Add(time.Minute)); err != nil {
+	if err := st.NoteAbuserFetch(ctx, "203.0.113.9", "", seen.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
@@ -358,7 +358,7 @@ func TestSelf_Forgets(t *testing.T) {
 		"203.0.113.10": now.Add(-selfForget - time.Hour), // its last fetch too old: stays forgotten
 		"203.0.113.12": now.Add(-day),
 	} {
-		if err := st.NoteAbuserFetch(ctx, addr, at); err != nil {
+		if err := st.NoteAbuserFetch(ctx, addr, "", at); err != nil {
 			t.Fatal(err)
 		}
 	}

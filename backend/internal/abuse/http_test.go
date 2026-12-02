@@ -13,7 +13,11 @@ import (
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
-const testKey = "0123456789abcdef"
+// testKey and otherKey are two fetching hosts' keys; fetchHandler takes both.
+const (
+	testKey  = "0123456789abcdef"
+	otherKey = "fedcba9876543210"
+)
 
 var fetchNow = time.Date(2026, 11, 22, 13, 30, 0, 0, time.UTC)
 
@@ -27,7 +31,7 @@ func fetchHandler(t *testing.T) *Handler {
 		t.Fatal(err)
 	}
 	job := &Job{Store: st, AllowDocs: true, Manual: []netip.Prefix{netip.MustParsePrefix("203.0.113.128/25")}}
-	return &Handler{Store: st, Job: job, KeyHash: sites.HashKey(testKey), Enforce: true,
+	return &Handler{Store: st, Job: job, KeyHashes: []string{sites.HashKey(otherKey), sites.HashKey(testKey)}, Enforce: true,
 		Now:        func() time.Time { return fetchNow },
 		fetches:    ratelimit.NewThrottle(time.Nanosecond, time.Second),
 		fetchesNet: ratelimit.NewThrottle(time.Nanosecond, time.Second),
@@ -67,7 +71,7 @@ func fetch(h http.Handler, auth fetchAuth) *httptest.ResponseRecorder {
 
 func TestAbusersHandlerOff(t *testing.T) {
 	h := fetchHandler(t)
-	h.KeyHash = ""
+	h.KeyHashes = nil
 	if w := fetch(h, basic("x", testKey)); w.Code != http.StatusNotFound {
 		t.Errorf("status %d, want 404", w.Code)
 	}
@@ -78,7 +82,7 @@ func TestAbusersHandlerRefuses(t *testing.T) {
 	listed(t, h.Store, "203.0.113.5/32")
 	for name, auth := range map[string]fetchAuth{
 		"none": nil, "wrong basic": basic("x", "nope"), "wrong bearer": bearer("nope"), "empty basic": basic("x", ""),
-		"hash as key": bearer(h.KeyHash),
+		"hash as key": bearer(sites.HashKey(testKey)),
 	} {
 		w := fetch(h, auth)
 		if w.Code != http.StatusUnauthorized {
@@ -141,8 +145,35 @@ func TestAbusersHandlerServes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fetches) != 1 || fetches[0].Addr != "192.0.2.1" || fetches[0].Fetches != 3 {
+	if len(fetches) != 1 || fetches[0].Addr != "192.0.2.1" || fetches[0].Fetches != 3 ||
+		fetches[0].KeyID != sites.HashKey(testKey)[:8] {
 		t.Errorf("fetches %+v", fetches)
+	}
+}
+
+// Every configured key fetches; the log names the latest one by its hash's first 8 hex characters, never more. A
+// key dropped from the list is refused from then on, the others keep fetching.
+func TestAbusersHandlerKeys(t *testing.T) {
+	ctx := t.Context()
+	h := fetchHandler(t)
+	for _, key := range []string{testKey, otherKey} {
+		if w := fetch(h, basic("trakk", key)); w.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", key, w.Code)
+		}
+		fetches, err := h.Store.AbuserFetches(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := sites.HashKey(key)[:8]; len(fetches) != 1 || fetches[0].KeyID != want {
+			t.Errorf("after %s: fetches %+v, want key id %s", key, fetches, want)
+		}
+	}
+	h.KeyHashes = []string{sites.HashKey(testKey)}
+	if w := fetch(h, basic("trakk", otherKey)); w.Code != http.StatusUnauthorized {
+		t.Errorf("revoked key: status %d", w.Code)
+	}
+	if w := fetch(h, basic("trakk", testKey)); w.Code != http.StatusOK {
+		t.Errorf("kept key: status %d", w.Code)
 	}
 }
 

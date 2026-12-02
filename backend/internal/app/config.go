@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -71,9 +72,10 @@ type Config struct {
 	// LLMDailyCalls and LLMDailyTokens are each site's daily model budget.
 	LLMDailyCalls, LLMDailyTokens int
 
-	// AbusersKeySHA256 is the SHA-256 (64 lowercase hex) of the key the abusers list's fetcher sends; empty serves
-	// the list to nobody.
-	AbusersKeySHA256 string
+	// AbusersKeys are the SHA-256s (64 lowercase hex each) of the keys the abusers list's fetchers send, one per
+	// nftables-blacklist host: a key rotates without a gap and one host is revoked alone. Empty serves the list to
+	// nobody.
+	AbusersKeys []string
 	// AbusersEnforce hands the list out; false (shadow mode) keeps deciding and serves it empty.
 	AbusersEnforce bool
 	// AbusersNever are ranges never listed, beside the own addresses and the known bots' ranges; a bare address is
@@ -113,12 +115,19 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		LLMDailyCalls:    r.Int("BACKEND_LLM_DAILY_CALLS", 200),
 		LLMDailyTokens:   r.Int("BACKEND_LLM_DAILY_TOKENS", 400_000),
 
-		AbusersKeySHA256:  r.String("BACKEND_ABUSERS_KEY_SHA256", ""),
 		AbusersEnforce:    r.Bool("BACKEND_ABUSERS_ENFORCE", false),
 		AbusersSelfLookup: r.Bool("BACKEND_ABUSERS_SELF_LOOKUP", true),
 	}
-	if k := cfg.AbusersKeySHA256; k != "" && !sha256Hex(k) {
-		r.Fail("BACKEND_ABUSERS_KEY_SHA256 must be 64 lowercase hex characters (sha256sum of the key)")
+	for _, k := range r.List("BACKEND_ABUSERS_KEY_SHA256", nil) {
+		if !sha256Hex(k) {
+			// Never the value whole: a key pasted here by mistake would land in the log.
+			r.Fail("BACKEND_ABUSERS_KEY_SHA256: %q… must be 64 lowercase hex characters (sha256sum of the key)",
+				clip(k, 8))
+			continue
+		}
+		if !slices.Contains(cfg.AbusersKeys, k) {
+			cfg.AbusersKeys = append(cfg.AbusersKeys, k)
+		}
 	}
 	for _, v := range r.List("BACKEND_ABUSERS_NEVER", nil) {
 		p, err := netip.ParsePrefix(v)
@@ -255,4 +264,12 @@ func (c Config) OIDCConfigured() bool { return c.OIDCIssuer != "" }
 // nothing in the request says so).
 func (c Config) Secure() bool {
 	return c.PublicFQDN != "" || strings.HasPrefix(c.OIDCRedirectURL, "https://")
+}
+
+// clip is s's first n characters.
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }

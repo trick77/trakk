@@ -33,10 +33,10 @@ func TestAbusersEndpoint(t *testing.T) {
 	if err := r.s.DB.WriteAbusers(ctx, rows, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.s.DB.NoteAbuserFetch(ctx, "192.0.2.200", at); err != nil {
+	if err := r.s.DB.NoteAbuserFetch(ctx, "192.0.2.200", "0123abcd", at); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.s.DB.NoteAbuserFetch(ctx, "192.0.2.200", at.Add(time.Minute)); err != nil {
+	if err := r.s.DB.NoteAbuserFetch(ctx, "192.0.2.200", "4567ef01", at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.s.DB.PutSelfAddrs(ctx, []store.SelfAddr{{Addr: "198.51.100.9", Source: "iface", ASN: 64999,
@@ -123,7 +123,7 @@ func TestAbusersEndpoint(t *testing.T) {
 		t.Fatalf("fetches %v", fetches)
 	}
 	if f := fetches[0].(map[string]any); f["addr"] != "192.0.2.200" || f["fetches"] != 2.0 ||
-		f["first_at"] != iso(at) || f["last_at"] != iso(at.Add(time.Minute)) {
+		f["key_id"] != "4567ef01" || f["first_at"] != iso(at) || f["last_at"] != iso(at.Add(time.Minute)) {
 		t.Errorf("fetch %v", f)
 	}
 	self := body["self"].([]any)

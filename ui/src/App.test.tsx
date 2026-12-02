@@ -4707,7 +4707,7 @@ describe("abusers page", () => {
     within(health).getByText("BACKEND_ABUSERS_ENFORCE=true");
     within(health).getByText("Fetched 3 h ago");
     within(health).getByText("192.0.2.10");
-    within(health).getByText(/2'016 fetches|2,016 fetches|2016 fetches/);
+    within(health).getByText(/2'028 fetches|2,028 fetches|2028 fetches/);
     within(health).getByText("Own networks known");
     within(health).getByText(/AS64496 never listed/);
     within(health).getByText("Last pass complete");
@@ -4774,7 +4774,9 @@ describe("abusers page", () => {
     const who = screen.getByRole("region", {
       name: "Who fetches it, and who is never listed",
     });
-    within(who).getByText("Fetcher");
+    expect(within(who).getAllByText("Fetcher")).toHaveLength(2);
+    within(who).getByText("3f9a1c07");
+    within(who).getByText("b84e52d1");
     within(who).getByText(/^This host · DNS$/);
     within(who).getByText(/^This host · interface$/);
     within(who).getByText("2001:db8::1");

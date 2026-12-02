@@ -389,15 +389,24 @@ Create a key and its hash with
 docker compose run --rm trakk -new-abusers-key
 ```
 
+```text
+nftables-blacklist BLACKLISTS entry: https://trakk:<key>@example.com/api/abusers
+add to BACKEND_ABUSERS_KEY_SHA256 (comma-separated, one per host): <hash>
+```
+
 The hash goes into `BACKEND_ABUSERS_KEY_SHA256` (empty: the list is off, nothing is decided, no outside lookup runs
-and the endpoint is a 404), the key into nftables-blacklist's
-`BLACKLISTS` as the URL's password (the user is ignored; `Authorization: Bearer <key>` works too):
+and the endpoint is a 404), the URL, key and host filled in from `PUBLIC_FQDN`, into nftables-blacklist's
+`BLACKLISTS` (the key is the password, the user is ignored; `Authorization: Bearer <key>` works too):
 
 ```sh
 BLACKLISTS=(
-  "https://x:<key>@example.com/api/abusers"
+  "https://trakk:<key>@example.com/api/abusers"
 )
 ```
+
+Each nftables-blacklist host gets its own key, the hashes comma-separated (the dashboard names each fetcher's key by
+its hash's first 8 characters). Rotate without a gap by adding the new hash, switching the host to the new key, then
+removing the old hash; dropping one hash revokes that host alone.
 
 `BACKEND_ABUSERS_ENFORCE=false` (the default) is shadow mode: the list is decided and shown on the dashboard, a fetch
 gets it empty. Own networks are never listed: this host's interface addresses, `PUBLIC_FQDN`'s, the addresses that

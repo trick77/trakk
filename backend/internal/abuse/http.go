@@ -36,9 +36,9 @@ const realm = `Basic realm="abusers"`
 // holds a comment or any other text: nftables-blacklist greps every IP-shaped string out of it.
 type Handler struct {
 	Store       *store.Store
-	Job         *Job   // Serve(ctx, now) per enforced fetch
-	KeyHash     string // hex sha256 of the key; empty: the endpoint answers 404 (feature off)
-	Enforce     bool   // false: shadow mode, an authorised fetch gets 200 with an empty body
+	Job         *Job     // Serve(ctx, now) per enforced fetch
+	KeyHashes   []string // hex sha256 of each key, one per fetching host; none: the endpoint answers 404 (feature off)
+	Enforce     bool     // false: shadow mode, an authorised fetch gets 200 with an empty body
 	TrustedHops int
 	Now         func() time.Time
 
@@ -55,12 +55,13 @@ func (h *Handler) now() time.Time {
 
 // ServeHTTP answers a fetch: 404 with no key configured, the list with the key, else 429 past the throttles or 401.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.KeyHash == "" {
+	if len(h.KeyHashes) == 0 {
 		apix.Error(w, http.StatusNotFound, "not found")
 		return
 	}
 	ctx := r.Context()
-	if !h.authorised(r) {
+	hash, ok := h.authorised(r)
+	if !ok {
 		// Only a refused fetch waits its turn: guessing stays slow, and callers without the key never starve the
 		// real fetch's.
 		if err := h.turn(r); err != nil {
@@ -78,7 +79,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	now := h.now()
 	if addr, ok := apix.ClientAddr(r, h.TrustedHops); ok {
-		if err := h.Store.NoteAbuserFetch(ctx, addr.String(), now); err != nil {
+		if err := h.Store.NoteAbuserFetch(ctx, addr.String(), KeyID(hash), now); err != nil {
 			apix.ServerError(w, r, err)
 			return
 		}
@@ -99,9 +100,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// authorised reports whether r carries the key: as Basic auth's password (any user), else as a bearer token. The
-// hashes are compared in constant time.
-func (h *Handler) authorised(r *http.Request) bool {
+// authorised returns the configured hash of the key r carries: as Basic auth's password (any user), else as a bearer
+// token. The hashes are compared in constant time, every one of them: which key matched shows in no timing.
+func (h *Handler) authorised(r *http.Request) (string, bool) {
 	key, ok := "", false
 	if _, pw, basic := r.BasicAuth(); basic {
 		key, ok = pw, true
@@ -109,10 +110,28 @@ func (h *Handler) authorised(r *http.Request) bool {
 		key, ok = httpx.Bearer(r)
 	}
 	if !ok || key == "" {
-		return false
+		return "", false
 	}
-	got := sites.HashKey(key)
-	return subtle.ConstantTimeCompare([]byte(got), []byte(strings.ToLower(h.KeyHash))) == 1
+	got := []byte(sites.HashKey(key))
+	match, found := 0, 0
+	for i, want := range h.KeyHashes {
+		eq := subtle.ConstantTimeCompare(got, []byte(strings.ToLower(want)))
+		match = subtle.ConstantTimeSelect(eq, i, match)
+		found |= eq
+	}
+	if found != 1 {
+		return "", false
+	}
+	return strings.ToLower(h.KeyHashes[match]), true
+}
+
+// KeyID names a key in the fetch log and on the dashboard: its hash's first 8 hex characters, never the key or the
+// whole hash.
+func KeyID(hash string) string {
+	if len(hash) > 8 {
+		return hash[:8]
+	}
+	return hash
 }
 
 // turn waits r's turn in the throttles, narrow to wide: a caller refused by its own queue never takes a place in the
