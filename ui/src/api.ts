@@ -606,7 +606,6 @@ export type AbuserRow = {
   until_at: string | null;
   // The suspect keys' latest request inside the prefix, null when unknown.
   last_seen_at: string | null;
-  expired_at?: string | null;
   never?: boolean;
 };
 
@@ -650,7 +649,6 @@ export type Abusers = {
   no_self: boolean;
   pass?: AbuserPass;
   listed: AbuserRow[];
-  expired: AbuserRow[];
   fetches: AbuserFetch[];
   self: SelfAddr[];
 };

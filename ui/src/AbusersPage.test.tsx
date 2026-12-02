@@ -169,43 +169,4 @@ describe("abusers sort", () => {
     expect(seen("198.51.100.23/32")).toBe(when(r.last_seen_at));
     expect(seen("2001:db8:ff00:1::/64")).toBe("–");
   });
-
-  it("names the server's order Ended under the expired filter", async () => {
-    const d = await load();
-    render(<Prefixes d={d} now={Date.now()} />);
-    const sort = screen.getByRole("group", { name: "Sort" });
-    within(sort).getByRole("button", { name: "Prefix" });
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
-        name: /^Expired/,
-      }),
-    );
-    within(sort).getByRole("button", { name: "Ended" });
-    expect(within(sort).queryByRole("button", { name: "Prefix" })).toBeNull();
-  });
-
-  it("cuts the expired rows after sorting", async () => {
-    const d = await load();
-    const e = d.expired[0];
-    // Seven expired rows, the server's order by end; requests grow down the
-    // list, so the busiest two sit below the cut until sorted.
-    const expired = Array.from({ length: 7 }, (_, i) => ({
-      ...e,
-      prefix: `203.0.113.${i}/32`,
-      requests: 100 + i,
-    }));
-    render(<Prefixes d={{ ...d, expired }} now={Date.now()} />);
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
-        name: /^Expired/,
-      }),
-    );
-    expect(order()).toEqual([0, 1, 2, 3, 4].map((i) => `203.0.113.${i}/32`));
-    sortBy("Most requests");
-    expect(order()).toEqual([6, 5, 4, 3, 2].map((i) => `203.0.113.${i}/32`));
-    fireEvent.click(screen.getByRole("button", { name: /^Show all 7/ }));
-    expect(order()).toEqual(
-      [6, 5, 4, 3, 2, 1, 0].map((i) => `203.0.113.${i}/32`),
-    );
-  });
 });

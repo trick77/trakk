@@ -10,8 +10,8 @@ import (
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
-// GET /api/dash/abusers: the wire contract. Live rows IPv4 first, a never-covered one still shown and marked, the
-// latest 50 expired ones newest first, the fetchers and the own addresses; enabled false and no_self without a never-list.
+// GET /api/dash/abusers: the wire contract. Live rows IPv4 first, a never-covered one still shown and marked, an
+// expired one stored yet not shown, the fetchers and the own addresses; enabled false and no_self without a never-list.
 func TestAbusersEndpoint(t *testing.T) {
 	r := newRig(t, 0, 0, nil)
 	ctx := t.Context()
@@ -26,11 +26,9 @@ func TestAbusersEndpoint(t *testing.T) {
 				`"too_many":120,"not_found":45,"last_seen":` + fmt.Sprint(at.Add(-time.Minute).UnixMilli()) + `}`},
 		{Prefix: "198.51.100.9/32", ASN: 64502, Rule: "scraper", Strikes: 1, DecidedAt: at, Evidence: `{}`},
 	}
-	for i := range 52 {
-		rows = append(rows, store.Abuser{Prefix: fmt.Sprintf("192.0.2.%d/32", i), ASN: 64500, Rule: "scraper",
-			Strikes: 1, Evidence: `{}`, DecidedAt: at.Add(-48 * time.Hour), ServedAt: at.Add(-47 * time.Hour),
-			UntilAt: at.Add(-time.Duration(52-i) * time.Minute), ExpiredAt: at.Add(-time.Duration(52-i) * time.Minute)})
-	}
+	rows = append(rows, store.Abuser{Prefix: "192.0.2.7/32", ASN: 64500, Rule: "scraper", Strikes: 1, Evidence: `{}`,
+		DecidedAt: at.Add(-48 * time.Hour), ServedAt: at.Add(-47 * time.Hour), UntilAt: at.Add(-time.Minute),
+		ExpiredAt: at.Add(-time.Minute)})
 	if err := r.s.DB.WriteAbusers(ctx, rows, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -106,23 +104,14 @@ func TestAbusersEndpoint(t *testing.T) {
 		p["error"] != "read failed" {
 		t.Errorf("pass %v", body["pass"])
 	}
-	if _, ok := wide["expired_at"]; ok {
-		t.Errorf("live row with expired_at: %v", wide)
-	}
 	v6 := listed[2].(map[string]any)
 	if fmt.Sprint(v6["probes"]) != "[/.env /.git/config]" || v6["served_at"] != iso(at) ||
 		v6["until_at"] != iso(at.Add(14*24*time.Hour)) {
 		t.Errorf("served row %v", v6)
 	}
 
-	expired := body["expired"].([]any)
-	if len(expired) != 50 {
-		t.Fatalf("expired %d rows, want 50", len(expired))
-	}
-	first, last := expired[0].(map[string]any), expired[49].(map[string]any)
-	if first["prefix"] != "192.0.2.51/32" || first["expired_at"] != iso(at.Add(-time.Minute)) ||
-		last["prefix"] != "192.0.2.2/32" {
-		t.Errorf("expired first %v, last %v", first, last)
+	if _, ok := body["expired"]; ok {
+		t.Errorf("expired key sent: %v", body["expired"])
 	}
 
 	fetches := body["fetches"].([]any)
@@ -153,10 +142,13 @@ func TestAbusersEndpointEmpty(t *testing.T) {
 	if code != 200 {
 		t.Fatal(code, body)
 	}
-	for _, k := range []string{"listed", "expired", "fetches", "self"} {
+	for _, k := range []string{"listed", "fetches", "self"} {
 		if l, ok := body[k].([]any); !ok || len(l) != 0 {
 			t.Errorf("%s: %v", k, body[k])
 		}
+	}
+	if _, ok := body["expired"]; ok {
+		t.Errorf("expired key sent: %v", body["expired"])
 	}
 }
 

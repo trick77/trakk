@@ -37,6 +37,11 @@ func TestAbuserRows(t *testing.T) {
 	if got[2].Live() || !got[2].ExpiredAt.Equal(old.ExpiredAt) {
 		t.Errorf("expired row %+v", got[2])
 	}
+	// LiveAbusers leaves the expired rows out and keeps prefix order.
+	livers, err := st.LiveAbusers(ctx)
+	if err != nil || len(livers) != 2 || livers[0].Prefix != live.Prefix || livers[1].Prefix != served.Prefix {
+		t.Errorf("live rows %+v %v", livers, err)
+	}
 
 	// Upsert replaces the whole row, a set time back to NULL included; drop deletes.
 	served.Strikes, served.ServedAt, served.UntilAt, served.Rule = 3, time.Time{}, time.Time{}, "scraper"

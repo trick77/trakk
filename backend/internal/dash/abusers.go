@@ -12,9 +12,6 @@ import (
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
-// maxExpiredAbusers caps the expired rows the abusers endpoint shows, the latest expiry first.
-const maxExpiredAbusers = 50
-
 // abuserRow is one prefix of the abusers list as the dashboard shows it.
 type abuserRow struct {
 	Prefix   string   `json:"prefix"`
@@ -41,7 +38,6 @@ type abuserRow struct {
 	UntilAt     any    `json:"until_at"`
 	// LastSeenAt is the suspect keys' latest request inside the prefix, null for evidence without it.
 	LastSeenAt any `json:"last_seen_at"`
-	ExpiredAt  any `json:"expired_at,omitempty"`
 	// Never: listed, yet the never-list covers it now, so no fetch serves it.
 	Never bool `json:"never,omitempty"`
 }
@@ -71,9 +67,10 @@ type selfAddr struct {
 	SeenAt  any    `json:"seen_at"`
 }
 
-// handleAbusers is GET /api/dash/abusers, read only and range-free: the list's live rows, its latest expired ones,
-// who fetched it, the own addresses it never touches and the job's last pass. enabled says the list is kept at all (a key configured, or
-// a simulated world); no_self says a fetch is served empty (no public own address known, or no never-list to ask).
+// handleAbusers is GET /api/dash/abusers, read only and range-free: the list's live rows (expired ones stay stored
+// for the strike ladder, never shown), who fetched it, the own addresses it never touches and the job's last pass.
+// enabled says the list is kept at all (a key configured, or a simulated world); no_self says a fetch is served empty
+// (no public own address known, or no never-list to ask).
 func (s *Server) handleAbusers(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var never *abuse.Never
@@ -85,7 +82,7 @@ func (s *Server) handleAbusers(w http.ResponseWriter, r *http.Request) {
 		}
 		never = n
 	}
-	rows, err := s.DB.Abusers(ctx)
+	live, err := s.DB.LiveAbusers(ctx)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -101,34 +98,18 @@ func (s *Server) handleAbusers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var live, gone []store.Abuser
-	for _, a := range rows {
-		if a.Live() {
-			live = append(live, a)
-		} else {
-			gone = append(gone, a)
-		}
-	}
 	sort.SliceStable(live, func(i, j int) bool { return lessCIDR(live[i].Prefix, live[j].Prefix) })
-	sort.SliceStable(gone, func(i, j int) bool {
-		if !gone[i].ExpiredAt.Equal(gone[j].ExpiredAt) {
-			return gone[i].ExpiredAt.After(gone[j].ExpiredAt)
-		}
-		return lessCIDR(gone[i].Prefix, gone[j].Prefix)
-	})
-	gone = gone[:min(len(gone), maxExpiredAbusers)]
 
 	out := struct {
 		Enabled bool          `json:"enabled"`
 		Enforce bool          `json:"enforce"`
 		NoSelf  bool          `json:"no_self"`
 		Listed  []abuserRow   `json:"listed"`
-		Expired []abuserRow   `json:"expired"`
 		Fetches []abuserFetch `json:"fetches"`
 		Self    []selfAddr    `json:"self"`
 		Pass    *abuserPass   `json:"pass,omitempty"`
-	}{Enabled: s.AbuseNever != nil, Enforce: s.AbusersEnforce, NoSelf: never == nil || never.NoSelf(), Listed: []abuserRow{},
-		Expired: []abuserRow{}, Fetches: []abuserFetch{}, Self: []selfAddr{}}
+	}{Enabled: s.AbuseNever != nil, Enforce: s.AbusersEnforce, NoSelf: never == nil || never.NoSelf(),
+		Listed: []abuserRow{}, Fetches: []abuserFetch{}, Self: []selfAddr{}}
 	if s.AbusePass != nil {
 		at, complete, msg := s.AbusePass()
 		out.Pass = &abuserPass{At: iso(at), Complete: complete, Error: msg}
@@ -139,11 +120,6 @@ func (s *Server) handleAbusers(w http.ResponseWriter, r *http.Request) {
 			row.Never = true
 		}
 		out.Listed = append(out.Listed, row)
-	}
-	for _, a := range gone {
-		row := s.abuserRow(a)
-		row.ExpiredAt = iso(a.ExpiredAt)
-		out.Expired = append(out.Expired, row)
 	}
 	for _, f := range fetches {
 		out.Fetches = append(out.Fetches, abuserFetch{Addr: f.Addr, FirstAt: iso(f.FirstAt), LastAt: iso(f.LastAt),

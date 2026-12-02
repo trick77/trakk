@@ -5,7 +5,7 @@
 
 import { type ReactNode, useId, useState } from "react";
 import { api, type AbuserRow, type Abusers, type SelfAddr } from "./api";
-import { SEP, dateTime, dayMonth, networkKind, num, when } from "./format";
+import { SEP, dateTime, networkKind, num, when } from "./format";
 import { useApi } from "./hooks";
 import { scopeKey } from "./lists";
 import {
@@ -21,8 +21,6 @@ import {
 } from "./ui";
 
 const DAY = 86_400_000;
-// Expired rows shown before "Show all".
-const EXPIRED_SHOWN = 5;
 
 // The listing ladder in days, as the backend's abuse.TTL has it: a single
 // address (v4 /32, v6 /64) starts at 3 days, a wider prefix one step lower,
@@ -152,7 +150,6 @@ function Ladder({ r }: { r: AbuserRow }) {
 // How much of a listing's time is used: from the first fetch to its end.
 function Listing({ r, now }: { r: AbuserRow; now: number }) {
   if (r.never) return <Small>never listed (own or protected address)</Small>;
-  if (r.expired_at) return <Small>ended {dayMonth(r.expired_at)}</Small>;
   if (r.served_at == null || r.until_at == null) {
     const { days, step } = ladder(r.prefix, r.strikes);
     return (
@@ -329,16 +326,13 @@ function PrefixRow({
   );
 }
 
-type Filter = "listed" | "expired" | "prober" | "scraper";
+type Filter = "listed" | "prober" | "scraper";
 
 const EMPTY: Record<Filter, string> = {
   listed: "No prefix is listed.",
-  expired: "No listing has expired yet.",
   prober: "No prober is listed.",
   scraper: "No scraper is listed.",
 };
-
-const rowKey = (r: AbuserRow) => `${r.prefix}|${r.expired_at ?? ""}`;
 
 // The server's order, or newest last seen (unknown last), most requests,
 // most strikes first; ties keep the server's order.
@@ -368,25 +362,17 @@ export function Prefixes({ d, now }: { d: Abusers; now: number }) {
   const [filter, setFilter] = useState<Filter>("listed");
   const [sort, setSort] = useState<Sort>("default");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const [all, setAll] = useState(false);
   const base = useId();
   const rows = sortRows(
-    filter === "listed"
-      ? d.listed
-      : filter === "expired"
-        ? d.expired
-        : d.listed.filter((r) => r.rule === filter),
+    filter === "listed" ? d.listed : d.listed.filter((r) => r.rule === filter),
     sort,
   );
-  // The server orders expired rows by their end, latest first.
   const sorts: { key: Sort; label: string }[] = [
-    { key: "default", label: filter === "expired" ? "Ended" : "Prefix" },
+    { key: "default", label: "Prefix" },
     { key: "seen", label: "Last seen" },
     { key: "requests", label: "Most requests" },
     { key: "strikes", label: "Most strikes" },
   ];
-  const cut = filter === "expired" && !all;
-  const shown = cut ? rows.slice(0, EXPIRED_SHOWN) : rows;
   const toggle = (k: string) =>
     setOpen((s) => {
       const n = new Set(s);
@@ -404,7 +390,6 @@ export function Prefixes({ d, now }: { d: Abusers; now: number }) {
             onChange={setFilter}
             options={[
               { key: "listed", label: `Listed ${num(d.listed.length)}` },
-              { key: "expired", label: `Expired ${num(d.expired.length)}` },
               { key: "prober", label: "Probers" },
               { key: "scraper", label: "Scrapers" },
             ]}
@@ -416,47 +401,33 @@ export function Prefixes({ d, now }: { d: Abusers; now: number }) {
       {!rows.length ? (
         <Empty>{EMPTY[filter]}</Empty>
       ) : (
-        <>
-          <div className="overflow-x-auto">
-            <table className="t">
-              <thead>
-                <tr>
-                  <th>Prefix</th>
-                  <th>Why</th>
-                  <th>Network</th>
-                  <th>Strike</th>
-                  <th>Listing</th>
-                  <th>Last seen</th>
-                  <th className="n">Evidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((r, i) => {
-                  const k = rowKey(r);
-                  return (
-                    <PrefixRow
-                      key={k}
-                      r={r}
-                      id={`${base}-${filter}-${i}`}
-                      open={open.has(k)}
-                      onToggle={() => toggle(k)}
-                      now={now}
-                    />
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {shown.length < rows.length && (
-            <button
-              type="button"
-              className="link mt-2 ml-2.5"
-              onClick={() => setAll(true)}
-            >
-              Show all {num(rows.length)} →
-            </button>
-          )}
-        </>
+        <div className="overflow-x-auto">
+          <table className="t">
+            <thead>
+              <tr>
+                <th>Prefix</th>
+                <th>Why</th>
+                <th>Network</th>
+                <th>Strike</th>
+                <th>Listing</th>
+                <th>Last seen</th>
+                <th className="n">Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <PrefixRow
+                  key={r.prefix}
+                  r={r}
+                  id={`${base}-${filter}-${i}`}
+                  open={open.has(r.prefix)}
+                  onToggle={() => toggle(r.prefix)}
+                  now={now}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </Panel>
   );
