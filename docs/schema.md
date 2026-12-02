@@ -42,6 +42,7 @@ Go types:
 | `first_at` | INTEGER | no |  |  |
 | `last_at` | INTEGER | no |  |  |
 | `fetches` | INTEGER | no | `0` |  |
+| `key_id` | TEXT | no | `''` |  |
 
 ## actor_class
 
@@ -607,6 +608,7 @@ erDiagram
         INTEGER first_at
         INTEGER last_at
         INTEGER fetches
+        TEXT key_id
     }
     actor_class {
         INTEGER site_id PK, FK

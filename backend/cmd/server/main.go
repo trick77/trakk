@@ -71,8 +71,7 @@ func main() {
 	}
 	if *newAbusersKey {
 		key, hash := newFeedKey()
-		fmt.Printf("key (nftables-blacklist's URL: https://x:KEY@example.com/api/abusers): %s\n"+
-			"BACKEND_ABUSERS_KEY_SHA256: %s\n", key, hash)
+		fmt.Print(abusersKeyText(key, hash, os.Getenv("PUBLIC_FQDN"))) // config is not loaded on this path
 		return
 	}
 	cfg, err := app.LoadConfig(os.Getenv)
@@ -187,6 +186,18 @@ func newFeedKey() (key, hash string) {
 	_, _ = rand.Read(b)
 	key = hex.EncodeToString(b)
 	return key, sites.HashKey(key)
+}
+
+// abusersKeyText is what -new-abusers-key prints: nftables-blacklist's URL ready to paste, the user being ignored,
+// and the hash for BACKEND_ABUSERS_KEY_SHA256. Without fqdn the URL is spelt out around the real key, never a
+// placeholder one would paste as it stands.
+func abusersKeyText(key, hash, fqdn string) string {
+	first := "nftables-blacklist BLACKLISTS entry: https://trakk:" + key + "@" + fqdn + "/api/abusers"
+	if fqdn == "" {
+		first = "PUBLIC_FQDN is not set: the URL is https://trakk:" + key +
+			"@ followed by this host's name and /api/abusers"
+	}
+	return first + "\nadd to BACKEND_ABUSERS_KEY_SHA256 (comma-separated, one per host): " + hash + "\n"
 }
 
 func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
@@ -339,7 +350,7 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 	// is off: no job, no outside lookups, the dashboard says so; the endpoint answers 404.
 	simWorld := simulated != nil || mode == demoRun
 	abusers := &abuse.Job{Store: st, Ref: ref, Manual: cfg.AbusersNever, AllowDocs: simWorld, Report: board}
-	if cfg.AbusersKeySHA256 != "" || simWorld {
+	if len(cfg.AbusersKeys) > 0 || simWorld {
 		abusers.Self = abuse.NewSelf(abuse.SelfOptions{FQDN: cfg.PublicFQDN,
 			Lookup: cfg.AbusersSelfLookup && !simWorld, Networks: ref.Networks, AllowDocs: simWorld})
 		abusers.Read = &dash.Server{DB: st, Sites: reg, Ref: ref, RetentionMonths: cfg.RetentionMonths,
@@ -372,7 +383,7 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 	}
 	srv := httpx.NewServer(cfg.Addr, app.Build(app.Routes{TrustedHops: cfg.TrustedHops, Dashboard: dashboard, Tracker: tracker,
 		Browser: http.HandlerFunc(collector.HandleBrowser), Feed: http.HandlerFunc(collector.HandleFeed), Dash: dashAPI, Auth: a,
-		Abusers: &abuse.Handler{Store: st, Job: abusers, KeyHash: cfg.AbusersKeySHA256, Enforce: cfg.AbusersEnforce,
+		Abusers: &abuse.Handler{Store: st, Job: abusers, KeyHashes: cfg.AbusersKeys, Enforce: cfg.AbusersEnforce,
 			TrustedHops: cfg.TrustedHops},
 		Ready: []httpx.Check{{Name: "db", Run: st.Ping}}}))
 	slog.Info("listening", "addr", cfg.Addr, "sites", len(reg.All()))

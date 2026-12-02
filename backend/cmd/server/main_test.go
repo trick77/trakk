@@ -68,3 +68,20 @@ func TestStopWithin(t *testing.T) {
 	close(release)
 	wg.Wait()
 }
+
+// -new-abusers-key prints the URL with the real key and host, ready to paste; without a host it spells the URL out
+// around the real key, never with a placeholder.
+func TestAbusersKeyText(t *testing.T) {
+	key, hash := newFeedKey()
+	want := "nftables-blacklist BLACKLISTS entry: https://trakk:" + key + "@trakk.example.com/api/abusers\n" +
+		"add to BACKEND_ABUSERS_KEY_SHA256 (comma-separated, one per host): " + hash + "\n"
+	if got := abusersKeyText(key, hash, "trakk.example.com"); got != want {
+		t.Errorf("with host:\n%s\nwant\n%s", got, want)
+	}
+	want = "PUBLIC_FQDN is not set: the URL is https://trakk:" + key +
+		"@ followed by this host's name and /api/abusers\n" +
+		"add to BACKEND_ABUSERS_KEY_SHA256 (comma-separated, one per host): " + hash + "\n"
+	if got := abusersKeyText(key, hash, ""); got != want {
+		t.Errorf("without host:\n%s\nwant\n%s", got, want)
+	}
+}

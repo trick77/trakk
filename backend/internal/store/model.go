@@ -367,6 +367,7 @@ type AbuserFetch struct {
 	Addr            string
 	FirstAt, LastAt time.Time
 	Fetches         int64
+	KeyID           string // the latest fetch's key: its hash's first 8 hex characters
 }
 
 // SelfAddr is one public address of this host or of a list fetcher.

@@ -139,11 +139,12 @@ func TestLoadConfig_Abusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.AbusersKeySHA256 != "" || cfg.AbusersEnforce || !cfg.AbusersSelfLookup || len(cfg.AbusersNever) != 0 {
+	if len(cfg.AbusersKeys) != 0 || cfg.AbusersEnforce || !cfg.AbusersSelfLookup || len(cfg.AbusersNever) != 0 {
 		t.Errorf("defaults %+v", cfg)
 	}
 	key := strings.Repeat("0123456789abcdef", 4)
-	cfg, err = LoadConfig(lookup(map[string]string{"BACKEND_ABUSERS_KEY_SHA256": key,
+	other := strings.Repeat("fedcba9876543210", 4)
+	cfg, err = LoadConfig(lookup(map[string]string{"BACKEND_ABUSERS_KEY_SHA256": key + ", " + other + "," + key,
 		"BACKEND_ABUSERS_ENFORCE": "true", "BACKEND_ABUSERS_SELF_LOOKUP": "false",
 		"BACKEND_ABUSERS_NEVER": "192.0.2.0/24, 198.51.100.7, 2001:db8::1, 2001:db8:1::/48, 203.0.113.9/24"}))
 	if err != nil {
@@ -153,9 +154,16 @@ func TestLoadConfig_Abusers(t *testing.T) {
 	for _, p := range cfg.AbusersNever {
 		never = append(never, p.String())
 	}
-	if cfg.AbusersKeySHA256 != key || !cfg.AbusersEnforce || cfg.AbusersSelfLookup ||
+	if strings.Join(cfg.AbusersKeys, " ") != key+" "+other || !cfg.AbusersEnforce || cfg.AbusersSelfLookup ||
 		strings.Join(never, " ") != "192.0.2.0/24 198.51.100.7/32 2001:db8::1/128 2001:db8:1::/48 203.0.113.0/24" {
 		t.Errorf("cfg %+v, never %v", cfg, never)
+	}
+	// One bad entry refuses the list and is named by its first characters only: a key pasted by mistake never
+	// reaches the log whole.
+	bad := "s3cretkeyvalue-pasted-by-mistake"
+	_, err = LoadConfig(lookup(map[string]string{"BACKEND_ABUSERS_KEY_SHA256": key + "," + bad}))
+	if err == nil || !strings.Contains(err.Error(), `"s3cretke"`) || strings.Contains(err.Error(), bad) {
+		t.Errorf("bad entry: %v", err)
 	}
 }
 

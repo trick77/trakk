@@ -43,7 +43,7 @@ func TestResponsesMatchOpenAPISpec(t *testing.T) {
 		{"bearer", http.StatusOK, nil, bearer(testKey)},
 		{"shadow", http.StatusOK, func(h *Handler) { h.Enforce = false }, basic("x", testKey)},
 		{"wrong key", http.StatusUnauthorized, nil, basic("x", "nope")},
-		{"off", http.StatusNotFound, func(h *Handler) { h.KeyHash = "" }, basic("x", testKey)},
+		{"off", http.StatusNotFound, func(h *Handler) { h.KeyHashes = nil }, basic("x", testKey)},
 		{"throttled", http.StatusTooManyRequests, func(h *Handler) {
 			h.fetches = ratelimit.NewThrottle(time.Hour, 0)
 			fetch(h, basic("x", "nope"))

@@ -611,6 +611,8 @@ export type AbuserFetch = {
   first_at: string | null;
   last_at: string | null;
   fetches: number;
+  // The latest fetch's key: its hash's first 8 hex characters ("" before keys were logged).
+  key_id: string;
 };
 
 // An address of this host: the list never holds it.

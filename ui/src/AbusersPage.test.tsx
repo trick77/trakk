@@ -1,5 +1,29 @@
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { ladder, widePrefix } from "./AbusersPage";
+import { Addresses, ladder, widePrefix } from "./AbusersPage";
+import type { Abusers } from "./api";
+import { fixtureFetch } from "./fixtures";
+
+describe("abusers fetchers", () => {
+  it("names each fetcher's key and none for the own addresses", async () => {
+    const d = (await (
+      await fixtureFetch()("/api/dash/abusers")
+    ).json()) as Abusers;
+    render(<Addresses d={d} />);
+    const rows = screen.getAllByRole("row").slice(1);
+    const cells = (addr: string) => {
+      const row = rows.find((r) => within(r).queryByText(addr));
+      expect(row).toBeDefined();
+      return within(row!)
+        .getAllByRole("cell")
+        .map((c) => c.textContent);
+    };
+    screen.getByRole("columnheader", { name: "Key" });
+    expect(cells("192.0.2.10").slice(1, 3)).toEqual(["Fetcher", "3f9a1c07"]);
+    expect(cells("198.51.100.40").slice(1, 3)).toEqual(["Fetcher", "b84e52d1"]);
+    expect(cells("2001:db8::1")[2]).toBe("");
+  });
+});
 
 describe("abusers ladder", () => {
   it("tells a single address from a wider prefix", () => {

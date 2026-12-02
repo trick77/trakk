@@ -514,17 +514,19 @@ function Health({ d, now }: { d: Abusers; now: number }) {
 }
 
 // Who fetches the list and the host's own addresses, which it never holds.
-function Addresses({ d }: { d: Abusers }) {
+export function Addresses({ d }: { d: Abusers }) {
   const rows = [
     ...d.fetches.map((f) => ({
       addr: f.addr,
       role: "Fetcher",
+      key: f.key_id,
       network: "",
       seen: f.last_at,
     })),
     ...d.self.map((a) => ({
       addr: a.addr,
       role: `This host${SEP}${label(SOURCE, a.source)}`,
+      key: "",
       network: a.network || (a.asn ? `AS${a.asn}` : ""),
       seen: a.seen_at,
     })),
@@ -553,6 +555,7 @@ function Addresses({ d }: { d: Abusers }) {
               <tr>
                 <th>Address</th>
                 <th>Role</th>
+                <th>Key</th>
                 <th>Network</th>
                 <th className="n">Last seen</th>
               </tr>
@@ -562,6 +565,7 @@ function Addresses({ d }: { d: Abusers }) {
                 <tr key={`${a.role}|${a.addr}`}>
                   <td className="min-w-[140px]">{mono(a.addr)}</td>
                   <td className="whitespace-nowrap">{a.role}</td>
+                  <td>{a.key ? mono(a.key, false) : null}</td>
                   <td className="min-w-[140px]">
                     {a.network || <span className="text-muted">–</span>}
                   </td>

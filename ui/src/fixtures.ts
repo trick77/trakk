@@ -2421,6 +2421,14 @@ function abusers(now = Date.now()): Abusers {
         first_at: at(15 * D),
         last_at: at(3 * H),
         fetches: 2016,
+        key_id: "3f9a1c07",
+      },
+      {
+        addr: "198.51.100.40",
+        first_at: at(2 * D),
+        last_at: at(9 * H),
+        fetches: 12,
+        key_id: "b84e52d1",
       },
     ],
     self: [

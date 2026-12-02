@@ -28,7 +28,7 @@ info:
 
     ```
     BLACKLISTS=(
-      "https://x:KEY@example.com/api/abusers"
+      "https://trakk:KEY@example.com/api/abusers"
     )
     ```
 
