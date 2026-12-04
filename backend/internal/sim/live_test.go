@@ -3,12 +3,14 @@ package sim
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -266,20 +268,56 @@ func TestSend(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/in", c.HandleBrowser)
 	mux.HandleFunc("POST /api/feed", c.HandleFeed)
-	srv := httptest.NewServer(mux)
+	var refused atomic.Int64 // 429s answered
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sw := &statusWriter{ResponseWriter: w}
+		mux.ServeHTTP(sw, r)
+		if sw.status == http.StatusTooManyRequests {
+			refused.Add(1)
+		}
+	}))
 	defer srv.Close()
+	// The run ends once the hammer's window has passed, a 429 was answered and both kinds are written, not after a
+	// fixed wall-clock span: under the gate's load (every package at once, -race) a second and a half once passed
+	// with no person's event sent.
+	var hammer, people int
+	var countErr error
+	counts := func() {
+		countErr = errors.Join(
+			st.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE ip = ?`, HammerAddr.String()).Scan(&hammer),
+			st.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE source = 'browser' AND ip != ?`,
+				HammerAddr.String()).Scan(&people))
+	}
 	l := NewLive(w, time.Now(), 1200) // 20 minutes of the world a second
-	s, err := Send(t.Context(), l, SendOptions{Target: srv.URL, For: 1500 * time.Millisecond, Every: 50 * time.Millisecond})
+	hammerEnd := w.Anchor.Add(w.Scenarios[1].To)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			counts()
+			if countErr == nil && hammer > 0 && people > 0 && refused.Load() > 0 &&
+				l.WorldTime(time.Now()).After(hammerEnd) {
+				cancel()
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	s, err := Send(ctx, l, SendOptions{Target: srv.URL, For: 30 * time.Second, Every: 50 * time.Millisecond})
+	cancel()
+	<-done
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.Events == 0 || s.Refused[http.StatusTooManyRequests] == 0 || len(s.Refused) != 1 {
 		t.Errorf("stats %v", s)
 	}
-	time.Sleep(400 * time.Millisecond) // the writer's beat
-	var hammer, people int
-	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE ip = ?`, HammerAddr.String()).Scan(&hammer)
-	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE source = 'browser' AND ip != ?`, HammerAddr.String()).Scan(&people)
+	time.Sleep(400 * time.Millisecond) // the writer's beat: what was in flight at the end
+	if counts(); countErr != nil {
+		t.Fatal(countErr)
+	}
 	if hammer == 0 || people == 0 || hammer > 20*80 {
 		t.Errorf("hammer events %d, people's %d", hammer, people)
 	}
@@ -427,4 +465,17 @@ func TestWrap(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM event`).Scan(&n); err != nil || n == 0 {
 		t.Errorf("events after a dashboard request: %d, %v", n, err)
 	}
+}
+
+// statusWriter keeps the status a handler answered.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
 }
