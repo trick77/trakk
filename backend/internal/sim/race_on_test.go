@@ -2,5 +2,6 @@
 
 package sim
 
-// raceOn: SQLite runs in wazero, which the race detector slows by two orders of magnitude; the backfills shrink.
+// raceOn: -race slows the simulation and, run without the gate's go.testflags, SQLite's generated Go a hundredfold;
+// the backfills shrink.
 const raceOn = true
