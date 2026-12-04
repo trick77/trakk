@@ -442,28 +442,38 @@ func TestServerReadsSimulatedAddresses(t *testing.T) {
 	if err := s.Configure(&cfg); err != nil {
 		t.Fatal(err)
 	}
+	// The run ends after minBatches browser batches, not after a fixed wall-clock span: under the gate's load (every
+	// package at once, -race) half a second once passed with nothing sent.
+	const minBatches = 50
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	var mu sync.Mutex
 	var browsers, loopback int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stop := false
 		if a, ok := apix.ClientAddr(r, cfg.TrustedHops); ok && r.URL.Path == "/api/in" {
 			mu.Lock()
 			browsers++
 			if a.IsLoopback() {
 				loopback++
 			}
+			stop = browsers >= minBatches
 			mu.Unlock()
 		}
 		w.WriteHeader(http.StatusNoContent)
+		if stop {
+			cancel() // after the answer: the batch that ends the run is taken, not aborted
+		}
 	}))
 	defer srv.Close()
 	l := sim.NewLive(s.World, time.Now(), sim.SpeedLimit.Max())
-	if _, err := sim.Send(t.Context(), l, sim.SendOptions{Target: srv.URL, For: 500 * time.Millisecond,
+	if _, err := sim.Send(ctx, l, sim.SendOptions{Target: srv.URL, For: 30 * time.Second,
 		Every: 20 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if browsers == 0 || loopback != 0 {
+	if browsers < minBatches || loopback != 0 {
 		t.Errorf("browser batches %d, %d of them from the loopback", browsers, loopback)
 	}
 }
