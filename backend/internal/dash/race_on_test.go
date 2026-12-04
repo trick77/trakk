@@ -2,5 +2,5 @@
 
 package dash
 
-// raceOn: SQLite runs in wazero, which the race detector slows by two orders of magnitude.
+// raceOn: -race slows the simulation and, run without the gate's go.testflags, SQLite's generated Go a hundredfold.
 const raceOn = true

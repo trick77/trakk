@@ -4,11 +4,16 @@ go:
   dir: backend
   # Narrower than ship's ./... default: cmd/ is wiring, the logic lives in internal/ and web/.
   coverpkg: ./internal/...,./web/...
+  # SQLite is Go generated from wasm: -race instruments each of its memory accesses (simcli 223 s, 90 s without).
+  # -race=false drops the compiler's checkptr with it, -d=checkptr keeps that (costs nothing measured). A pattern
+  # that matches no package is silent: a go-sqlite3 bump that moves the generated module needs the path here.
+  testflags: ["-gcflags=github.com/ncruces/go-sqlite3-wasm/...=-race=false -d=checkptr"]
 ui:
   # ship empties it but for .gitkeep before ui.build; vite writes there with emptyOutDir off.
   embed: backend/web/dist
 steps:
-  # -race slows SQLite (wasm) tenfold and more: the tests that compare or play long histories skip it and run here.
+  # The tests that compare or play long histories are too slow under -race even with SQLite not instrumented
+  # (go.testflags): they skip it and run here.
   # ship runs its steps for docs alone too, where its own go test does not: nothing but Markdown changed, skip. A git
   # that cannot tell runs the tests.
   - name: go test, full histories

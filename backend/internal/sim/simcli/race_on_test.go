@@ -2,5 +2,6 @@
 
 package simcli
 
-// raceOn: SQLite runs in wazero, which the race detector slows by two orders of magnitude; the histories shrink.
+// raceOn: -race slows the simulation and, run without the gate's go.testflags, SQLite's generated Go a hundredfold;
+// the histories shrink.
 const raceOn = true
