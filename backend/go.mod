@@ -4,7 +4,7 @@ go 1.27.2
 
 require (
 	github.com/getkin/kin-openapi v0.153.0
-	github.com/ncruces/go-sqlite3 v0.38.0
+	github.com/ncruces/go-sqlite3 v0.38.1
 	github.com/trick77/ship/kit v0.23.1
 	github.com/trick77/ship/kit/auth v0.4.4
 	github.com/trick77/toolkit v0.15.0
