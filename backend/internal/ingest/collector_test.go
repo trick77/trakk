@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/trakk/backend/internal/alert"
 	"github.com/trick77/trakk/backend/internal/apix"
 	"github.com/trick77/trakk/backend/internal/sites"
@@ -141,7 +143,7 @@ func (r *rig) siteID(d string) int64 {
 
 func waitEvents(t *testing.T, st *store.Store, want int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for {
 		var n int
 		_ = st.DB.QueryRow(`SELECT COUNT(*) FROM event`).Scan(&n)
@@ -1044,16 +1046,16 @@ func TestSlowBody(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		start := time.Now()
 		_, _ = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\n%sContent-Length: 1000\r\n\r\n{\"v\":1,", tt.path, tt.hdr)
-		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		// Just short of the shorter default (browserBodyTimeout): only the override above answers by then.
+		_ = conn.SetReadDeadline(time.Now().Add(browserBodyTimeout - time.Second))
 		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 		_ = conn.Close()
 		if err != nil {
 			t.Fatalf("%s: %v", tt.path, err)
 		}
-		if resp.StatusCode != http.StatusRequestTimeout || time.Since(start) > 3*time.Second {
-			t.Errorf("%s: %d after %v", tt.path, resp.StatusCode, time.Since(start))
+		if resp.StatusCode != http.StatusRequestTimeout {
+			t.Errorf("%s: %d", tt.path, resp.StatusCode)
 		}
 	}
 	if s := r.stat(t, r.siteID(domain)); s.Rejected != 2 {
@@ -1132,8 +1134,9 @@ func TestWriter_BytesBalance(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	waitEvents(t, r.st, 3)
-	deadline := time.Now().Add(5 * time.Second)
-	for r.c.Writer.Queued() != 0 && time.Now().Before(deadline) {
+	// Both: the writer gives back the events a moment before the bytes.
+	deadline := time.Now().Add(waittest.HangGuard)
+	for (r.c.Writer.Queued() != 0 || r.c.Writer.QueuedBytes() != 0) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if r.c.Writer.QueuedBytes() != 0 || r.c.Writer.Queued() != 0 {
@@ -1154,20 +1157,22 @@ func TestWriter_ShutdownDuringWrite(t *testing.T) {
 	}
 	site := rows[domain].ID
 	ctx, cancel := context.WithCancel(context.Background())
-	inWrite := make(chan struct{})
+	inWrite, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	counters := NewCounters(nil)
-	// The first enriched event stops the world: shutdown begins while its write is under way.
+	// The first enriched event stops the world: shutdown begins while its write is under way, which goes on once the
+	// next batch is queued.
 	w := NewWriter(st, counters, 0, func(*store.Event) {
-		once.Do(func() { close(inWrite); cancel(); time.Sleep(50 * time.Millisecond) })
+		once.Do(func() { close(inWrite); cancel(); <-release })
 	}, quiet())
 	go w.Run(ctx)
 	ev := store.Event{SiteID: site, TS: time.Now().UnixMilli(), Source: "browser", Kind: "page_view", IP: "192.0.2.1",
 		IPKey: "192.0.2.1"}
 	w.Enqueue([]store.Event{ev, ev, ev})
-	<-inWrite
+	waittest.Done(t, "write under way", inWrite)
 	w.Enqueue([]store.Event{ev, ev})
-	<-w.Done()
+	close(release)
+	waittest.Done(t, "writer done", w.Done())
 	var n int
 	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM event`).Scan(&n)
 	if n != 5 {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/migrate"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // Open opens a fresh database in t's temp dir.
@@ -306,16 +307,10 @@ func TestRunRetention_Cap(t *testing.T) {
 			CapEvery: 20 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}))
 		close(done)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if u, _ := st.UsedBytes(t.Context()); u <= used/2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("cap not enforced")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waittest.For(t, "cap enforced", func() bool {
+		u, err := st.UsedBytes(t.Context())
+		return err == nil && u <= used/2
+	})
 	cancel()
 	<-done
 }
@@ -354,7 +349,7 @@ func TestRunRetention_VacuumBudget(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	start := time.Now()
-	const every = 500 * time.Millisecond
+	const every = 2 * time.Second
 	go func() {
 		st.RunRetention(ctx, RetentionOptions{Months: 25, CapEvery: every, Log: log})
 		close(done)
@@ -478,9 +473,7 @@ func TestVacuum_WrongModeAndStall(t *testing.T) {
 	if _, err := st.DB.Exec(`DELETE FROM event WHERE id % 3 = 0`); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	if err := st.Vacuum(ctx); err != nil {
+	if err := st.Vacuum(waittest.Context(t)); err != nil {
 		t.Errorf("vacuum in the wrong mode: %v", err)
 	}
 	// Retention keeps working: the cap still prunes, and the loop says once why the file does not shrink.
@@ -493,16 +486,10 @@ func TestVacuum_WrongModeAndStall(t *testing.T) {
 			CapEvery: 20 * time.Millisecond, Log: slog.New(slog.NewTextHandler(&logs, nil))}))
 		close(done)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if u, _ := st.UsedBytes(t.Context()); u <= used/2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("cap not enforced in the wrong mode")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waittest.For(t, "cap enforced in the wrong mode", func() bool {
+		u, err := st.UsedBytes(t.Context())
+		return err == nil && u <= used/2
+	})
 	rcancel()
 	<-done
 	if !strings.Contains(logs.String(), "not in incremental auto-vacuum mode") {

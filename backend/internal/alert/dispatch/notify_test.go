@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/trakk/backend/internal/alert"
 )
@@ -50,8 +51,12 @@ func TestChannelSender(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"1","event":"message"}`))
 	}))
 	defer ok.Close()
-	release := make(chan struct{})
+	arrived, release := make(chan struct{}, 1), make(chan struct{})
 	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
 		select {
 		case <-r.Context().Done():
 		case <-release:
@@ -72,13 +77,13 @@ func TestChannelSender(t *testing.T) {
 		t.Errorf("the server got %d requests", len(titles))
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
-	start := time.Now()
-	ds := senders["hang"].Deliver(ctx, "t", "b", alert.Low)
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("a cancelled send took %v", took)
-	}
-	if f := Failure(ds); !strings.Contains(f, "cancel") || strings.Contains(f, "hunter2") {
+	defer cancel()
+	// A send that ignores its context ends at notify.SendTimeout, 45 s: past the guard.
+	sent := make(chan []Delivery, 1)
+	go func() { sent <- senders["hang"].Deliver(ctx, "t", "b", alert.Low) }()
+	waittest.Done(t, "request arrived", arrived)
+	cancel()
+	if f := Failure(waittest.Recv(t, "cancelled send returned", sent)); !strings.Contains(f, "cancel") || strings.Contains(f, "hunter2") {
 		t.Errorf("cancelled: %q", f)
 	}
 }

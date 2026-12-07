@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/trakk/backend/internal/alert"
 	"github.com/trick77/trakk/backend/internal/refdata"
 	"github.com/trick77/trakk/backend/internal/store"
@@ -318,17 +320,18 @@ func TestNameDay(t *testing.T) {
 	}
 	// The list arrives during the wait: the events are named then, and marked.
 	nameListWait = time.Minute
-	done := make(chan error, 1)
-	go func() { done <- bare.c.NameRaw(t.Context()) }()
-	time.Sleep(20 * time.Millisecond)
+	waits := make(logSignal, 1)
+	bare.c.Log = slog.New(slog.NewTextHandler(waits, nil))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	var nameErr error
+	go func() { defer close(done); nameErr = bare.c.NameRaw(ctx) }()
+	defer func() { cancel(); <-done }() // before the restore above: NameRaw reads those
+	waittest.Done(t, "NameRaw waits for the list", waits)
 	empty.SetBots(list)
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("not named once the list arrived")
+	waittest.Done(t, "named once the list arrived", done)
+	if nameErr != nil {
+		t.Fatal(nameErr)
 	}
 	if got := rowNames(t, bare.st); !slices.Equal(got, want) {
 		t.Errorf("named once the list arrived\n%v\nwant\n%v", got, want)
@@ -350,6 +353,19 @@ func TestNameDay(t *testing.T) {
 	if got := clientNames(t, bare.st)["192.0.2.1 Ranged/1"]; got != "Ranged" {
 		t.Errorf("name without a bot list: %q", got)
 	}
+}
+
+// logSignal is a log's writer that signals NameRaw's line that it waits for the bot list.
+type logSignal chan struct{}
+
+func (s logSignal) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("waits for the bot list")) {
+		select {
+		case s <- struct{}{}:
+		default:
+		}
+	}
+	return len(p), nil
 }
 
 // A failed naming is reported and tried again until it gets through, which clears the report.
@@ -376,24 +392,18 @@ func TestRunNames_Retries(t *testing.T) {
 		}
 		return alert.Condition{}, false
 	}
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
-	go func() { defer close(done); r.c.RunNames(t.Context()) }()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if c, ok := job(); ok && c.Open {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no failure reported")
-		}
-	}
+	go func() { defer close(done); r.c.RunNames(ctx) }()
+	defer func() { cancel(); <-done }() // before the restore above: RunNames reads those
+	waittest.For(t, "failure reported", func() bool {
+		c, ok := job()
+		return ok && c.Open
+	})
 	if _, err := r.st.DB.Exec(`DROP TRIGGER held`); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("not through after the database took writes again")
-	}
+	waittest.Done(t, "through after the database took writes again", done)
 	if c, ok := job(); !ok || c.Open {
 		t.Errorf("report after the retry: %+v", c)
 	}
@@ -429,22 +439,16 @@ func TestRunNames_NoBotList(t *testing.T) {
 		}
 		return alert.Condition{}, false
 	}
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
-	go func() { defer close(done); r.c.RunNames(t.Context()) }()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if c, ok := job(); ok && c.Open {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no failure reported")
-		}
-	}
+	go func() { defer close(done); r.c.RunNames(ctx) }()
+	defer func() { cancel(); <-done }() // before the restore above: RunNames reads those
+	waittest.For(t, "failure reported", func() bool {
+		c, ok := job()
+		return ok && c.Open
+	})
 	empty.SetBots(list)
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("not through once the list loaded")
-	}
+	waittest.Done(t, "through once the list loaded", done)
 	if c, ok := job(); !ok || c.Open {
 		t.Errorf("report once the list loaded: %+v", c)
 	}
