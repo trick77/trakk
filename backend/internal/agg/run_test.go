@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/trakk/backend/internal/alert"
 	"github.com/trick77/trakk/backend/internal/classify"
 	"github.com/trick77/trakk/backend/internal/store"
@@ -307,7 +309,7 @@ func TestRun(t *testing.T) {
 		Run(ctx, st, Options{Every: time.Hour, Months: 1, Now: func() time.Time { return anchor }, Log: log})
 		close(done)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for {
 		mu.Lock()
 		out := logs.String()
@@ -810,7 +812,7 @@ func TestRun_WaitsForBotList(t *testing.T) {
 	})
 	wait := func(open bool) alert.Condition {
 		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		for deadline := time.Now().Add(waittest.HangGuard); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			mu.Lock()
 			i := slices.IndexFunc(reports, func(c alert.Condition) bool { return c.Key == alert.JobAgg && c.Open == open })
 			var c alert.Condition
@@ -1105,7 +1107,7 @@ func TestRetention_CapWaitsForDue(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	until := func(what string, ok func() bool) {
 		t.Helper()
-		for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		for deadline := time.Now().Add(waittest.HangGuard); !ok(); time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				mu.Lock()
 				defer mu.Unlock()

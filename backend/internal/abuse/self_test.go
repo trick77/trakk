@@ -16,9 +16,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/trakk/backend/internal/refdata"
 	"github.com/trick77/trakk/backend/internal/store"
@@ -556,24 +559,44 @@ func TestSelf_SitesConcurrent(t *testing.T) {
 	for i := range sites {
 		sites[i] = fmt.Sprintf("s%d.example.com", i)
 	}
-	const timeout = 100 * time.Millisecond
+	// Every lookup hangs until siteResolveLimit of them are in flight, which one after the other never are.
+	var inFlight, unbounded atomic.Int64
+	full := make(chan struct{})
+	var once sync.Once
 	s := NewSelf(SelfOptions{
 		Sites:   sites,
-		Timeout: timeout,
+		Timeout: 2 * waittest.HangGuard, // no lookup ends by itself within the guard
 		Resolve: func(ctx context.Context, _ string) ([]netip.Addr, error) {
-			<-ctx.Done()
-			return nil, ctx.Err()
+			if _, ok := ctx.Deadline(); !ok {
+				unbounded.Add(1)
+			}
+			if inFlight.Add(1) == siteResolveLimit {
+				once.Do(func() { close(full) })
+			}
+			defer inFlight.Add(-1)
+			select {
+			case <-full:
+				return nil, errors.New("SERVFAIL")
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		},
 		Interfaces: func() ([]netip.Addr, error) { return nil, nil },
 		Log:        slog.New(slog.DiscardHandler),
 		AllowDocs:  true,
 	})
-	start := time.Now()
-	if _, err := s.Refresh(t.Context(), st); err != nil {
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	var err error
+	go func() { defer close(done); _, err = s.Refresh(ctx, st) }()
+	defer func() { cancel(); <-done }()
+	waittest.Done(t, "site lookups side by side", full)
+	waittest.Done(t, "refresh through", done)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(start); took > 8*timeout {
-		t.Errorf("20 hung sites took %v", took)
+	if n := unbounded.Load(); n > 0 {
+		t.Errorf("%d lookups without a timeout", n)
 	}
 }
 

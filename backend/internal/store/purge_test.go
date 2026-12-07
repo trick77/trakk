@@ -11,8 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/trakk/backend/internal/alert"
 	"github.com/trick77/trakk/backend/internal/app"
@@ -210,19 +213,13 @@ func TestRunRetention_PurgeErrorKeepsCap(t *testing.T) {
 			CapEvery: 20 * time.Millisecond, Log: log, Report: board}))
 		close(done)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
 	reported := func() bool {
 		return slices.ContainsFunc(board.Conditions(), func(c alert.Condition) bool { return c.Key == alert.JobRetention })
 	}
-	for {
-		if u, _ := st.UsedBytes(t.Context()); u <= used/2 && reported() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("cap not enforced after a purge error")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waittest.For(t, "cap enforced after a purge error", func() bool {
+		u, err := st.UsedBytes(t.Context())
+		return err == nil && u <= used/2 && reported()
+	})
 	cancel()
 	<-done
 	mu.Lock()
@@ -262,25 +259,27 @@ func TestRunRetention_ArmRetry(t *testing.T) {
 	}), nil))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
+	var rounds atomic.Int32 // a round reports the job retention once, at its end
+	report := reporterFunc(func(c alert.Condition) {
+		if c.Key == alert.JobRetention {
+			rounds.Add(1)
+		}
+	})
 	go func() {
-		st.RunRetention(ctx, RetentionOptions{Months: 25, RawDays: 30, CapEvery: 10 * time.Millisecond, Log: log})
+		st.RunRetention(ctx, RetentionOptions{Months: 25, RawDays: 30, CapEvery: 10 * time.Millisecond, Log: log,
+			Report: report})
 		close(done)
 	}()
 	defer func() { cancel(); <-done }()
-	time.Sleep(100 * time.Millisecond)
+	// Several failed starts, not the first alone: only those show that it warns once.
+	waittest.For(t, "three rounds without the table", func() bool { return rounds.Load() >= 3 })
 	if _, err := st.DB.Exec(`ALTER TABLE agg_meta_away RENAME TO agg_meta`); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, ok, err := st.RawPurgeArmed(t.Context()); err == nil && ok {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("first start never recorded after the failure")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waittest.For(t, "first start recorded after the failure", func() bool {
+		_, ok, err := st.RawPurgeArmed(t.Context())
+		return err == nil && ok
+	})
 	mu.Lock()
 	defer mu.Unlock()
 	if n := strings.Count(logs.String(), "Raw purge not armed"); n != 1 {
@@ -291,6 +290,11 @@ func TestRunRetention_ArmRetry(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// reporterFunc is an alert.Reporter.
+type reporterFunc func(alert.Condition)
+
+func (f reporterFunc) Report(c alert.Condition) { f(c) }
 
 // A fresh install: the first start is recorded, nothing is older than the raw days, nothing is deleted or waited
 // for, past the grace too; RawDays 0 purges nothing at all.

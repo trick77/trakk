@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/trakk/backend/internal/ingest"
 	"github.com/trick77/trakk/backend/internal/sites"
 	"github.com/trick77/trakk/backend/internal/store"
@@ -214,16 +216,15 @@ func TestLiveBounded(t *testing.T) {
 	if events > fl.MaxEvents || fl.Skipped == 0 || len(flooded) == 0 {
 		t.Errorf("a flood's tick: %d events in %d requests, %d skipped", events, len(flooded), fl.Skipped)
 	}
-	// A delivery stops at its budget and counts what it left.
+	// A delivery stops at its budget and counts what it left: at 2 ms a request or more, 20 ms start 11 at most.
 	slow := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		time.Sleep(2 * time.Millisecond)
 		rw.WriteHeader(http.StatusNoContent)
 	})
 	l.Budget = 20 * time.Millisecond
-	began := time.Now()
 	s := l.Deliver(t.Context(), Handlers{Browser: slow, Feed: slow}, reqs)
-	if took := time.Since(began); took > 200*time.Millisecond || s.Skipped == 0 || s.Requests+s.Skipped != len(reqs) {
-		t.Errorf("delivery of %d took %v: %v", len(reqs), took, s)
+	if s.Requests > 11 || s.Skipped == 0 || s.Requests+s.Skipped != len(reqs) {
+		t.Errorf("delivery of %d: %v, %d skipped", len(reqs), s, s.Skipped)
 	}
 	// A month of wall time at the largest speed is beyond a time.Duration; world time still only moves forward.
 	prev := l.WorldTime(start)
@@ -335,6 +336,9 @@ func TestSendBacksOff(t *testing.T) {
 	var mu sync.Mutex
 	refused := map[string]time.Time{} // the first event of each refused batch → when
 	var retried []time.Duration
+	// The run ends on the third batch back, a while later: time for one that comes back twice to show.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		var b struct {
 			Events []json.RawMessage `json:"events"`
@@ -345,7 +349,9 @@ func TestSendBacksOff(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if at, ok := refused[key]; ok {
-			retried = append(retried, time.Since(at))
+			if retried = append(retried, time.Since(at)); len(retried) == 3 {
+				time.AfterFunc(1200*time.Millisecond, cancel)
+			}
 			rw.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -358,7 +364,7 @@ func TestSendBacksOff(t *testing.T) {
 		rw.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	s, err := Send(t.Context(), NewLive(w, time.Now(), 3600), SendOptions{Target: srv.URL, For: 2500 * time.Millisecond,
+	s, err := Send(ctx, NewLive(w, time.Now(), 3600), SendOptions{Target: srv.URL, For: waittest.HangGuard,
 		Every: 50 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
@@ -381,6 +387,9 @@ func TestSendRetriesFailures(t *testing.T) {
 	var mu sync.Mutex
 	failed := map[string]bool{} // the first event of each failed batch
 	var back, delivered int
+	// The run ends on the fifth batch back, a while later: time for one that comes back twice to show.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		var b struct {
 			Events []json.RawMessage `json:"events"`
@@ -392,7 +401,9 @@ func TestSendRetriesFailures(t *testing.T) {
 		defer mu.Unlock()
 		switch {
 		case failed[key]:
-			back++
+			if back++; back == 5 {
+				time.AfterFunc(500*time.Millisecond, cancel)
+			}
 		case len(failed) < 3:
 			failed[key] = true
 			rw.WriteHeader(http.StatusServiceUnavailable)
@@ -407,7 +418,7 @@ func TestSendRetriesFailures(t *testing.T) {
 		rw.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	s, err := Send(t.Context(), NewLive(w, time.Now(), 3600), SendOptions{Target: srv.URL, For: time.Second,
+	s, err := Send(ctx, NewLive(w, time.Now(), 3600), SendOptions{Target: srv.URL, For: waittest.HangGuard,
 		Every: 20 * time.Millisecond, Backoff: func(int) time.Duration { return 50 * time.Millisecond }})
 	mu.Lock()
 	defer mu.Unlock()
@@ -424,11 +435,12 @@ func TestSendGivesUp(t *testing.T) {
 		rw.WriteHeader(http.StatusBadGateway)
 	}))
 	defer down.Close()
-	began := time.Now()
-	_, err := Send(t.Context(), NewLive(w, time.Now(), 3600), SendOptions{Target: down.URL, For: 10 * time.Second,
+	// Without For only the context ends a run that does not stop by itself, whatever error it then returns.
+	ctx := waittest.Context(t)
+	_, err := Send(ctx, NewLive(w, time.Now(), 3600), SendOptions{Target: down.URL,
 		Every: 20 * time.Millisecond, GiveUp: 300 * time.Millisecond, Backoff: func(int) time.Duration { return 10 * time.Millisecond }})
-	if err == nil || !strings.Contains(err.Error(), "giving up") || time.Since(began) > 5*time.Second {
-		t.Errorf("a target answering 502: %v after %v", err, time.Since(began))
+	if err == nil || !strings.Contains(err.Error(), "giving up") || ctx.Err() != nil {
+		t.Errorf("a target answering 502: %v, context %v", err, ctx.Err())
 	}
 	wrongKey := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/feed" {
@@ -438,12 +450,11 @@ func TestSendGivesUp(t *testing.T) {
 		rw.WriteHeader(http.StatusNoContent)
 	}))
 	defer wrongKey.Close()
-	began = time.Now()
-	_, err = Send(t.Context(), NewLive(w, time.Now(), 3600), SendOptions{Target: wrongKey.URL, For: 10 * time.Second,
-		Every: 20 * time.Millisecond})
+	ctx = waittest.Context(t)
+	_, err = Send(ctx, NewLive(w, time.Now(), 3600), SendOptions{Target: wrongKey.URL, Every: 20 * time.Millisecond})
 	if err == nil || !strings.Contains(err.Error(), "/api/feed") || !strings.Contains(err.Error(), "feed key is wrong") ||
-		time.Since(began) > 5*time.Second {
-		t.Errorf("a wrong key: %v after %v", err, time.Since(began))
+		ctx.Err() != nil {
+		t.Errorf("a wrong key: %v, context %v", err, ctx.Err())
 	}
 }
 
@@ -460,10 +471,14 @@ func TestWrap(t *testing.T) {
 	if rec.Code != 204 || time.Since(start) < 10*time.Millisecond {
 		t.Errorf("answer %d after %v", rec.Code, time.Since(start))
 	}
-	time.Sleep(400 * time.Millisecond)
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM event`).Scan(&n); err != nil || n == 0 {
-		t.Errorf("events after a dashboard request: %d, %v", n, err)
+	var err error
+	waittest.For(t, "events stored after a dashboard request", func() bool {
+		err = st.DB.QueryRow(`SELECT COUNT(*) FROM event`).Scan(&n)
+		return err != nil || n > 0
+	})
+	if err != nil {
+		t.Error(err)
 	}
 }
 

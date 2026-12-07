@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/waittest"
 	"github.com/trick77/toolkit/llmwire"
 	"github.com/trick77/toolkit/llmwire/llmwiretest"
 
@@ -369,15 +370,8 @@ func TestBudgetAndFailures(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { r.s.Run(ctx); close(done) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(r.srv.Requests()) == calls && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	cancel()
-	<-done
-	if len(r.srv.Requests()) == calls {
-		t.Error("Run did not work the queue")
-	}
+	defer func() { cancel(); <-done }()
+	waittest.For(t, "Run works the queue", func() bool { return len(r.srv.Requests()) != calls })
 }
 
 // Tokens spent with calls to spare: Usage reports the budget spent exactly when the briefing is refused.

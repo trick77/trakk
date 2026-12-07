@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/trakk/backend/internal/alert"
 )
 
@@ -949,13 +951,10 @@ func TestData_RunRetriesAFailedRefresh(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); d.Run(ctx) }()
-	deadline := time.Now().Add(20 * time.Second)
-	for d.Bots() == nil || d.Networks() == nil || d.Countries() == nil {
-		if time.Now().After(deadline) {
-			t.Fatal("a failed refresh was not tried again within the interval")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	// The guard is half the interval.
+	waittest.For(t, "a failed refresh tried again within the interval", func() bool {
+		return d.Bots() != nil && d.Networks() != nil && d.Countries() != nil
+	})
 	cancel()
 	<-done
 }
@@ -1272,15 +1271,9 @@ func TestVerifier_Budgets(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { v2.Run(ctx); close(done) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(v2.queue) > 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "Run works the queue", func() bool { return len(v2.queue) == 0 })
 	cancel()
 	<-done
-	if len(v2.queue) != 0 {
-		t.Error("Run left lookups queued")
-	}
 }
 
 // A download a killed process left behind is removed at start; the cached files stay. A later load leaves a

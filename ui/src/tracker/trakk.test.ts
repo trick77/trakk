@@ -1856,21 +1856,27 @@ describe("capture", () => {
         "    at f (https://x/a?",
       ];
       vi.useRealTimers();
+      const limit = 50; // ms; measured: under 1
       let slowest = 0;
       for (const h of heads)
         for (const p of parts)
           for (const q of ["", "!", ":1:2", ":1:2)"])
             for (const message of [undefined, p.repeat(3000)]) {
               const stack = h + p.repeat(8000 / p.length) + q + "\n" + h + p;
-              const began = performance.now();
-              const got = errorProps({ message, stack }, own);
-              slowest = Math.max(slowest, performance.now() - began);
-              for (const f of (got.stack || []) as string[])
-                expect(utf8Len(f)).toBeLessThanOrEqual(LIMITS.frameBytes);
+              // The best of up to three: a stalled machine slows one run, a
+              // slow input all of them.
+              let best = Infinity;
+              for (let i = 0; i < 3 && best >= limit; i++) {
+                const began = performance.now();
+                const got = errorProps({ message, stack }, own);
+                best = Math.min(best, performance.now() - began);
+                for (const f of (got.stack || []) as string[])
+                  expect(utf8Len(f)).toBeLessThanOrEqual(LIMITS.frameBytes);
+              }
+              slowest = Math.max(slowest, best);
             }
-      // Measured: under 1 ms.
       expect(slowest).toBeGreaterThan(0);
-      expect(slowest).toBeLessThan(50);
+      expect(slowest).toBeLessThan(limit);
     });
   });
 

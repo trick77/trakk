@@ -145,6 +145,9 @@ export default defineConfig({
     // test's DOM.
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
+    // Above setup.ts's asyncUtilTimeout, so a wait that hangs fails by name.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     coverage: {
       provider: "v8",
       reporter: ["text-summary", "lcov"],

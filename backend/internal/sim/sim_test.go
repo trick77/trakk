@@ -699,7 +699,8 @@ func TestSmallScale(t *testing.T) {
 	if s, err = Backfill(t.Context(), st, w, BackfillOptions{Days: 1, Classify: true}); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > time.Second && !raceOn {
+	// Measured: 0.15 s. A backfill that waits for the writer's beat per request takes minutes.
+	if d := time.Since(start); d > 5*time.Second && !raceOn {
 		t.Errorf("a day at scale 1 took %v", d)
 	}
 	t.Log(s)

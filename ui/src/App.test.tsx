@@ -982,9 +982,8 @@ describe("dashboard on a domain with a server feed", () => {
     fireEvent.change(within(v).getByRole("textbox"), {
       target: { value: "googlebot" },
     });
-    await waitFor(
-      () => expect(lastCall("/api/dash/visitors").get("q")).toBe("googlebot"),
-      { timeout: 2000 },
+    await waitFor(() =>
+      expect(lastCall("/api/dash/visitors").get("q")).toBe("googlebot"),
     );
     await waitFor(() =>
       expect(within(v).queryByText("198.51.100.7")).toBeNull(),
@@ -993,14 +992,10 @@ describe("dashboard on a domain with a server feed", () => {
       target: { value: "nothing-matches" },
     });
     expect(
-      await within(v).findByText(
-        /No address, network or client matches/,
-        {},
-        { timeout: 2000 },
-      ),
+      await within(v).findByText(/No address, network or client matches/),
     ).toBeInTheDocument();
     fireEvent.change(within(v).getByRole("textbox"), { target: { value: "" } });
-    await within(v).findByText("198.51.100.7", {}, { timeout: 2000 });
+    await within(v).findByText("198.51.100.7");
     fireEvent.click(within(v).getByRole("button", { name: "Most requests" }));
     // Paging waits for the new order's answer.
     expect(
@@ -1212,9 +1207,7 @@ describe("dashboard on a domain with a server feed", () => {
     fireEvent.change(within(dlg).getByRole("textbox"), {
       target: { value: "zzz" },
     });
-    expect(
-      await within(dlg).findByText(/Nothing matches/, {}, { timeout: 2000 }),
-    ).toBeInTheDocument();
+    expect(await within(dlg).findByText(/Nothing matches/)).toBeInTheDocument();
     expect(lastCall("/api/dash/list").get("limit")).toBe("500");
     fireEvent.click(within(dlg).getByRole("button", { name: "By volume" }));
     fireEvent.keyDown(window, { key: "Escape" });
@@ -1431,11 +1424,9 @@ describe("dashboard on a domain with a server feed", () => {
     const map = await screen.findByRole("region", {
       name: "Where visitors come from",
     });
-    const svg = await within(map).findByRole(
-      "img",
-      { name: "Visitors by country" },
-      { timeout: 3000 },
-    );
+    const svg = await within(map).findByRole("img", {
+      name: "Visitors by country",
+    });
     const ch = svg.querySelector('[data-cc="CH"]')!;
     expect(ch.getAttribute("fill")).toBe("var(--color-seq-4)");
     expect(svg.querySelector('[data-cc="AQ"]')).toBeNull();
@@ -2036,16 +2027,10 @@ describe("while an answer is on its way", () => {
     await within(dlg).findByText("/privacy");
     const box = within(dlg).getByRole("textbox");
     fireEvent.change(box, { target: { value: "zzz" } });
-    await within(dlg).findByText(
-      "Nothing matches “zzz”.",
-      {},
-      { timeout: 2000 },
-    );
+    await within(dlg).findByText("Nothing matches “zzz”.");
     hold.match = (u) => u.includes("q=qqq");
     fireEvent.change(box, { target: { value: "qqq" } });
-    await waitFor(() => expect(hold.waiting).toHaveLength(1), {
-      timeout: 2000,
-    });
+    await waitFor(() => expect(hold.waiting).toHaveLength(1));
     expect(within(dlg).queryByText(/Nothing matches/)).toBeNull();
     await hold.release();
     expect(
@@ -2058,12 +2043,10 @@ describe("while an answer is on its way", () => {
     const find = within(v).getByRole("textbox");
     hold.match = null;
     fireEvent.change(find, { target: { value: "zzz" } });
-    await within(v).findByText(/matches “zzz”/, {}, { timeout: 2000 });
+    await within(v).findByText(/matches “zzz”/);
     hold.match = (u) => u.includes("q=qqq");
     fireEvent.change(find, { target: { value: "qqq" } });
-    await waitFor(() => expect(hold.waiting).toHaveLength(1), {
-      timeout: 2000,
-    });
+    await waitFor(() => expect(hold.waiting).toHaveLength(1));
     expect(within(v).queryByText(/matches/)).toBeNull();
     expect(within(v).getByLabelText("Loading visitors")).toBeInTheDocument();
     await hold.release();
@@ -2352,18 +2335,14 @@ describe("known bots by service", () => {
     fireEvent.change(within(dlg).getByRole("textbox"), {
       target: { value: "openai" },
     });
-    await waitFor(() => expect(servicesCall().get("q")).toBe("openai"), {
-      timeout: 2000,
-    });
+    await waitFor(() => expect(servicesCall().get("q")).toBe("openai"));
     expect(servicesCall().get("limit")).toBe("500");
     await waitFor(() => expect(within(dlg).queryByText("MJ12bot")).toBeNull());
     expect(within(dlg).getAllByRole("row")).toHaveLength(4);
     fireEvent.change(within(dlg).getByRole("textbox"), {
       target: { value: "monitoring" },
     });
-    expect(
-      await within(dlg).findByText("UptimeRobot", {}, { timeout: 2000 }),
-    ).toBeInTheDocument();
+    expect(await within(dlg).findByText("UptimeRobot")).toBeInTheDocument();
     fireEvent.click(within(dlg).getByRole("button", { name: "Close" }));
   });
 
@@ -2934,9 +2913,7 @@ describe("page experience", () => {
     fireEvent.change(within(dlg).getByRole("textbox"), {
       target: { value: "ipv" },
     });
-    await waitFor(() => expect(listCall().get("q")).toBe("ipv"), {
-      timeout: 2000,
-    });
+    await waitFor(() => expect(listCall().get("q")).toBe("ipv"));
     expect(listCall().get("sort")).toBe("volume");
     await waitFor(() => expect(within(dlg).queryByText("/AS:n")).toBeNull());
     expect(within(dlg).getAllByRole("row")).toHaveLength(3);
@@ -3091,9 +3068,8 @@ describe("log page", () => {
         target: { value: "/api" },
       },
     );
-    await waitFor(
-      () => expect(lastCall("/api/dash/log").get("path")).toBe("/api"),
-      { timeout: 2000 },
+    await waitFor(() =>
+      expect(lastCall("/api/dash/log").get("path")).toBe("/api"),
     );
     fireEvent.click(within(log).getByRole("button", { name: "Clear filters" }));
     await within(log).findByText("100 of 250 events in this range");
@@ -3115,8 +3091,6 @@ describe("log page", () => {
     expect(
       await within(log).findByText(
         "No event in this range matches the filter.",
-        {},
-        { timeout: 2000 },
       ),
     ).toBeInTheDocument();
   });
@@ -3182,16 +3156,10 @@ describe("log page", () => {
         target: { value: "/api" },
       });
       // However long the first filter's render takes.
-      await waitFor(
-        () => {
-          const q = lastCall("/api/dash/log");
-          expect([q.get("addr"), q.get("path")]).toEqual([
-            "192.0.2.120",
-            "/api",
-          ]);
-        },
-        { timeout: 4000 },
-      );
+      await waitFor(() => {
+        const q = lastCall("/api/dash/log");
+        expect([q.get("addr"), q.get("path")]).toEqual(["192.0.2.120", "/api"]);
+      });
       const url = new URLSearchParams(window.location.search);
       expect([url.get("addr"), url.get("path")]).toEqual([
         "192.0.2.120",
@@ -3206,18 +3174,16 @@ describe("log page", () => {
       fireEvent.change(box(log, "Path or event name"), {
         target: { value: "sign " },
       });
-      await waitFor(
-        () => expect(lastCall("/api/dash/log").get("path")).toBe("sign"),
-        { timeout: 4000 },
+      await waitFor(() =>
+        expect(lastCall("/api/dash/log").get("path")).toBe("sign"),
       );
       // The space just typed stays in the field.
       expect(box(log, "Path or event name")).toHaveValue("sign ");
       fireEvent.change(box(log, "Path or event name"), {
         target: { value: "sign up" },
       });
-      await waitFor(
-        () => expect(lastCall("/api/dash/log").get("path")).toBe("sign up"),
-        { timeout: 4000 },
+      await waitFor(() =>
+        expect(lastCall("/api/dash/log").get("path")).toBe("sign up"),
       );
       expect(box(log, "Path or event name")).toHaveValue("sign up");
     });
@@ -4267,9 +4233,8 @@ describe("separators", () => {
     fireEvent.change(within(v).getByRole("textbox"), {
       target: { value: "chrome · macos" },
     });
-    await waitFor(
-      () => expect(within(v).queryByText("198.51.100.7")).toBeNull(),
-      { timeout: 2000 },
+    await waitFor(() =>
+      expect(within(v).queryByText("198.51.100.7")).toBeNull(),
     );
     expect(within(v).getByText("203.0.113.42")).toBeInTheDocument();
   });
