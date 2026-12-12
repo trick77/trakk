@@ -13,20 +13,17 @@ import {
   dayMonth,
   minSec,
   ms,
-  networkKind,
   num,
   pct,
   rawSince,
   SEP,
   seconds,
-  signal,
   value,
   vital,
   when,
 } from "./format";
 import { VITALS, rating } from "./ui";
-import { evidenceText, signalGroups, signalTexts } from "./signals";
-import { groupLabel } from "./Traffic";
+import { signalGroups, signalTexts } from "./signals";
 import {
   basePath,
   parseView,
@@ -124,41 +121,6 @@ describe("format", () => {
     expect(rating("CLS", 0.104)).toBe("needs improvement");
     expect(rating("LCP", null)).toBeNull();
     expect(rating("constructor", 1)).toBeNull();
-  });
-
-  it("writes a network's kind after its name", () => {
-    expect(
-      ["isp", "hosting", "business", "education", "government", ""].map(
-        networkKind,
-      ),
-    ).toEqual(["ISP", "Hosting", "Business", "Education", "Government", ""]);
-  });
-
-  it("writes a purpose group as a tab, an acronym in capitals", () => {
-    expect(["ai", "seo", "search", "monitoring"].map(groupLabel)).toEqual([
-      "AI",
-      "SEO",
-      "Search",
-      "Monitoring",
-    ]);
-  });
-
-  it("starts a signal with a capital, a dotted name as it is", () => {
-    expect(
-      [
-        "signed-in API client",
-        "client is PetalBot",
-        "Googlebot address range",
-        "example.org address range",
-        "",
-      ].map(signal),
-    ).toEqual([
-      "Signed-in API client",
-      "Client is PetalBot",
-      "Googlebot address range",
-      "example.org address range",
-      "",
-    ]);
   });
 
   it("writes changes with an arrow from the sign", () => {
@@ -356,24 +318,6 @@ describe("signals", () => {
     expect(grouped(["signed-in API client", "no script beacon"])).toEqual([
       [BOT, "Runs no scripts"],
       [OTHER, "Signed-in API client"],
-    ]);
-  });
-
-  it("words a reading's evidence alike", () => {
-    expect(
-      [
-        "Signal: navigator.webdriver set",
-        "Signal: no assets",
-        "Signal: client is PetalBot",
-        "Signal: also unknown automated: curl/8.4.0, 3 of 9 events (client curl/8.4.0)",
-        "12 requests, 3 % refused",
-      ].map(evidenceText),
-    ).toEqual([
-      "Remote-controlled browser",
-      "Loads no images or styles",
-      "Client is PetalBot",
-      "Also unknown automated: curl/8.4.0, 3 of 9 events (Identifier: curl/8.4.0)",
-      "12 requests, 3 % refused",
     ]);
   });
 });

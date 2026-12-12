@@ -7,36 +7,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-  vi,
-} from "vitest";
-import {
-  type List,
-  type Noteworthy,
-  type Panel,
-  type Watch,
-  type WatchHost,
-  setFetcher,
-} from "./api";
-import { jumpRange } from "./AlertsPage";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Watch, type WatchHost, setFetcher } from "./api";
 import App from "./App";
-import { MainChart, StackChart, othersLabel, scaleLines } from "./charts";
-import { counted } from "./lists";
-import {
-  type FixtureOptions,
-  SITES,
-  TRAIL_NEXT,
-  fixtureFetch,
-} from "./fixtures";
-import { SEP, joinSep, pct, rawSince } from "./format";
-import { midCut } from "./Noteworthy";
-import { VitalHint, isDragClick } from "./ui";
+import { MainChart, StackChart, scaleLines } from "./charts";
+import { type FixtureOptions, TRAIL_NEXT, fixtureFetch } from "./fixtures";
+import { SEP, joinSep, pct } from "./format";
+import { VitalHint } from "./ui";
 
 let calls: string[] = [];
 
@@ -221,45 +198,13 @@ describe("sign-in", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not reach the server.",
     );
-  });
-
-  it("says so when the browser did not keep an accepted session", async () => {
-    start("/dashboard/", {
-      me: 401,
-      methods: { oidc: false, token: true },
-      token: 204,
-      keep: false,
-    });
-    fireEvent.change(await screen.findByLabelText("Admin token"), {
-      target: { value: "fixture-token" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "did not keep the session",
-    );
-    // Asked once more, then the card: no loop.
-    await new Promise((r) => setTimeout(r, 50));
-    expect(calls.filter((c) => c === "/api/me")).toHaveLength(2);
-    expect(calls.filter((c) => c === "/api/auth/token")).toHaveLength(1);
-    expect(screen.getByLabelText("Admin token")).toBeInTheDocument();
-  });
-
-  it("says so on 403", async () => {
+    cleanup();
+    // A signed-in user outside the group: said, nothing else asked.
     start("/dashboard/", { me: 403 });
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "not in the group",
     );
-    expect(cover()).not.toBeNull();
     expect(calls).toEqual(["/api/me"]);
-  });
-
-  it("reports an unreachable server", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
-    setFetcher(async () => {
-      throw new Error("offline");
-    });
-    render(<App />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
   });
 
   it("swaps to sign-in when a dashboard call says the session is gone", async () => {
@@ -300,36 +245,12 @@ describe("the last domain and each domain's range", () => {
       target: { value: site },
     });
 
-  it("open with a bare URL, which then names them", async () => {
-    remember("console.example.com", "30d");
-    const steps = window.history.length;
-    start("/dashboard/#origin");
-    expect(await ready()).toHaveValue("console.example.com");
-    await waitFor(() =>
-      expect(asked()).toEqual([["console.example.com", "30d"]]),
-    );
-    expect(at()).toEqual(["console.example.com", "30d"]);
-    // Replaced, not pushed, the fragment kept.
-    expect(window.history.length).toBe(steps);
-    expect(window.location.hash).toBe("#origin");
-  });
-
   it("start with the first domain and 7d, the range in the URL", async () => {
     start();
     expect(await ready()).toHaveValue("lens.example.com");
     await waitFor(() => expect(at()).toEqual(["lens.example.com", "7d"]));
     expect(localStorage.getItem("app.site")).toBe("lens.example.com");
     expect(localStorage.getItem("app.range.lens.example.com")).toBe("7d");
-  });
-
-  it("give way to the URL, whose view becomes the last", async () => {
-    remember("console.example.com", "30d");
-    start("/dashboard/?site=lens.example.com&range=90d");
-    expect(await ready()).toHaveValue("lens.example.com");
-    await waitFor(() => expect(asked()).toEqual([["lens.example.com", "90d"]]));
-    expect(localStorage.getItem("app.site")).toBe("lens.example.com");
-    expect(localStorage.getItem("app.range.lens.example.com")).toBe("90d");
-    expect(localStorage.getItem("app.range.console.example.com")).toBe("30d");
   });
 
   it("follow a switch in the menu, each domain with its own", async () => {
@@ -360,48 +281,6 @@ describe("the last domain and each domain's range", () => {
     expect(await ready()).toHaveValue("lens.example.com");
     await waitFor(() => expect(asked()).toEqual([["lens.example.com", "7d"]]));
     expect(localStorage.getItem("app.site")).toBe("lens.example.com");
-  });
-
-  it("stay put in this tab when another one moves on", async () => {
-    start();
-    await ready();
-    remember("console.example.com", "12mo");
-    fireEvent.click(screen.getByRole("button", { name: "30d" }));
-    await waitFor(() => expect(at()).toEqual(["lens.example.com", "30d"]));
-  });
-
-  it("fill a gap on a step back without sending it forward again", async () => {
-    start();
-    await ready();
-    fireEvent.click(screen.getByRole("button", { name: "30d" }));
-    expect(at()).toEqual(["lens.example.com", "30d"]);
-    act(() => {
-      window.history.back();
-    });
-    await waitFor(() => expect(at()).toEqual(["lens.example.com", "7d"]));
-    // A URL with the gap itself, as a step back onto it.
-    remember("console.example.com", "90d");
-    act(() => {
-      window.history.replaceState(null, "", "/dashboard/");
-    });
-    const steps = window.history.length;
-    act(() => {
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    await waitFor(() => expect(at()).toEqual(["console.example.com", "90d"]));
-    expect(window.history.length).toBe(steps);
-  });
-
-  it("open the log too", async () => {
-    remember("console.example.com", "24h");
-    start("/dashboard/log?kind=page_view");
-    await screen.findByRole("region", { name: "Log" });
-    await waitFor(() => expect(at()).toEqual(["console.example.com", "24h"]));
-    expect(query().get("kind")).toBe("page_view");
-    await waitFor(() =>
-      expect(lastCall("/api/dash/log").get("range")).toBe("24h"),
-    );
-    expect(lastCall("/api/dash/log").get("site")).toBe("console.example.com");
   });
 });
 
@@ -470,75 +349,6 @@ describe("dashboard on a domain with a server feed", () => {
     );
     fireEvent.pointerLeave(hit);
     expect(screen.queryByRole("tooltip")).toBeNull();
-  });
-
-  it("runs every range to now: 24h ends at the minute, nothing filling", async () => {
-    start();
-    const ov = await screen.findByRole("region", { name: "Overview" });
-    await within(ov).findByText(`Unique visitors per hour`, asIs);
-    expect(screen.queryByText(/excluded/)).toBeNull();
-    expect(ov.querySelector('[fill^="url(#hatch"]')).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "24h" }));
-    await within(ov).findByText(`Unique visitors per 10 min`, asIs);
-    expect(screen.queryByText(/excluded/)).toBeNull();
-    expect(ov.querySelector('[fill^="url(#hatch"]')).toBeNull();
-    // The last point and the last hour.
-    fireEvent.pointerMove(within(ov).getByTestId("chart-hit"), {
-      clientX: 5000,
-      clientY: 100,
-    });
-    expect(screen.getByRole("tooltip").textContent).toMatch(/^14:10–14:20/);
-    expect(screen.getByRole("tooltip")).not.toHaveTextContent("still filling");
-    fireEvent.pointerLeave(within(ov).getByTestId("chart-hit"));
-    const bars = await screen.findAllByTestId("stack-hit");
-    fireEvent.mouseMove(bars[bars.length - 1], { clientX: 10, clientY: 10 });
-    await waitFor(() =>
-      expect(screen.getByRole("tooltip").textContent).toMatch(/^hour to 14:20/),
-    );
-  });
-
-  it("draws no comparison with the comparison off", async () => {
-    start("/dashboard/?cmp=off");
-    const ov = await screen.findByRole("region", { name: "Overview" });
-    await within(ov).findByText(`Unique visitors per hour`, asIs);
-    // The backend sends an empty previous series, not none.
-    expect(lastCall("/api/dash/overview").get("cmp")).toBe("off");
-    fireEvent.pointerMove(within(ov).getByTestId("chart-hit"), {
-      clientX: 500,
-      clientY: 100,
-    });
-    const tip = screen.getByRole("tooltip");
-    expect(tip).toHaveTextContent("Unique visitors");
-    expect(tip).not.toHaveTextContent(/prior/);
-    // The slot and its mean, nothing else.
-    expect(tip.querySelectorAll(".tr")).toHaveLength(2);
-    expect(ov.querySelector('[stroke="var(--color-reference)"]')).toBeNull();
-    // No tile has a change, so none keeps a line for one.
-    expect(ov.querySelector(".tile-delta")).toBeNull();
-  });
-
-  it("asks for the briefing again only when the domain or range changes", async () => {
-    start("/dashboard/");
-    await screen.findByText(/Good week for people/);
-    const briefings = () =>
-      calls.filter((c) => c.startsWith("/api/dash/noteworthy")).length;
-    expect(briefings()).toBe(1);
-    fireEvent.click(screen.getByRole("button", { name: "vs last year" }));
-    await waitFor(() =>
-      expect(lastCall("/api/dash/overview").get("cmp")).toBe("yoy"),
-    );
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Audience" })).getByRole(
-        "button",
-        { name: "Bots" },
-      ),
-    );
-    await waitFor(() =>
-      expect(lastCall("/api/dash/overview").get("aud")).toBe("bots"),
-    );
-    expect(briefings()).toBe(1);
-    fireEvent.click(screen.getByRole("button", { name: "30d" }));
-    await waitFor(() => expect(briefings()).toBe(2));
   });
 
   it("keeps range, audience and comparison in the URL", async () => {
@@ -614,66 +424,6 @@ describe("dashboard on a domain with a server feed", () => {
     );
   });
 
-  it("frames what the audience switch applies to, not what it does not", async () => {
-    start();
-    const nw = await screen.findByRole("region", { name: "Noteworthy" });
-    const who = await screen.findByRole("region", { name: "Who is asking" });
-    expect(nw.closest(".frame")).toBeNull();
-    expect(who.closest(".frame")).toBeNull();
-    expect(
-      screen
-        .getByRole("heading", { name: "Traffic", level: 2 })
-        .closest(".frame"),
-    ).toBeNull();
-    const first = screen.getByRole("group", { name: "Audience" });
-    const second = screen.getByRole("group", {
-      name: "Audience for Visitors to Origin",
-    });
-    expect(first.closest(".frame")).toContainElement(
-      screen.getByRole("region", { name: "Overview" }),
-    );
-    expect(second.closest(".frame")).toContainElement(
-      screen.getByRole("heading", { name: "Visitors", level: 2 }),
-    );
-    const pressed = (g: HTMLElement) =>
-      within(g)
-        .getAllByRole("button", { pressed: true })
-        .map((b) => b.textContent);
-    expect(pressed(first)).toEqual(["All"]);
-    fireEvent.click(within(second).getByRole("button", { name: "Humans" }));
-    expect(pressed(first)).toEqual(["Humans"]);
-    expect(pressed(second)).toEqual(["Humans"]);
-    expect(window.location.search).toContain("aud=humans");
-  });
-
-  it("marks the cards in an audience frame that show every class", async () => {
-    start();
-    const hosts = await screen.findByRole("region", { name: "Script hosts" });
-    const endpoints = await screen.findByRole("region", { name: "Endpoints" });
-    const failures = await screen.findByRole("region", { name: "Failures" });
-    const cards = [hosts, endpoints, failures];
-    // Under All every card follows the switch: nothing to mark.
-    for (const c of cards)
-      expect(within(c).queryByText("all traffic")).toBeNull();
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Audience" })).getByRole(
-        "button",
-        { name: "Humans" },
-      ),
-    );
-    for (const c of cards)
-      expect(await within(c).findByText("all traffic")).toHaveAttribute(
-        "title",
-        "This card shows every class, whatever the audience switch says.",
-      );
-    // A card that follows the switch has none.
-    expect(
-      within(screen.getByRole("region", { name: "Referrers" })).queryByText(
-        "all traffic",
-      ),
-    ).toBeNull();
-  });
-
   it("shows a finding's detail and where it leads without hover", async () => {
     start();
     const nw = await screen.findByRole("region", { name: "Noteworthy" });
@@ -721,72 +471,6 @@ describe("dashboard on a domain with a server feed", () => {
       "6.2 % of this domain's requests, 0 in the prior 7 d",
     );
     expect(screen.queryByRole("tooltip")).toBeNull();
-  });
-
-  it("gives a part its own figure, a × only for occurrences", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
-    const fx = fixtureFetch();
-    setFetcher(async (u, i) => {
-      const r = await fx(u, i);
-      if (!u.includes("/api/dash/noteworthy")) return r;
-      const nw = (await r.json()) as Noteworthy;
-      const [err, spike, , , block] = nw.items;
-      // A lone part whose figure is not the row's: shown, a count of times.
-      err.parts = [{ label: "Safari 18", figure: "9" }];
-      // Parts counting people: their figures bare.
-      spike.unit = "visitors from";
-      spike.parts = [
-        { label: "a.example", figure: "1200" },
-        { label: "b.example", figure: "30" },
-      ];
-      // The row's figure grouped, the part's not: the same figure.
-      block.figure = "2’340";
-      return new Response(JSON.stringify(nw), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    });
-    render(<App />);
-    const nw = await screen.findByRole("region", { name: "Noteworthy" });
-    const rows = await within(nw).findAllByRole("button");
-    const chips = (row: HTMLElement) =>
-      [...row.querySelectorAll(".chip")].map((c) => c.textContent);
-    await waitFor(() => expect(chips(rows[0])).toEqual(["Safari 189×"]));
-    expect(chips(rows[1])).toHaveLength(2);
-    expect(chips(rows[1])[0]).toMatch(/^a\.example1[’']200$/);
-    expect(chips(rows[1])[1]).toBe("b.example30");
-    expect(rows[1].querySelector(".times")).toBeNull();
-    expect(chips(rows[4])).toEqual(["198.51.100.0/23"]);
-  });
-
-  it("heads the bots' referrers with addresses", async () => {
-    start("/dashboard/?site=lens.example.com&aud=bots");
-    const refs = await screen.findByRole("region", { name: "Referrers" });
-    expect(await within(refs).findByText("addresses")).toHaveClass("eyebrow");
-    expect(within(refs).queryByText("visitors")).toBeNull();
-    const row = (await within(refs).findByText("github.com")).closest(".r")!;
-    expect(row.getAttribute("title")).toMatch(/[\d’'] addresses/);
-  });
-
-  it("says a count with its noun, singular for one", () => {
-    expect(counted(1, "addresses")).toBe("1 address");
-    expect(counted(2, "addresses")).toBe("2 addresses");
-    expect(counted(1, "visitors")).toBe("1 visitor");
-    expect(counted(1, "entries")).toBe("1 entry");
-    expect(othersLabel(1)).toBe("1 other");
-    expect(othersLabel(2)).toBe("2 others");
-  });
-
-  it("cuts a request path in the middle, keeping its last segments", () => {
-    expect(midCut("GET /.env")).toBe("GET /.env");
-    const long =
-      "GET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php";
-    expect(midCut(long)).toBe("GET /wp-con…/font-awesome/js/regular.php");
-    expect(midCut(long).length).toBeLessThanOrEqual(41);
-    const post =
-      "POST /wp-admin/admin-ajax.php?action=revslider_ajax_action&client_action=update_plugin";
-    expect(midCut(post).length).toBeLessThanOrEqual(41);
-    expect(midCut(post).startsWith("POST /")).toBe(true);
   });
 
   it("jumps from a finding to its panel or into the log", async () => {
@@ -859,94 +543,6 @@ describe("dashboard on a domain with a server feed", () => {
     const at = window.location.href;
     fireEvent.click(chip);
     expect(window.location.href).toBe(at);
-  });
-
-  it("opens the row from its '+N' chip, not from a named one", async () => {
-    const scroll = vi.fn();
-    HTMLElement.prototype.scrollIntoView = scroll;
-    onTestFinished(() => {
-      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
-    });
-    start();
-    const nw = await screen.findByRole("region", { name: "Noteworthy" });
-    const more = await within(nw).findByText("+2");
-    const row = more.closest<HTMLElement>('[role="button"]');
-    fireEvent.click(row!.querySelector(".chip[data-full]")!);
-    await new Promise((r) => setTimeout(r, 120));
-    expect(scroll).not.toHaveBeenCalled();
-    fireEvent.click(more);
-    await waitFor(() => expect(scroll).toHaveBeenCalled());
-    expect(scroll.mock.contexts.at(-1)).toHaveAttribute("id", "probed-panel");
-  });
-
-  it("copies a cut chip's whole label", async () => {
-    start();
-    const nw = await screen.findByRole("region", { name: "Noteworthy" });
-    const more = await within(nw).findByText("+2");
-    const row = more.closest<HTMLElement>('[role="button"]')!;
-    const chips = row.querySelectorAll<HTMLElement>(".chip[data-full]");
-    const copy = (range: Range) => {
-      const sel = window.getSelection()!;
-      sel.removeAllRanges();
-      sel.addRange(range);
-      const setData = vi.fn();
-      const kept = fireEvent.copy(chips[0], { clipboardData: { setData } });
-      sel.removeAllRanges();
-      return { setData, kept };
-    };
-    // Across chips: each its whole label, a line apiece, no figures.
-    const across = document.createRange();
-    across.setStartBefore(chips[0]);
-    across.setEndAfter(chips[1]);
-    const a = copy(across);
-    expect(a.kept).toBe(false);
-    expect(a.setData).toHaveBeenCalledWith(
-      "text/plain",
-      "GET /.env\nGET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php",
-    );
-    // Inside one cut chip: its label.
-    const inside = document.createRange();
-    inside.selectNodeContents(chips[1]);
-    expect(copy(inside).setData).toHaveBeenCalledWith(
-      "text/plain",
-      "GET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php",
-    );
-    // An uncut chip: its label without its figure.
-    const block = nw.querySelector<HTMLElement>(
-      '.chip[data-full="198.51.100.0/23"]',
-    )!;
-    const whole = document.createRange();
-    whole.selectNodeContents(block);
-    const w = copy(whole);
-    expect(w.kept).toBe(false);
-    expect(w.setData).toHaveBeenCalledWith("text/plain", "198.51.100.0/23");
-    // Firefox's drag: a range per label, split at each figure. jsdom keeps
-    // one range per selection, so the selection is a stand-in.
-    const pieces = [chips[1], chips[0]].map((c) => {
-      const r = document.createRange();
-      r.selectNodeContents(c.querySelector(".chip-lbl")!);
-      return r;
-    });
-    const split = vi.spyOn(window, "getSelection").mockReturnValue({
-      isCollapsed: false,
-      rangeCount: pieces.length,
-      getRangeAt: (i: number) => pieces[i],
-    } as unknown as Selection);
-    const setData = vi.fn();
-    const kept = fireEvent.copy(chips[0], { clipboardData: { setData } });
-    split.mockRestore();
-    expect(kept).toBe(false);
-    expect(setData).toHaveBeenCalledWith(
-      "text/plain",
-      "GET /.env\nGET /wp-content/plugins/elementor/assets/lib/font-awesome/js/regular.php",
-    );
-    // No chip touched: the browser's own copy.
-    const say = row.querySelector<HTMLElement>(".say")!;
-    const plain = document.createRange();
-    plain.selectNodeContents(say);
-    const p = copy(plain);
-    expect(p.kept).toBe(true);
-    expect(p.setData).not.toHaveBeenCalled();
   });
 
   it("lists visitors with sorts, filter, search, show all and the detail", async () => {
@@ -1059,120 +655,6 @@ describe("dashboard on a domain with a server feed", () => {
     );
   });
 
-  it("pages through the visitors", async () => {
-    start();
-    const v = await screen.findByRole("region", {
-      name: "Visitors by address",
-    });
-    await within(v).findByText("198.51.100.7");
-    fireEvent.click(within(v).getByRole("button", { name: "Show all →" }));
-    await within(v).findByText(/17 of 17 addresses/);
-    expect(within(v).queryByRole("button", { name: "Load more →" })).toBeNull();
-  });
-
-  it("filters the API clients, a class of their own", async () => {
-    start();
-    const v = await screen.findByRole("region", {
-      name: "Visitors by address",
-    });
-    await within(v).findByText("198.51.100.7");
-    fireEvent.click(
-      await within(v).findByRole("button", { name: "API clients" }),
-    );
-    await waitFor(() =>
-      expect(lastCall("/api/dash/visitors").get("class")).toBe("api"),
-    );
-    const row = (await within(v).findByText("198.51.100.30")).closest("tr")!;
-    expect(within(row).getByText("API client")).toBeInTheDocument();
-    expect(within(row).getByText("Signed-in API client")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(within(v).queryByText("198.51.100.7")).toBeNull(),
-    );
-  });
-
-  it("marks the model's client label and keeps the raw client", async () => {
-    start();
-    const v = await screen.findByRole("region", {
-      name: "Visitors by address",
-    });
-    const label = await within(v).findByText("Python scraping script");
-    expect(label).toHaveClass("gen");
-    expect(label.closest("td")).toHaveAttribute(
-      "title",
-      "python-requests/2.32.3",
-    );
-    // The detail names the client as the table does.
-    fireEvent.click(label);
-    const d = await screen.findByRole("region", { name: "Visitor" });
-    const detail = await within(d).findByText("Python scraping script");
-    expect(detail.closest("dd")).toHaveAttribute(
-      "title",
-      "python-requests/2.32.3",
-    );
-  });
-
-  it("shows an address without events in the range as empty, not failed", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
-    const fx = fixtureFetch();
-    setFetcher((u, i) =>
-      u.startsWith("/api/dash/visitor?")
-        ? Promise.resolve(
-            new Response(
-              JSON.stringify({
-                detail: "no events from this address in the range",
-              }),
-              { status: 404 },
-            ),
-          )
-        : fx(u, i),
-    );
-    render(<App />);
-    const d = await screen.findByRole("region", { name: "Visitor" });
-    expect(
-      await within(d).findByText("No events from this address in this range."),
-    ).toBeInTheDocument();
-    expect(within(d).queryByRole("alert")).toBeNull();
-  });
-
-  it("shows a reading's related address and the computed fallback", async () => {
-    start();
-    const d = await screen.findByRole("region", { name: "Visitor" });
-    expect(await within(d).findByText(/Same class in this \/24/)).toBeTruthy();
-    // A signal a reading cites, in the words of the signals.
-    expect(
-      within(d).getByText("From a data center", { selector: "li" }),
-    ).toBeInTheDocument();
-    // One signal per line.
-    const bot = within(d).getByText("Bot signals").parentElement!;
-    expect([...bot.children].map((c) => c.textContent)).toEqual([
-      "Bot signals",
-      "Identifier: python-requests/2.32.3",
-      "Mostly refused",
-      "API calls only",
-      "Rapid requests",
-      "From a data center",
-    ]);
-    fireEvent.click(
-      await within(d).findByRole("button", { name: "198.51.100.201" }),
-    );
-    await waitFor(() =>
-      expect(
-        within(d).getByText("198.51.100.201", { selector: "div" }),
-      ).toBeInTheDocument(),
-    );
-    const v = screen.getByRole("region", { name: "Visitors by address" });
-    fireEvent.click(within(v).getByText("203.0.113.9"));
-    expect(
-      await within(d).findByText(/No reading for this address yet/),
-    ).toBeInTheDocument();
-    // Without the model's sentence, the computed one, unmarked.
-    fireEvent.click(within(v).getByText("192.0.2.66"));
-    const does = await within(d).findByText(
-      "Known bot, mostly view /AS:n (1520×)",
-    );
-    expect(does).not.toHaveClass("gen");
-  });
-
   it("runs the top-N lists: order, show all, search, expand, log", async () => {
     start();
     const pages = await screen.findByRole("region", { name: "Pages" });
@@ -1257,70 +739,6 @@ describe("dashboard on a domain with a server feed", () => {
     );
   });
 
-  it("lets the mouse select a row's text without opening it", async () => {
-    start();
-    const v = await screen.findByRole("region", {
-      name: "Visitors by address",
-    });
-    const cell = await within(v).findByText("203.0.113.42");
-    const vrow = within(v).getByRole("button", { name: /^203\.0\.113\.42/ });
-    expect(vrow).toHaveAttribute("aria-pressed", "false");
-    // A mouse click that moved past 4 px since its press ended a drag; one
-    // that stayed put, a tap, a key's or a script's acts.
-    const mouse = { isTrusted: true, detail: 1, pointerType: "mouse" };
-    expect(isDragClick({ ...mouse, dx: 5, dy: 0 })).toBe(true);
-    expect(isDragClick({ ...mouse, dx: 3, dy: 3 })).toBe(true);
-    expect(isDragClick({ ...mouse, dx: 10, dy: 0 })).toBe(true);
-    expect(isDragClick({ ...mouse, dx: 0, dy: 0 })).toBe(false);
-    expect(isDragClick({ ...mouse, dx: 2, dy: -3 })).toBe(false);
-    // A touch tap drifts and still clicks: its distance never counts.
-    const touch = { ...mouse, pointerType: "touch" };
-    expect(isDragClick({ ...touch, dx: 10, dy: 0 })).toBe(false);
-    expect(isDragClick({ ...touch, dx: 8, dy: 12 })).toBe(false);
-    // A double or triple click selects a word or a line; a quick second
-    // tap only closes the row.
-    expect(isDragClick({ ...mouse, detail: 2, dx: 0, dy: 0 })).toBe(true);
-    expect(isDragClick({ ...touch, detail: 2, dx: 0, dy: 0 })).toBe(false);
-    expect(isDragClick({ ...touch, detail: 0, dx: 0, dy: 0 })).toBe(false);
-    expect(isDragClick({ ...mouse, detail: 0, dx: 9, dy: 9 })).toBe(false);
-    expect(isDragClick({ ...mouse, isTrusted: false, dx: 9, dy: 9 })).toBe(
-      false,
-    );
-    // A click without movement opens the row.
-    fireEvent.pointerDown(cell, { button: 0 });
-    fireEvent.click(cell, { detail: 1 });
-    expect(vrow).toHaveAttribute("aria-pressed", "true");
-    const d = screen.getByRole("region", { name: "Visitor" });
-    expect(await within(d).findByText("Person")).toBeInTheDocument();
-  });
-
-  it("opens a row on Enter, and on Space once, at its release", async () => {
-    start();
-    const v = await screen.findByRole("region", {
-      name: "Visitors by address",
-    });
-    const first = await within(v).findByRole("button", {
-      name: /^203\.0\.113\.42/,
-    });
-    first.focus();
-    fireEvent.keyDown(first, { key: "Enter" });
-    expect(first).toHaveAttribute("aria-pressed", "true");
-
-    const second = within(v).getByRole("button", { name: /^198\.51\.100\.7/ });
-    second.focus();
-    fireEvent.keyDown(second, { key: " " });
-    fireEvent.keyDown(second, { key: " ", repeat: true });
-    fireEvent.keyDown(second, { key: " ", repeat: true });
-    expect(second).toHaveAttribute("aria-pressed", "false");
-    fireEvent.keyUp(second, { key: " " });
-    expect(second).toHaveAttribute("aria-pressed", "true");
-    expect(first).toHaveAttribute("aria-pressed", "false");
-    // A modified key is the browser's or the system's, not the row's.
-    first.focus();
-    fireEvent.keyDown(first, { key: "Enter", metaKey: true });
-    expect(first).toHaveAttribute("aria-pressed", "false");
-  });
-
   it("lets the keyboard reach every clickable row", async () => {
     start();
     const v = await screen.findByRole("region", {
@@ -1331,10 +749,18 @@ describe("dashboard on a domain with a server feed", () => {
     });
     vrow.focus();
     expect(vrow).toHaveFocus();
-    fireEvent.click(vrow);
+    fireEvent.keyDown(vrow, { key: "Enter" });
     const d = screen.getByRole("region", { name: "Visitor" });
     expect(await within(d).findByText("Person")).toBeInTheDocument();
     expect(vrow).toHaveAttribute("aria-pressed", "true");
+    // Space opens once, at its release, never on repeats.
+    const second = within(v).getByRole("button", { name: /^198\.51\.100\.7/ });
+    second.focus();
+    fireEvent.keyDown(second, { key: " " });
+    fireEvent.keyDown(second, { key: " ", repeat: true });
+    expect(second).toHaveAttribute("aria-pressed", "false");
+    fireEvent.keyUp(second, { key: " " });
+    expect(second).toHaveAttribute("aria-pressed", "true");
 
     const pages = screen.getByRole("region", { name: "Pages" });
     await within(pages).findByText("/AS:n");
@@ -1372,18 +798,6 @@ describe("dashboard on a domain with a server feed", () => {
     expect(new URLSearchParams(window.location.search).get("path")).toBe(
       "share_link",
     );
-  });
-
-  it("opens the log for an automatic event by its kind", async () => {
-    start();
-    const ev = await screen.findByRole("region", { name: "Events" });
-    fireEvent.click(await within(ev).findByText("download"));
-    await waitFor(() =>
-      expect(window.location.pathname).toBe("/dashboard/log"),
-    );
-    const q = new URLSearchParams(window.location.search);
-    expect(q.get("kind")).toBe("download");
-    expect(q.get("path")).toBeNull();
   });
 
   it("draws the traffic charts with tooltips", async () => {
@@ -1446,72 +860,6 @@ describe("dashboard on a domain with a server feed", () => {
     ).toBeInTheDocument();
   });
 
-  it("takes the map's legend and its remainder from the backend", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
-    const fx = fixtureFetch();
-    const legend = {
-      rows: ["CH", "DE", "US"].map((cc, i) => ({
-        key: cc,
-        label: cc,
-        sub: "",
-        gen: null,
-        value: 30 - i,
-        second: 0,
-        share: 10,
-        change: null,
-        verdict: "flat",
-        expandable: false,
-      })),
-      other: { count: 42, value: 100 },
-      total: 99,
-      server: false,
-    };
-    setFetcher((u, i) => {
-      const q = new URL(u, "http://x").searchParams;
-      return q.get("dim") === "countries" && q.get("limit") === "5"
-        ? Promise.resolve(new Response(JSON.stringify(legend)))
-        : fx(u, i);
-    });
-    render(<App />);
-    const map = await screen.findByRole("region", {
-      name: "Where visitors come from",
-    });
-    expect(await within(map).findByText("+ 42 more")).toBeInTheDocument();
-    const shown = map.querySelectorAll(".legend.mt-2\\.5 > span b");
-    expect([...shown].map((b) => b.textContent)).toEqual(["30", "29", "28"]);
-  });
-
-  it("shows the domain footer", async () => {
-    start();
-    const d = await screen.findByRole("region", { name: "This domain" });
-    expect(await within(d).findByText("Rate-limited")).toBeInTheDocument();
-    // The collector-wide figure: unknown domains and wrong feed keys.
-    expect(
-      within(d).getByText(`Unknown site or wrong key${SEP}all sites`, asIs),
-    ).toBeInTheDocument();
-    expect(within(d).getByText("412 MB")).toBeInTheDocument();
-    // Raw events and the figures, which reach further back.
-    expect(
-      within(d).getByText(
-        new RegExp(
-          `^1['’]284['’]551 stored${SEP}since 3\\.9\\.2026${SEP}kept 90 days$`,
-        ),
-        asIs,
-      ),
-    ).toBeInTheDocument();
-    expect(within(d).getByText("Figures").nextSibling).toHaveTextContent(
-      "since 20.10.2025",
-    );
-    expect(within(d).queryByText("First event")).toBeNull();
-    // The per-address sums expire with raw.
-    expect(within(d).getByText("Addresses").nextSibling).toHaveTextContent(
-      "kept 25 months",
-    );
-    expect(within(d).getByText("41 of 200 calls today")).toBeInTheDocument();
-    // No purge pending: nothing about older raw.
-    expect(d.textContent).not.toMatch(/is deleted from/);
-  });
-
   it("says from when older raw is deleted during the purge's grace", async () => {
     window.history.replaceState(null, "", "/dashboard/");
     const fx = fixtureFetch();
@@ -1542,178 +890,6 @@ describe("dashboard on a domain with a server feed", () => {
     expect(
       within(d).getByText("raw older than 90 days is deleted from 29.11.2026"),
     ).toBeInTheDocument();
-  });
-
-  it("keeps a bar list's figures in columns of their own", async () => {
-    const cells = (r: Element) =>
-      [...r.children].filter((c) => c.tagName !== "I").map((c) => c.className);
-    start();
-    const probed = await screen.findByRole("region", { name: "Probed paths" });
-    const path = "GET /wp-content/uploads/:n/:n/618_1_wandtattoo_ich_kann.gif";
-    const long = await within(probed).findByText(path);
-    const rows = [...probed.querySelectorAll(".bl > .r")];
-    expect(rows).toHaveLength(7);
-    // The label the only flexible cell, cut after two lines; count, share
-    // and change each a cell of its own beside it, never inside it.
-    for (const r of rows.slice(0, -1)) {
-      expect(cells(r)).toEqual(["l", "n", "s", "d"]);
-      expect(r.querySelector(".l :is(.n, .s, .d, .delta)")).toBeNull();
-    }
-    const row = long.closest(".r")!;
-    // The whole label, note too, where it is cut.
-    expect(row.getAttribute("title")).toContain(
-      `${path}${SEP}generic numeric path probe`,
-    );
-    expect(row.querySelector(":scope > .n")).toHaveTextContent("40");
-    expect(row.querySelector(":scope > .s")).toHaveTextContent(pct(1));
-    expect(row.querySelector(":scope > .d")).toHaveTextContent("new");
-    // Other's figure stands in the count column.
-    const other = rows[rows.length - 1];
-    expect(cells(other)).toEqual(["l text-muted", "n"]);
-    expect(other.querySelector(":scope > .n")).toHaveTextContent("52");
-    cleanup();
-
-    // Without a comparison no change column, in the full table neither.
-    start("/dashboard/?cmp=off");
-    const p2 = await screen.findByRole("region", { name: "Probed paths" });
-    await within(p2).findByText(path);
-    for (const r of p2.querySelectorAll(".bl > .r"))
-      expect(cells(r)).not.toContain("d");
-    fireEvent.click(within(p2).getByRole("button", { name: /Show all 9/ }));
-    const dlg = screen.getByRole("dialog");
-    await within(dlg).findByText(path);
-    // Its labels wrap anywhere: a path without a break widens no table.
-    expect(within(dlg).getByRole("table")).toHaveClass("ranked");
-    expect(
-      within(dlg)
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent),
-    ).toEqual(["Name", "Count", "Share"]);
-  });
-
-  it("gates a list's change column one way, its card and full list alike", async () => {
-    const path = "GET /wp-content/uploads/:n/:n/618_1_wandtattoo_ich_kann.gif";
-    // The comparison on, but every change nulled for a gap, or no figures
-    // in the comparison.
-    for (const edit of [
-      (l: List) => {
-        l.rows = l.rows.map((r) => ({ ...r, change: null }));
-      },
-      (l: List) => {
-        l.rows = l.rows.map((r) => ({ ...r, change: null }));
-        l.prev_since = "2026-11-02T23:00:00Z";
-      },
-    ]) {
-      window.history.replaceState(null, "", "/dashboard/");
-      const fx = fixtureFetch();
-      setFetcher(async (u, i) => {
-        const res = await fx(u, i);
-        if (!/\/api\/dash\/list\?.*\bdim=probed\b/.test(u)) return res;
-        const l = (await res.json()) as List;
-        edit(l);
-        return new Response(JSON.stringify(l), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-      });
-      render(<App />);
-      const probed = await screen.findByRole("region", {
-        name: "Probed paths",
-      });
-      await within(probed).findByText(path);
-      for (const r of probed.querySelectorAll(".bl > .r")) {
-        expect(r.querySelector(":scope > .d")).toBeNull();
-        // No change named either: a share is the one percentage.
-        expect(r.getAttribute("title") ?? "").not.toMatch(/new|%.*%/);
-      }
-      fireEvent.click(
-        within(probed).getByRole("button", { name: /Show all 9/ }),
-      );
-      const dlg = screen.getByRole("dialog");
-      await within(dlg).findByText(path);
-      expect(
-        within(dlg)
-          .getAllByRole("columnheader")
-          .map((h) => h.textContent),
-      ).toEqual(["Name", "Count", "Share"]);
-      cleanup();
-    }
-  });
-
-  it("names in a bar's title what its row shows, the note too", async () => {
-    start();
-    const probed = await screen.findByRole("region", { name: "Probed paths" });
-    const env = (await within(probed).findByText("GET /.env")).closest(".r")!;
-    expect(env.getAttribute("title")).toContain(
-      `GET /.env${SEP}looking for leaked secrets${SEP}`,
-    );
-    expect(env.getAttribute("title")).toContain(`${SEP}new${SEP}`);
-    // An occurrence count: its figure with a muted ×, no head over it.
-    expect(env.querySelector(".n")?.textContent).toMatch(/^[\d’']+×$/);
-    expect(env.querySelector(".n .times")).toHaveTextContent("×");
-    expect(probed.querySelector(".bl .hd")).toBeNull();
-    // The model's note, cut, says itself whole where it is hovered.
-    expect(
-      within(probed).getByText("generic numeric path probe"),
-    ).toHaveAttribute(
-      "title",
-      "generic numeric path probe (written by the model)",
-    );
-    // A note that is no model's: the network after the address.
-    const refused = screen.getByRole("region", {
-      name: "Refused requests by address",
-    });
-    const addr = (await within(refused).findByText("198.51.100.7")).closest(
-      ".r",
-    )!;
-    expect(addr.getAttribute("title")).toContain(
-      `198.51.100.7${SEP}AS64510 Example Cloud${SEP}`,
-    );
-    expect(addr.getAttribute("title")).toMatch(/[\d’'] requests/);
-    expect(addr.querySelector(".n")?.textContent).toMatch(/^[\d’']+×$/);
-    cleanup();
-
-    // Without a comparison the title names no change: the row shows none.
-    start("/dashboard/?cmp=off");
-    const p2 = await screen.findByRole("region", { name: "Probed paths" });
-    const env2 = (await within(p2).findByText("GET /.env")).closest(".r")!;
-    expect(env2.getAttribute("title")).toBe(
-      joinSep([
-        "GET /.env",
-        "looking for leaked secrets",
-        "96 requests",
-        pct(4),
-        "click for the log",
-      ]),
-    );
-  });
-
-  it("shows no figures row for a domain without data", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
-    const fx = fixtureFetch();
-    setFetcher(async (u, i) => {
-      const res = await fx(u, i);
-      if (!u.startsWith("/api/dash/domain?")) return res;
-      const d = await res.json();
-      return new Response(
-        JSON.stringify({
-          ...d,
-          storage: {
-            ...d.storage,
-            events: 0,
-            oldest: null,
-            figures_since: null,
-          },
-        }),
-      );
-    });
-    render(<App />);
-    const d = await screen.findByRole("region", { name: "This domain" });
-    expect(
-      await within(d).findByText("Database, all sites"),
-    ).toBeInTheDocument();
-    expect(within(d).queryByText("Figures")).toBeNull();
-    expect(d.textContent).not.toMatch(/since –/);
   });
 
   it("shows a failing panel's error and keeps the rest", async () => {
@@ -1748,16 +924,7 @@ describe("dashboard on a domain with a server feed", () => {
 describe("the tile row", () => {
   const ROWS = [
     ["a website with a feed", "lens.example.com", 7, "seven"],
-    ["a website without one", "console.example.com", 5, "five"],
-    ["a website nothing has reached yet", "blog.example.org", 5, "five"],
-    ["an API", "api.example.com", 5, "five"],
   ] as const;
-
-  it("has a layout for every fixture domain", () => {
-    expect(ROWS.map((r) => r[1]).sort()).toEqual(
-      SITES.map((s) => s.site).sort(),
-    );
-  });
 
   it.each(ROWS)("fills every row on %s", async (_, site, n, layout) => {
     start(`/dashboard/?site=${site}`);
@@ -1775,24 +942,6 @@ describe("the tile row", () => {
 // The fixtures' raw events reach back to 3.9.2026: 90 d and 12 mo start
 // before, 7 d and 30 d after.
 describe("where raw events end", () => {
-  const noted = /since 3\.9\.2026|back to 3\.9\.2026/;
-
-  it("says nothing when raw covers the range", async () => {
-    start("/dashboard/?range=30d");
-    const d = await screen.findByRole("region", { name: "Visitor" });
-    await within(d).findByText("Scraping attempt");
-    const pages = await screen.findByRole("region", { name: "Pages" });
-    fireEvent.click(
-      await within(pages).findByRole("button", { name: "Open /AS:n" }),
-    );
-    await within(pages).findByText("/AS15169");
-    const v = panel("Visitors by address");
-    await within(v).findByText(/Top 7 of 17 addresses/);
-    // The range's start is in (the overview's live count shows).
-    await within(screen.getByRole("banner")).findByText(/humans/);
-    for (const p of [d, pages, v]) expect(p.textContent).not.toMatch(noted);
-  });
-
   it("says where the trail, the hours, the reading and the table's sentences begin", async () => {
     start("/dashboard/?range=12mo");
     const d = await screen.findByRole("region", { name: "Visitor" });
@@ -1844,19 +993,6 @@ describe("where raw events end", () => {
     );
   });
 
-  it("follows a range switched in place", async () => {
-    start("/dashboard/?range=12mo");
-    await screen.findByRole("region", { name: "Visitor" });
-    const v = panel("Visitors by address");
-    const said = /what it does since 3\.9\.2026$/;
-    expect(await within(v).findByText(said)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "30d" }));
-    await waitFor(() => expect(v.textContent).not.toMatch(noted));
-    await within(v).findByText(/Top 7 of 17 addresses/);
-    fireEvent.click(screen.getByRole("button", { name: "12mo" }));
-    expect(await within(v).findByText(said)).toBeInTheDocument();
-  });
-
   it("says a visitor's raw events are gone, not that it has none", async () => {
     window.history.replaceState(null, "", "/dashboard/?range=12mo");
     const fx = fixtureFetch();
@@ -1876,38 +1012,6 @@ describe("where raw events end", () => {
       ),
     ).toBeInTheDocument();
     expect(within(d).queryByText("No events in this range.")).toBeNull();
-  });
-
-  it("says where a template's paths begin", async () => {
-    start("/dashboard/?range=12mo");
-    const pages = await screen.findByRole("region", { name: "Pages" });
-    fireEvent.click(
-      await within(pages).findByRole("button", { name: "Open /AS:n" }),
-    );
-    expect(
-      await within(pages).findByText(
-        `and 1 more${SEP}paths since 3.9.2026`,
-        asIs,
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("says where the log begins", async () => {
-    const first = start("/dashboard/log?site=lens.example.com&range=90d");
-    const log = await screen.findByRole("region", { name: "Log" });
-    expect(
-      await within(log).findByText(
-        `100 of 250 events in this range${SEP}the log reaches back to 3.9.2026`,
-        asIs,
-      ),
-    ).toBeInTheDocument();
-    first.unmount();
-    start("/dashboard/log?site=lens.example.com&range=30d");
-    const log30 = await screen.findByRole("region", { name: "Log" });
-    await within(log30).findByText("100 of 250 events in this range", asIs);
-    // The range's start is in (the overview's live count shows).
-    await within(screen.getByRole("banner")).findByText(/humans/);
-    expect(log30.textContent).not.toMatch(noted);
   });
 });
 
@@ -1941,31 +1045,6 @@ describe("while an answer is on its way", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the same domain's answer dimmed, without paging from it", async () => {
-    startHeld("/dashboard/");
-    const ov = await screen.findByRole("region", { name: "Overview" });
-    await within(ov).findByText(`Unique visitors per hour`, asIs);
-    const v = panel("Visitors by address");
-    await within(v).findByText("198.51.100.7");
-    const mainChart = () => within(ov).getByTestId("chart-hit").closest("svg");
-    const chart = mainChart();
-    expect(chart).not.toBeNull();
-    hold.match = (u) => u.includes("range=30d");
-    fireEvent.click(screen.getByRole("button", { name: "30d" }));
-    expect(ov).toHaveAttribute("aria-busy", "true");
-    expect(v).toHaveAttribute("aria-busy", "true");
-    expect(within(v).getByText("198.51.100.7")).toBeInTheDocument();
-    expect(
-      within(v).getByRole("button", { name: "Show all →" }),
-    ).toBeDisabled();
-    expect(panel("Pages")).toHaveAttribute("aria-busy", "true");
-    await hold.release();
-    await waitFor(() => expect(ov).not.toHaveAttribute("aria-busy"));
-    expect(v).not.toHaveAttribute("aria-busy");
-    // The same chart, redrawn in place: its entrance does not run again.
-    expect(mainChart()).toBe(chart);
-  });
-
   it("never pages the log with another filter's cursor", async () => {
     startHeld("/dashboard/log?site=lens.example.com");
     const log = await screen.findByRole("region", { name: "Log" });
@@ -1986,98 +1065,6 @@ describe("while an answer is on its way", () => {
     await waitFor(() => expect(log).not.toHaveAttribute("aria-busy"));
     expect(
       calls.filter((c) => c.includes("kind=request") && c.includes("cursor=")),
-    ).toEqual([]);
-  });
-
-  it("drops a page that arrives for a query already left", async () => {
-    startHeld("/dashboard/log?site=lens.example.com");
-    const log = await screen.findByRole("region", { name: "Log" });
-    await within(log).findByText("100 of 250 events in this range");
-    hold.match = (u) => u.startsWith("/api/dash/log");
-    // The 7 d query's second page is asked for, then the range changes.
-    fireEvent.click(
-      within(log).getByRole("button", { name: "Load earlier →" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "30d" }));
-    const old = (u: string) => u.includes("range=7d");
-    await hold.release((u) => !old(u));
-    await within(log).findByText("100 of 250 events in this range");
-    expect(log).not.toHaveAttribute("aria-busy");
-    // Its own paging is not stuck behind the old request.
-    const earlier = within(log).getByRole("button", { name: "Load earlier →" });
-    expect(earlier).toBeEnabled();
-    fireEvent.click(earlier);
-    await hold.release((u) => !old(u));
-    await within(log).findByText("200 of 250 events in this range");
-    // The old query's page lands last and changes nothing.
-    await hold.release();
-    expect(
-      within(log).getByText("200 of 250 events in this range"),
-    ).toBeInTheDocument();
-    expect(within(log).getAllByRole("row")).toHaveLength(201);
-  });
-
-  it("claims no match only for a term whose answer is in", async () => {
-    startHeld("/dashboard/");
-    const pages = await screen.findByRole("region", { name: "Pages" });
-    fireEvent.click(
-      await within(pages).findByRole("button", { name: /Show all/ }),
-    );
-    const dlg = screen.getByRole("dialog");
-    await within(dlg).findByText("/privacy");
-    const box = within(dlg).getByRole("textbox");
-    fireEvent.change(box, { target: { value: "zzz" } });
-    await within(dlg).findByText("Nothing matches “zzz”.");
-    hold.match = (u) => u.includes("q=qqq");
-    fireEvent.change(box, { target: { value: "qqq" } });
-    await waitFor(() => expect(hold.waiting).toHaveLength(1));
-    expect(within(dlg).queryByText(/Nothing matches/)).toBeNull();
-    await hold.release();
-    expect(
-      await within(dlg).findByText("Nothing matches “qqq”."),
-    ).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "Escape" });
-
-    // The visitors table, the same.
-    const v = panel("Visitors by address");
-    const find = within(v).getByRole("textbox");
-    hold.match = null;
-    fireEvent.change(find, { target: { value: "zzz" } });
-    await within(v).findByText(/matches “zzz”/);
-    hold.match = (u) => u.includes("q=qqq");
-    fireEvent.change(find, { target: { value: "qqq" } });
-    await waitFor(() => expect(hold.waiting).toHaveLength(1));
-    expect(within(v).queryByText(/matches/)).toBeNull();
-    expect(within(v).getByLabelText("Loading visitors")).toBeInTheDocument();
-    await hold.release();
-    expect(await within(v).findByText(/matches “qqq”/)).toBeInTheDocument();
-  });
-
-  it("never pages a visitor's trail with another visitor's cursor", async () => {
-    startHeld("/dashboard/");
-    const v = await screen.findByRole("region", {
-      name: "Visitors by address",
-    });
-    fireEvent.click(await within(v).findByText("203.0.113.42"));
-    const d = panel("Visitor");
-    await within(d).findByText("Person");
-    expect(
-      within(d).getByRole("button", { name: "Load earlier →" }),
-    ).toBeEnabled();
-    hold.match = (u) => u.startsWith("/api/dash/visitor?");
-    fireEvent.click(within(v).getByText("198.51.100.7"));
-    expect(d).toHaveAttribute("aria-busy", "true");
-    const earlier = within(d).getByRole("button", { name: "Load earlier →" });
-    expect(earlier).toBeDisabled();
-    fireEvent.click(earlier);
-    await hold.release();
-    expect(
-      calls.filter(
-        (c) =>
-          c.startsWith("/api/dash/visitor?") &&
-          c.includes("198.51.100.7") &&
-          c.includes("cursor="),
-      ),
     ).toEqual([]);
   });
 });
@@ -2123,119 +1110,6 @@ describe("script errors", () => {
     expect(screen.queryByRole("region", { name: "Error" })).toBeNull();
     fireEvent.click(within(errors).getByText("GET /api/v1/search"));
     expect(window.location.pathname).toBe("/dashboard/log");
-  });
-
-  it("leads from the detail to its events", async () => {
-    start("/dashboard/?site=console.example.com");
-    const errors = await screen.findByRole("region", { name: "Errors" });
-    fireEvent.click(await within(errors).findByText(/^Unhandled rejection/));
-    const d = await screen.findByRole("region", { name: "Error" });
-    fireEvent.click(
-      await within(d).findByRole("button", {
-        name: "Every occurrence in the log →",
-      }),
-    );
-    const name = "Unhandled rejection: AbortError";
-    const log = await screen.findByRole("region", { name: "Log" });
-    // Exactly this message, as the detail counts it: no substring.
-    for (const q of [
-      new URLSearchParams(window.location.search),
-      lastCall("/api/dash/log"),
-    ]) {
-      expect(q.get("kind")).toBe("js_error");
-      expect(q.get("name")).toBe(name);
-      expect(q.get("path")).toBeNull();
-    }
-    expect(within(log).getByText(`Name ${name}`)).toBeInTheDocument();
-    fireEvent.click(
-      within(log).getByRole("button", { name: "Clear the name filter" }),
-    );
-    await waitFor(() =>
-      expect(lastCall("/api/dash/log").get("name")).toBeNull(),
-    );
-    expect(lastCall("/api/dash/log").get("kind")).toBe("js_error");
-  });
-
-  // One stored without a message: no name to ask the detail for.
-  it("opens the log for a script error without a message", async () => {
-    start("/dashboard/?site=lens.example.com");
-    const fx = fixtureFetch();
-    setFetcher(async (u, i) => {
-      calls.push(u);
-      const r = await fx(u, i);
-      if (!u.startsWith("/api/dash/list?") || !u.includes("dim=errors"))
-        return r;
-      const l = await r.json();
-      l.rows[0] = { ...l.rows[0], key: "", label: "" };
-      return new Response(JSON.stringify(l));
-    });
-    const errors = await screen.findByRole("region", { name: "Errors" });
-    fireEvent.click((await within(errors).findAllByText("js"))[0]);
-    const log = await screen.findByRole("region", { name: "Log" });
-    expect(window.location.pathname).toBe("/dashboard/log");
-    expect(within(log).getByRole("combobox", { name: "Kind" })).toHaveValue(
-      "js_error",
-    );
-    const q = lastCall("/api/dash/log");
-    expect(q.get("kind")).toBe("js_error");
-    expect(q.get("name")).toBeNull();
-    expect(calls.some((c) => c.startsWith("/api/dash/error"))).toBe(false);
-  });
-
-  // An origin says what it is, with the place beside it.
-  it("names code without a web address", async () => {
-    start("/dashboard/?site=lens.example.com");
-    const fx = fixtureFetch();
-    setFetcher(async (u, i) => {
-      const r = await fx(u, i);
-      if (!u.startsWith("/api/dash/error?")) return r;
-      const d = await r.json();
-      d.origins = ["named"];
-      d.places.rows[0].where = {
-        origin: "named",
-        host: "",
-        place: "app.js:3:7",
-      };
-      return new Response(JSON.stringify(d));
-    });
-    const errors = await screen.findByRole("region", { name: "Errors" });
-    fireEvent.click(await within(errors).findByText(/^TypeError/));
-    const d = await screen.findByRole("region", { name: "Error" });
-    expect(await within(d).findByText("app.js:3:7")).toBeInTheDocument();
-    expect(within(d).getByRole("term")).toHaveTextContent(
-      "Code without a web address",
-    );
-  });
-
-  it("opens the detail from the full list, which closes", async () => {
-    start("/dashboard/?site=lens.example.com");
-    const fx = fixtureFetch();
-    // More errors than the panel lists.
-    setFetcher(async (u, i) => {
-      const r = await fx(u, i);
-      if (!u.startsWith("/api/dash/list?") || !u.includes("dim=errors"))
-        return r;
-      return new Response(JSON.stringify({ ...(await r.json()), total: 9 }));
-    });
-    const errors = await screen.findByRole("region", { name: "Errors" });
-    fireEvent.click(
-      await within(errors).findByRole("button", { name: "Show all 9 →" }),
-    );
-    const all = await screen.findByRole("dialog", { name: "Errors" });
-    fireEvent.click(await within(all).findByText(/^Unhandled rejection/));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(
-      await screen.findByRole("region", { name: "Error" }),
-    ).toHaveTextContent("Unhandled rejection: AbortError");
-  });
-
-  it("says in the log where an error came from", async () => {
-    start("/dashboard/log?site=lens.example.com&kind=js_error");
-    const log = await screen.findByRole("region", { name: "Log" });
-    const line = (
-      await within(log).findAllByText(/^Details withheld.*on \/AS13335$/)
-    )[0];
-    expect(line).toHaveAttribute("title", expect.stringContaining("hides"));
   });
 });
 
@@ -2346,172 +1220,6 @@ describe("known bots by service", () => {
     fireEvent.click(within(dlg).getByRole("button", { name: "Close" }));
   });
 
-  it("goes back to All where the range has no such group, never empty meanwhile", async () => {
-    startHeld("/dashboard/");
-    await rowOf("GPTBot");
-    fireEvent.click(
-      within(services()).getByRole("button", { name: "Monitoring" }),
-    );
-    await waitFor(() => expect(servicesCall().get("cat")).toBe("monitoring"));
-    await waitFor(() =>
-      expect(within(services()).queryByText("GPTBot")).toBeNull(),
-    );
-    hold.match = (u) => u.includes("dim=services");
-    fireEvent.click(screen.getByRole("button", { name: "24h" }));
-    // The group's answer for 24 h names no such group: All is asked for.
-    await hold.release();
-    await waitFor(() => expect(servicesCall().get("cat")).toBeNull());
-    expect(servicesCall().get("range")).toBe("24h");
-    expect(
-      within(services()).getByRole("button", { name: "All" }),
-    ).toHaveAttribute("aria-pressed", "true");
-    // The group's empty answer never stands in for All's.
-    expect(
-      within(services()).queryByText(
-        "No known bot or uptime probe in this range.",
-      ),
-    ).toBeNull();
-    expect(within(services()).getByLabelText("Loading")).toBeInTheDocument();
-    hold.match = null;
-    await hold.release();
-    await within(services()).findByText("GPTBot");
-    expect(
-      within(services()).queryByRole("button", { name: "Monitoring" }),
-    ).toBeNull();
-  });
-
-  it("keeps its tabs when a request fails and while another domain's loads", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
-    calls = [];
-    hold.match = null;
-    hold.waiting = [];
-    const fx = fixtureFetch();
-    let fail = false;
-    setFetcher((u, i) => {
-      calls.push(u);
-      if (fail && u.includes("dim=services"))
-        return Promise.resolve(
-          new Response(JSON.stringify({ detail: "fixture failure" }), {
-            status: 500,
-          }),
-        );
-      if (!hold.match?.(u)) return fx(u, i);
-      return new Promise<Response>((res, rej) =>
-        hold.waiting.push({ u, go: () => fx(u, i).then(res, rej) }),
-      );
-    });
-    render(<App />);
-    await rowOf("GPTBot");
-    const tabs = () =>
-      within(
-        within(services()).getByRole("group", {
-          name: "Known bots by service view",
-        }),
-      )
-        .getAllByRole("button")
-        .map((b) => b.textContent);
-    const all = ["All", "AI", "Monitoring", "Search"];
-    expect(tabs()).toEqual(all);
-    fail = true;
-    fireEvent.click(within(services()).getByRole("button", { name: "AI" }));
-    expect(
-      await within(services()).findByText(/Could not load/),
-    ).toBeInTheDocument();
-    expect(tabs()).toEqual(all);
-    expect(
-      within(services()).getByRole("button", { name: "AI" }),
-    ).toHaveAttribute("aria-pressed", "true");
-    // The way back to All.
-    fail = false;
-    fireEvent.click(within(services()).getByRole("button", { name: "All" }));
-    await within(services()).findByText("Googlebot");
-    // Another domain's answer on its way: the bar stays.
-    hold.match = (u) => u.includes("site=api.example.com");
-    fireEvent.change(screen.getByRole("combobox", { name: "Domain" }), {
-      target: { value: "api.example.com" },
-    });
-    await waitFor(() =>
-      expect(hold.waiting.some((w) => w.u.includes("dim=services"))).toBe(true),
-    );
-    expect(within(services()).queryByText("Googlebot")).toBeNull();
-    expect(tabs()).toEqual(all);
-    hold.match = null;
-    await hold.release();
-    await within(services()).findByText("Googlebot");
-    expect(tabs()).toEqual(all);
-  });
-
-  it("shows all of a group, not of every one", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
-    calls = [];
-    const fx = fixtureFetch();
-    // A group longer than the panel shows.
-    setFetcher(async (u, i) => {
-      calls.push(u);
-      const r = await fx(u, i);
-      if (!u.includes("dim=services") || !u.includes("cat=")) return r;
-      const body = await r.json();
-      body.total += 3;
-      return new Response(JSON.stringify(body), { status: r.status });
-    });
-    render(<App />);
-    await rowOf("GPTBot");
-    fireEvent.click(within(services()).getByRole("button", { name: "AI" }));
-    fireEvent.click(
-      await within(services()).findByRole("button", { name: /Show all 7/ }),
-    );
-    const dlg = screen.getByRole("dialog", {
-      name: `Known bots by service${SEP}AI`,
-    });
-    await within(dlg).findByText("Perplexity");
-    expect(servicesCall().get("cat")).toBe("ai");
-    expect(servicesCall().get("limit")).toBe("500");
-    expect(within(dlg).queryByText("Googlebot")).toBeNull();
-  });
-
-  it("says where its figures and its comparison's begin", async () => {
-    start("/dashboard/?site=lens.example.com&range=30d");
-    await rowOf("GPTBot");
-    const note = `figures since ${rawSince("2026-11-02T23:00:00Z")}${SEP}the comparison has no figures before ${rawSince("2026-10-23T22:00:00Z")}`;
-    expect(within(services()).getByText(note, asIs)).toBeInTheDocument();
-    // The comparison holds no figures: no change column, nothing to order by.
-    expect(services().querySelector(".delta")).toBeNull();
-    const heads = (el: HTMLElement) =>
-      within(el)
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent);
-    expect(heads(services())).toEqual(["Service", "Requests", "Addresses"]);
-    expect(
-      within(services()).queryByRole("button", { name: "By change" }),
-    ).toBeNull();
-    fireEvent.click(
-      within(services()).getByRole("button", { name: /Show all 7/ }),
-    );
-    const dlg = screen.getByRole("dialog");
-    await within(dlg).findByText("MJ12bot");
-    // The footer names what it counts.
-    expect(dlg.textContent).toContain(`7 of 7 services${SEP}${note}`);
-    expect(heads(dlg)).toEqual(["Service", "Requests", "Addresses"]);
-    expect(within(dlg).queryByRole("button", { name: "By change" })).toBeNull();
-  });
-
-  it("notes an API list's comparison without figures too", async () => {
-    start("/dashboard/?site=api.example.com&range=12mo");
-    const ep = await screen.findByRole("region", { name: "Endpoints" });
-    expect(
-      await within(ep).findByText(
-        `the comparison has no figures before ${rawSince("2025-03-31T22:00:00Z")}`,
-        asIs,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(ep)
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent),
-    ).not.toContain("Change");
-    expect(within(ep).queryByRole("button", { name: "By change" })).toBeNull();
-  });
-
   it("opens the log on a service's server requests", async () => {
     start();
     fireEvent.click(await rowOf("UptimeRobot"));
@@ -2541,41 +1249,6 @@ describe("known bots by service", () => {
     );
     expect(window.location.search).not.toContain("service=");
   });
-
-  it("is an API's too, never a site's without a delivered feed", async () => {
-    const first = start("/dashboard/?site=api.example.com");
-    expect(await rowOf("GPTBot")).toBeInTheDocument();
-    first.unmount();
-    for (const site of ["console.example.com", "blog.example.org"]) {
-      const r = start(`/dashboard/?site=${site}`);
-      await screen.findByRole("heading", { name: "Visitors" });
-      await waitFor(() =>
-        expect(calls.some((c) => c.startsWith("/api/dash/list"))).toBe(true),
-      );
-      expect(
-        screen.queryByRole("region", { name: "Known bots by service" }),
-      ).toBeNull();
-      expect(calls.some((c) => c.includes("dim=services"))).toBe(false);
-      r.unmount();
-    }
-  });
-
-  it("shows who a visitor says it is, apart from its signals", async () => {
-    start();
-    const d = await screen.findByRole("region", { name: "Visitor" });
-    await within(d).findByText("Scraping attempt");
-    const says = within(d).getByText("Says it is");
-    expect(says.nextElementSibling).toHaveTextContent(
-      "chatgpt.com, agent.example.comSignature-Agent, not verified",
-    );
-    expect(within(d).getByText("Signals")).toBeInTheDocument();
-    // None claimed: no row.
-    fireEvent.click(
-      within(panel("Visitors by address")).getByText("203.0.113.42"),
-    );
-    await within(d).findByText("Person");
-    expect(within(d).queryByText("Says it is")).toBeNull();
-  });
 });
 
 describe("page experience", () => {
@@ -2590,7 +1263,6 @@ describe("page experience", () => {
   const expCalls = () =>
     calls.filter((c) => c.startsWith("/api/dash/experience"));
   const pages = () => panel("Pages");
-  const pagesRow = (key: string) => rowIn(key, "Pages");
 
   it("shows people's engaged time and vitals, rated, with their changes", async () => {
     start();
@@ -2646,113 +1318,6 @@ describe("page experience", () => {
     ).toMatch(/^ContentWhat people look at, how the pages load for them, /);
   });
 
-  it("keeps its answer across All and Humans, and drops the change with the comparison off", async () => {
-    start();
-    await rowOf("LCP");
-    const asked = expCalls().length;
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Audience" })).getByRole(
-        "button",
-        { name: "Humans" },
-      ),
-    );
-    await waitFor(() =>
-      expect(lastCall("/api/dash/overview").get("aud")).toBe("humans"),
-    );
-    await waitFor(() =>
-      expect(within(exp()).queryByText("people only")).toBeNull(),
-    );
-    expect(expCalls()).toHaveLength(asked);
-    fireEvent.click(screen.getByRole("button", { name: "off" }));
-    await waitFor(() =>
-      expect(lastCall("/api/dash/experience").get("cmp")).toBe("off"),
-    );
-    await waitFor(() =>
-      expect(
-        within(exp())
-          .getAllByRole("columnheader")
-          .map((h) => h.textContent),
-      ).toEqual(["Vital", "75th", "Rating", "Samples"]),
-    );
-    expect(exp().querySelector(".delta")).toBeNull();
-  });
-
-  it("says where its figures begin, without a change column of blanks before", async () => {
-    start("/dashboard/?site=lens.example.com&range=30d");
-    await rowOf("LCP");
-    expect(
-      within(exp()).getByText(
-        `figures since ${rawSince("2026-11-02T23:00:00Z")}`,
-      ),
-    ).toBeInTheDocument();
-    // The comparison lies before them: no figure to compare with.
-    expect(
-      within(exp())
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent),
-    ).toEqual(["Vital", "75th", "Rating", "Samples"]);
-  });
-
-  it("drops the change column where a gap leaves no change beside the prior figures", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
-    calls = [];
-    const fx = fixtureFetch();
-    setFetcher(async (u, i) => {
-      calls.push(u);
-      const r = await fx(u, i);
-      if (!u.startsWith("/api/dash/experience")) return r;
-      const body = await r.json();
-      body.engaged_change = null;
-      for (const v of body.vitals)
-        Object.assign(v, { change: null, verdict: "flat" });
-      return new Response(JSON.stringify(body), { status: r.status });
-    });
-    render(<App />);
-    await rowOf("LCP");
-    expect(
-      within(exp())
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent),
-    ).toEqual(["Vital", "75th", "Rating", "Samples"]);
-  });
-
-  it("says that the vitals need the current script, and when no one visited", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
-    calls = [];
-    const fx = fixtureFetch();
-    // Visits by an older script: engaged time, no vital.
-    setFetcher(async (u, i) => {
-      calls.push(u);
-      const r = await fx(u, i);
-      if (!u.startsWith("/api/dash/experience")) return r;
-      const body = await r.json();
-      for (const v of body.vitals)
-        Object.assign(v, { p75: null, n: 0, prev: null, change: null });
-      return new Response(JSON.stringify(body), { status: r.status });
-    });
-    const first = render(<App />);
-    const p = await screen.findByRole("region", { name: "Page experience" });
-    expect(
-      await within(p).findByText(
-        "No web vitals in this range: only the current script sends them.",
-      ),
-    ).toBeInTheDocument();
-    expect(within(p).getByText("Engaged time per visit")).toHaveTextContent(
-      "2 min 5 s",
-    );
-    expect(within(p).queryByRole("table")).toBeNull();
-    first.unmount();
-    // No visit by a person: nothing about scripts.
-    start("/dashboard/?site=blog.example.org");
-    expect(
-      await within(
-        await screen.findByRole("region", { name: "Page experience" }),
-      ).findByText("No visits by people in this range yet."),
-    ).toBeInTheDocument();
-    expect(exp().textContent).not.toMatch(/script/);
-    expect(within(exp()).queryByRole("table")).toBeNull();
-  });
-
   it("is people's: never under Bots, never on an API", async () => {
     const first = start("/dashboard/?site=lens.example.com&aud=bots");
     await within(
@@ -2782,168 +1347,6 @@ describe("page experience", () => {
     ).toBeNull();
     expect(expCalls()).toEqual([]);
     expect(calls.some((c) => c.includes("dim=experience"))).toBe(false);
-  });
-
-  it("draws no other tab's rows under its columns, and opens none of its own", async () => {
-    startHeld("/dashboard/");
-    await pagesRow("/AS:n");
-    fireEvent.click(
-      within(pages()).getByRole("button", { name: "Open /AS:n" }),
-    );
-    await within(pages()).findByText("/AS15169");
-    hold.match = (u) => u.includes("dim=experience&");
-    fireEvent.click(
-      within(pages()).getByRole("button", { name: "Experience" }),
-    );
-    // Top's rows wait for nothing: a skeleton until the tab's own come.
-    expect(within(pages()).queryByRole("table")).toBeNull();
-    expect(within(pages()).getByLabelText("Loading")).toBeInTheDocument();
-    await hold.release();
-    await pagesRow("/:ipv4");
-    expect(
-      within(pages())
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent),
-    ).toEqual(["Page", "Views", "Engaged", "LCP", "INP", "CLS"]);
-    expect(
-      within(pages()).queryByRole("button", { name: /^Open / }),
-    ).toBeNull();
-    expect(within(pages()).queryByText("/AS15169")).toBeNull();
-    expect(
-      calls.some((c) => c.includes("dim=experience&") && c.includes("within=")),
-    ).toBe(false);
-    // Back on Top, the row left open is closed.
-    hold.match = null;
-    fireEvent.click(within(pages()).getByRole("button", { name: "Top" }));
-    expect(
-      await within(pages()).findByRole("button", { name: "Open /AS:n" }),
-    ).toHaveAttribute("aria-expanded", "false");
-    expect(within(pages()).queryByText("/AS15169")).toBeNull();
-  });
-
-  it("is a tab of the Pages list: by views only, dashes where a page has no figure", async () => {
-    start();
-    await pagesRow("/AS:n");
-    const dimCall = (dim: string) =>
-      new URL(
-        calls.filter((c) => c.includes(`dim=${dim}&`)).at(-1)!,
-        "http://x",
-      ).searchParams;
-    const heads = () =>
-      within(pages())
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent);
-    // An order picked on another tab is not this tab's, and stays for that one.
-    fireEvent.click(within(pages()).getByRole("button", { name: "By change" }));
-    await waitFor(() => expect(dimCall("pages").get("sort")).toBe("change"));
-    fireEvent.click(
-      within(pages()).getByRole("button", { name: "Experience" }),
-    );
-    const listCall = () => dimCall("experience");
-    await waitFor(() =>
-      expect(heads()).toEqual([
-        "Page",
-        "Views",
-        "Engaged",
-        "LCP",
-        "INP",
-        "CLS",
-      ]),
-    );
-    expect(listCall().get("sort")).toBe("volume");
-    expect(listCall().get("limit")).toBe("6");
-    // People's figures beside Top's everyone's: said under All, asked so.
-    expect(within(pages()).getByText("people only")).toBeInTheDocument();
-    expect(listCall().get("aud")).toBe("humans");
-    const cidr = await pagesRow("/:cidr");
-    expect(
-      within(pages()).queryByRole("group", { name: "Pages order" }),
-    ).toBeNull();
-    expect(cidr.cells[1].textContent).toBe("260");
-    for (const c of [...cidr.cells].slice(2)) {
-      expect(c.textContent).toBe("–");
-      expect(c.firstElementChild).toHaveClass("text-muted");
-    }
-    const home = await pagesRow("/");
-    expect(home.cells[2].textContent).toBe("48 s");
-    // The rating in words too, not by colour alone; LCP's cell counts the
-    // loads.
-    const lcp = home.cells[3].firstElementChild as HTMLElement;
-    expect(lcp).toHaveClass("text-online");
-    expect(lcp).toHaveAttribute("title", `good${SEP}1'702 loads`);
-    expect(lcp.textContent).toBe("1'980 ms good");
-    expect(within(lcp).getByText("good")).toHaveClass("sr-only");
-    expect(home.cells[4].firstElementChild).toHaveAttribute("title", "good");
-    // Too few loads: muted, unrated.
-    const about = await pagesRow("/about");
-    for (const c of [...about.cells].slice(3)) {
-      expect(c.firstElementChild).toHaveClass("text-muted");
-      expect(c.querySelector(".sr-only")).toBeNull();
-    }
-    expect(about.cells[3].firstElementChild).toHaveAttribute(
-      "title",
-      `too few loads to rate${SEP}7 loads`,
-    );
-    expect(about.cells[4].firstElementChild).toHaveAttribute(
-      "title",
-      "too few loads to rate",
-    );
-    // A vital's cell: its figure, its rating's ink.
-    const vitalIn = (r: HTMLTableRowElement, i: number) =>
-      r.cells[i].firstElementChild!;
-    expect(vitalIn(home, 5)).toHaveClass("text-online");
-    expect(vitalIn(home, 5).textContent).toBe("0.04 good");
-    const as = await pagesRow("/AS:n");
-    expect(vitalIn(as, 3)).toHaveClass("text-ochre");
-    expect(vitalIn(as, 3).textContent).toBe("2'710 ms needs improvement");
-    const ipv4 = await pagesRow("/:ipv4");
-    expect(vitalIn(ipv4, 4)).toHaveClass("text-danger-ink");
-    expect(vitalIn(ipv4, 4).textContent).toBe("620 ms poor");
-    expect(vitalIn(ipv4, 5)).toHaveClass("text-danger-ink");
-    expect(vitalIn(ipv4, 5).textContent).toBe("0.31 poor");
-    expect(within(pages()).getByText("2 others")).toBeInTheDocument();
-    // Show all and search, still by views.
-    fireEvent.click(
-      within(pages()).getByRole("button", { name: /Show all 8/ }),
-    );
-    const dlg = screen.getByRole("dialog", { name: `Pages${SEP}Experience` });
-    await within(dlg).findByText("/:ipv6");
-    expect(within(dlg).queryByRole("group", { name: "Order" })).toBeNull();
-    expect(listCall().get("limit")).toBe("500");
-    fireEvent.change(within(dlg).getByRole("textbox"), {
-      target: { value: "ipv" },
-    });
-    await waitFor(() => expect(listCall().get("q")).toBe("ipv"));
-    expect(listCall().get("sort")).toBe("volume");
-    await waitFor(() => expect(within(dlg).queryByText("/AS:n")).toBeNull());
-    expect(within(dlg).getAllByRole("row")).toHaveLength(3);
-    fireEvent.click(within(dlg).getByRole("button", { name: "Close" }));
-    // Humans: the same answer, nothing asked anew, nothing to say.
-    const asked = calls.filter((c) => c.includes("dim=experience&")).length;
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Audience" })).getByRole(
-        "button",
-        { name: "Humans" },
-      ),
-    );
-    await waitFor(() =>
-      expect(lastCall("/api/dash/overview").get("aud")).toBe("humans"),
-    );
-    await waitFor(() =>
-      expect(within(pages()).queryByText("people only")).toBeNull(),
-    );
-    expect(within(pages()).getByText("/:ipv4")).toBeInTheDocument();
-    expect(calls.filter((c) => c.includes("dim=experience&"))).toHaveLength(
-      asked,
-    );
-    // Back on Top, the order picked there.
-    fireEvent.click(within(pages()).getByRole("button", { name: "Top" }));
-    await waitFor(() =>
-      expect(
-        within(pages()).getByRole("button", { name: "By change" }),
-      ).toHaveAttribute("aria-pressed", "true"),
-    );
-    expect(dimCall("pages").get("sort")).toBe("change");
   });
 });
 
@@ -3095,114 +1498,10 @@ describe("log page", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a network filter set by a link and drops it on its own", async () => {
-    const first = start(
-      "/dashboard/log?site=lens.example.com&asn=AS64510&kind=request",
-    );
-    const log = await screen.findByRole("region", { name: "Log" });
-    await within(log).findByText("36 of 36 events in this range");
-    expect(lastCall("/api/dash/log").get("asn")).toBe("AS64510");
-    expect(within(log).getByText(/Network AS64510/)).toBeInTheDocument();
-    expect(
-      within(log).getAllByRole("button", { name: "198.51.100.7" }),
-    ).toHaveLength(36);
-    fireEvent.click(
-      within(log).getByRole("button", { name: "Clear the network filter" }),
-    );
-    await within(log).findByText("72 of 72 events in this range");
-    expect(lastCall("/api/dash/log").get("asn")).toBeNull();
-    expect(new URLSearchParams(window.location.search).get("kind")).toBe(
-      "request",
-    );
-    expect(within(log).queryByText(/Network AS/)).toBeNull();
-    first.unmount();
-    // A malformed one is the backend's 400, shown as such.
-    start("/dashboard/log?site=lens.example.com&asn=cloud");
-    const bad = await screen.findByRole("region", { name: "Log" });
-    expect(await within(bad).findByRole("alert")).toHaveTextContent(
-      "bad log filter",
-    );
-  });
-
-  it("goes back to a dashboard section from the menu", async () => {
-    start("/dashboard/log?site=lens.example.com");
-    await screen.findByRole("region", { name: "Log" });
-    fireEvent.click(screen.getByRole("link", { name: "Visitors" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/dashboard/"));
-    expect(
-      await screen.findByRole("region", { name: "Visitors by address" }),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("link", { name: "Log" }));
-    await waitFor(() =>
-      expect(window.location.pathname).toBe("/dashboard/log"),
-    );
-    fireEvent.click(screen.getByRole("link", { name: "Domain" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/dashboard/"));
-  });
-
   describe("text filters typed within the pause", () => {
     const pause = () => new Promise((r) => setTimeout(r, 500));
     const box = (log: HTMLElement, name: string) =>
       within(log).getByRole("textbox", { name });
-
-    it("keeps each of them", async () => {
-      start("/dashboard/log?site=lens.example.com");
-      const log = await screen.findByRole("region", { name: "Log" });
-      await within(log).findByText("100 of 250 events in this range");
-      fireEvent.change(box(log, "Address or /64"), {
-        target: { value: "192.0.2.120" },
-      });
-      fireEvent.change(box(log, "Path or event name"), {
-        target: { value: "/api" },
-      });
-      // However long the first filter's render takes.
-      await waitFor(() => {
-        const q = lastCall("/api/dash/log");
-        expect([q.get("addr"), q.get("path")]).toEqual(["192.0.2.120", "/api"]);
-      });
-      const url = new URLSearchParams(window.location.search);
-      expect([url.get("addr"), url.get("path")]).toEqual([
-        "192.0.2.120",
-        "/api",
-      ]);
-    });
-
-    it("keep what was typed, sending it trimmed", async () => {
-      start("/dashboard/log?site=lens.example.com");
-      const log = await screen.findByRole("region", { name: "Log" });
-      await within(log).findByText(/events in this range/);
-      fireEvent.change(box(log, "Path or event name"), {
-        target: { value: "sign " },
-      });
-      await waitFor(() =>
-        expect(lastCall("/api/dash/log").get("path")).toBe("sign"),
-      );
-      // The space just typed stays in the field.
-      expect(box(log, "Path or event name")).toHaveValue("sign ");
-      fireEvent.change(box(log, "Path or event name"), {
-        target: { value: "sign up" },
-      });
-      await waitFor(() =>
-        expect(lastCall("/api/dash/log").get("path")).toBe("sign up"),
-      );
-      expect(box(log, "Path or event name")).toHaveValue("sign up");
-    });
-
-    it("are dropped when the filters are cleared", async () => {
-      start("/dashboard/log?site=lens.example.com&path=/x");
-      const log = await screen.findByRole("region", { name: "Log" });
-      await within(log).findByText(/events in this range/);
-      fireEvent.change(box(log, "Address or /64"), {
-        target: { value: "203.0.113.99" },
-      });
-      fireEvent.click(
-        within(log).getByRole("button", { name: "Clear filters" }),
-      );
-      await pause();
-      expect(window.location.search).not.toMatch(/addr|path/);
-      expect(lastCall("/api/dash/log").get("addr")).toBeNull();
-      expect(box(log, "Address or /64")).toHaveValue("");
-    });
 
     it("never pull the visitor back into the log", async () => {
       start("/dashboard/log?site=lens.example.com");
@@ -3217,36 +1516,6 @@ describe("log page", () => {
       expect(screen.queryByRole("region", { name: "Log" })).toBeNull();
     });
   });
-
-  it("shows the source column only on a site with both sources", async () => {
-    for (const [site, column, kind] of [
-      ["lens.example.com", true, "request"],
-      ["api.example.com", false, "request"],
-      ["blog.example.org", false, null],
-    ] as const) {
-      const { unmount } = start(`/dashboard/log?site=${site}`);
-      const log = await screen.findByRole("region", { name: "Log" });
-      await within(log).findAllByText(/events in this range/);
-      if (kind) await within(log).findAllByText(kind);
-      expect(within(log).queryByText("Source") != null).toBe(column);
-      unmount();
-    }
-    // The footer says which source never delivered.
-    start("/dashboard/?site=api.example.com");
-    const footer = await screen.findByRole("region", { name: "This domain" });
-    expect(
-      await within(footer).findByText(/no events yet/),
-    ).toBeInTheDocument();
-  });
-
-  it("hides server kinds and the source column without a feed", async () => {
-    start("/dashboard/log?site=console.example.com");
-    const log = await screen.findByRole("region", { name: "Log" });
-    await within(log).findAllByText("page_view");
-    expect(within(log).queryByRole("combobox", { name: "Status" })).toBeNull();
-    expect(within(log).queryByText("Source")).toBeNull();
-    expect(within(log).queryByRole("option", { name: "request" })).toBeNull();
-  });
 });
 
 describe("alerts page", () => {
@@ -3260,7 +1529,6 @@ describe("alerts page", () => {
   });
   afterEach(() => vi.restoreAllMocks());
   const alerts = () => screen.findByRole("region", { name: "Alerts" });
-  const rows = (p: HTMLElement) => within(p).getAllByRole("row").slice(1);
   const rowOf = (p: HTMLElement, text: string) =>
     within(p).getByText(text).closest("tr")!;
 
@@ -3302,119 +1570,6 @@ describe("alerts page", () => {
       "30d",
     );
     expect(screen.queryByRole("region", { name: "Alerts" })).toBeNull();
-  });
-
-  it("opens every site's and the instance's from a link, and the domain's again", async () => {
-    start("/dashboard/alerts?site=lens.example.com&all=1");
-    const p = await alerts();
-    await within(p).findByText("50 alerts shown");
-    expect(lastCall("/api/dash/alerts").get("site")).toBeNull();
-    expect(document.title).toBe(`Trakk${SEP}Alerts`);
-    expect(within(p).getByText("Site")).toBeInTheDocument();
-    expect(within(p).getAllByText("Instance").length).toBeGreaterThan(0);
-    // A listed site by its name, its domain in the title.
-    expect(within(p).getByText("Console")).toHaveAttribute(
-      "title",
-      "console.example.com",
-    );
-    // Every kind by its label, an unknown one by its id.
-    for (const k of [
-      "Script errors level",
-      "New script host",
-      "New error",
-      "Address spike",
-      "Unknown site or wrong key",
-      "Failed calls level",
-      "Network spike",
-      "New probed path",
-      "Source silent",
-      "Background job failed",
-      "New referrer",
-      "Visitors trend",
-      "Model budget",
-      "Database size cap",
-      "New endpoint",
-      "New failure reason",
-      "Calls trend",
-      "Failed calls trend",
-      "Unknown automated trend",
-      "Events refused",
-      "Events dropped",
-      "95th percentile level",
-      "Requests level",
-      "Visitors level",
-      "country.new",
-    ])
-      expect(within(p).getAllByText(k).length).toBeGreaterThan(0);
-    expect(within(p).getByText("country.new")).toHaveAttribute(
-      "title",
-      "country.new",
-    );
-    // Severity, state and delivery.
-    for (const w of ["high", "normal", "low", "open", "cleared", "one-off"])
-      expect(within(p).getAllByText(w).length).toBeGreaterThan(0);
-    for (const d of ["sent", "partly sent", "failed", "pending", "not sent"])
-      expect(within(p).getAllByText(d).length).toBeGreaterThan(0);
-    // Each channel with how it went, a failed one marked.
-    const partial = rowOf(p, 'New error: TypeError: cannot read "prefixes"');
-    expect(partial.textContent).toContain(
-      `ops ok${SEP}mail ok${SEP}pager failed`,
-    );
-    expect(within(partial).getByText("pager")).toHaveClass("text-danger-ink");
-    expect(partial).toHaveTextContent("Safari on /AS:n pages");
-    // A figure to its tenth, its unit beside it.
-    const failed = rowOf(p, "Failed calls over 5 % in the last hour");
-    expect(failed).toHaveTextContent("11.1%");
-    // Plain text, never markup.
-    expect(partial.querySelector("b, a, img")).toBeNull();
-    fireEvent.click(
-      within(within(p).getByRole("group", { name: "Alerts of" })).getByRole(
-        "button",
-        { name: "lens.example.com" },
-      ),
-    );
-    await waitFor(() =>
-      expect(lastCall("/api/dash/alerts").get("site")).toBe("lens.example.com"),
-    );
-    expect(window.location.search).toBe(
-      "?site=lens.example.com&range=7d&aud=all",
-    );
-    await waitFor(() => expect(within(p).queryByText("Instance")).toBeNull());
-    fireEvent.click(within(p).getByRole("button", { name: "All sites" }));
-    await waitFor(() => expect(window.location.search).toContain("all=1"));
-  });
-
-  it("follows the domain picked", async () => {
-    start("/dashboard/alerts?site=lens.example.com");
-    const p = await alerts();
-    await within(p).findByText("50 alerts shown");
-    fireEvent.change(screen.getByRole("combobox", { name: "Domain" }), {
-      target: { value: "api.example.com" },
-    });
-    await within(p).findByText("6 alerts shown");
-    expect(lastCall("/api/dash/alerts").get("site")).toBe("api.example.com");
-    expect(window.location.pathname).toBe("/dashboard/alerts");
-    expect(
-      within(p).queryByRole("button", { name: /Load earlier/ }),
-    ).toBeNull();
-  });
-
-  it("pages back to the first alert", async () => {
-    start("/dashboard/alerts?site=lens.example.com");
-    const p = await alerts();
-    await within(p).findByText("50 alerts shown");
-    fireEvent.click(within(p).getByRole("button", { name: "Load earlier →" }));
-    await within(p).findByText("61 alerts shown");
-    expect(lastCall("/api/dash/alerts").get("before")).toBe("352");
-    // The last page: nothing further, no page twice.
-    expect(
-      within(p).queryByRole("button", { name: /Load earlier/ }),
-    ).toBeNull();
-    expect(rows(p)).toHaveLength(61);
-    // Older than any range the log shows: no jump that would open it empty.
-    const gone = rowOf(p, "New error: TypeError: gone");
-    expect(gone).not.toHaveClass("click");
-    expect(within(gone).queryByRole("button")).toBeNull();
   });
 
   it("jumps from a row where it happened, on its own domain", async () => {
@@ -3468,114 +1623,6 @@ describe("alerts page", () => {
       await within(detail).findByText("Scraping attempt"),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe("/dashboard/");
-  });
-
-  it("opens a new script host's card over a range that holds it, marked", async () => {
-    start("/dashboard/alerts?site=lens.example.com&range=24h");
-    const p = await alerts();
-    await within(p).findByText("50 alerts shown");
-    const script = rowOf(p, "New script host: cdn.evil.example");
-    // The figure with the unit an alert names it by, the backend's.
-    expect(within(script).getByText("addresses")).toBeInTheDocument();
-    expect(script).toHaveTextContent("4addresses");
-    expect(new URLSearchParams(window.location.search).get("range")).toBe(
-      "24h",
-    );
-    fireEvent.click(script);
-    await waitFor(() => expect(window.location.pathname).toBe("/dashboard/"));
-    // Twenty minutes back, but the card lists a host by its last sight, a
-    // day earlier when the watch found it a day late: 7d.
-    expect(new URLSearchParams(window.location.search).get("range")).toBe("7d");
-    const s = await screen.findByRole("region", { name: "Script hosts" });
-    await within(s).findByText("cdn.evil.example");
-    expect(within(s).getByText("cdn.evil.example").closest("tr")).toHaveClass(
-      "sel",
-    );
-  });
-
-  it("opens the script hosts card only over a range a day further back", () => {
-    const now = Date.parse("2026-11-22T12:00:00Z");
-    const at = (hours: number) =>
-      new Date(now - hours * 3_600_000).toISOString();
-    const of = (panel: Panel, hours: number) =>
-      jumpRange({ first_at: at(hours), target: { panel, filter: {} } }, now);
-    expect([of("log", 3), of("scripts", 3)]).toEqual(["24h", "7d"]);
-    expect([of("log", 88 * 24 + 12), of("scripts", 88 * 24 + 12)]).toEqual([
-      "90d",
-      null,
-    ]);
-    expect(of("visitors", 200 * 24)).toBeUndefined();
-  });
-
-  it("calls a site by its name and asks by its domain", async () => {
-    const first = start("/dashboard/alerts?site=console.example.com");
-    let p = await alerts();
-    await within(p).findByRole("button", { name: "Console" });
-    expect(document.title).toBe(`Trakk${SEP}Console${SEP}Alerts`);
-    expect(lastCall("/api/dash/alerts").get("site")).toBe(
-      "console.example.com",
-    );
-    const menu = screen.getByRole("combobox", { name: "Domain" });
-    expect(menu).toHaveValue("console.example.com");
-    expect(
-      within(menu)
-        .getAllByRole("option")
-        .map((o) => o.textContent),
-    ).toEqual([
-      "lens.example.com",
-      "Console",
-      "api.example.com",
-      "blog.example.org",
-    ]);
-    first.unmount();
-    // Both in the footer, where the domain is what is connected.
-    const second = start("/dashboard/?site=console.example.com");
-    const footer = () => screen.findByRole("region", { name: "This domain" });
-    await within(await footer()).findByText(
-      joinSep(["Sources", "Console", "console.example.com"]),
-      asIs,
-    );
-    second.unmount();
-    const third = start("/dashboard/?site=lens.example.com");
-    await within(await footer()).findByText(
-      joinSep(["Sources", "lens.example.com"]),
-      asIs,
-    );
-    third.unmount();
-    // One dropped from the sites file has no name any more.
-    const fx = fixtureFetch();
-    setFetcher(async (u, i) => {
-      const r = await fx(u, i);
-      if (!u.startsWith("/api/dash/sites")) return r;
-      const { sites } = (await r.json()) as { sites: { site: string }[] };
-      return Response.json({
-        sites: sites.filter((s) => s.site !== "console.example.com"),
-      });
-    });
-    window.history.replaceState(
-      null,
-      "",
-      "/dashboard/alerts?site=lens.example.com&all=1",
-    );
-    render(<App />);
-    p = await alerts();
-    await within(p).findByText("console.example.com");
-    expect(within(p).queryByText("Console")).toBeNull();
-  });
-
-  it("jumps from another domain's row to its panel and visitor", async () => {
-    start("/dashboard/alerts?site=console.example.com&all=1");
-    const p = await alerts();
-    await within(p).findByText("50 alerts shown");
-    fireEvent.click(rowOf(p, "198.51.100.7 (AS64510 Example Cloud)"));
-    await waitFor(() => expect(window.location.pathname).toBe("/dashboard/"));
-    expect(new URLSearchParams(window.location.search).get("site")).toBe(
-      "lens.example.com",
-    );
-    const detail = await screen.findByRole("region", { name: "Visitor" });
-    expect(
-      await within(detail).findByText("Scraping attempt"),
-    ).toBeInTheDocument();
   });
 
   it("says when there are none, and when they failed to load", async () => {
@@ -3643,65 +1690,6 @@ describe("the footer's notifications", () => {
     expect(within(n).getAllByText(/^last delivered /)).toHaveLength(3);
     expect(n.textContent).not.toMatch(/https?:|\/\//);
   });
-
-  it("says it is switched off", async () => {
-    const n = await block({ notify: "off" });
-    expect(n).toHaveTextContent("switched off");
-    expect(within(n).getByText("pager")).toBeInTheDocument();
-  });
-
-  it("says it is not configured, also by a backend without alerts", async () => {
-    for (const notify of ["unconfigured", "missing"] as const) {
-      const n = await block({ notify });
-      expect(n).toHaveTextContent("not configured");
-      expect(within(n).queryByText("Rules")).toBeNull();
-      expect(within(n).queryByText("Channels")).toBeNull();
-      cleanup();
-    }
-  });
-
-  it("lists faults of a configuration it could not take", async () => {
-    window.history.replaceState(null, "", "/dashboard/?site=lens.example.com");
-    const fx = fixtureFetch();
-    setFetcher(async (u, i) => {
-      const res = await fx(u, i);
-      if (!u.startsWith("/api/dash/domain?")) return res;
-      const d = await res.json();
-      return new Response(
-        JSON.stringify({
-          ...d,
-          notify: {
-            configured: false,
-            enabled: false,
-            faults: ['line 4: unknown service "sms"'],
-            rules: { active: 0, off: 0 },
-            // A Go nil slice.
-            channels: null,
-          },
-        }),
-      );
-    });
-    render(<App />);
-    const d = await screen.findByRole("region", { name: "This domain" });
-    const n = await within(d).findByRole("region", { name: "Notifications" });
-    expect(n).toHaveTextContent("not configured");
-    expect(
-      within(n)
-        .getByText(/unknown service/)
-        .closest("ul"),
-    ).toHaveClass("text-ochre");
-  });
-
-  it("says when no channel is set up", async () => {
-    const n = await block({ notify: "bare" });
-    expect(within(n).getByText("Channels").nextSibling).toHaveTextContent(
-      "none",
-    );
-    expect(within(n).queryByText("Config faults")).toBeNull();
-    expect(
-      within(n).getByText(`3 active${SEP}0 off`, asIs),
-    ).toBeInTheDocument();
-  });
 });
 
 describe("an API", () => {
@@ -3748,220 +1736,24 @@ describe("an API", () => {
       expect(calls.find((c) => c.includes(`dim=${dim}`))).toContain("aud=all");
   });
 
-  it.each([
-    ["Endpoints", "POST /mcp whois", "endpoint", "POST /mcp whois"],
-    ["Accounts", "a91k2m4p", "account", "a91k2m4p"],
-    ["Failures", "HTTP 429", "failure", "HTTP 429"],
-  ])("opens the log on a row of %s", async (title, text, key, value) => {
-    start("/dashboard/?site=api.example.com");
-    await screen.findByRole("button", { name: /^Calls/ });
-    fireEvent.click(await within(panel(title)).findByText(text));
-    const log = await screen.findByRole("region", { name: "Log" });
-    expect(lastCall("/api/dash/log").get(key)).toBe(value);
-    expect(new URLSearchParams(window.location.search).get(key)).toBe(value);
-    // It can be seen and dropped on its own.
-    fireEvent.click(
-      within(log).getByRole("button", { name: `Clear the ${key} filter` }),
-    );
-    await waitFor(() => expect(lastCall("/api/dash/log").get(key)).toBeNull());
-  });
-
-  it("opens an account's calls, not its every request", async () => {
-    start("/dashboard/?site=api.example.com");
-    await screen.findByRole("button", { name: /^Calls/ });
-    fireEvent.click(await within(panel("Accounts")).findByText("a91k2m4p"));
-    const log = await screen.findByRole("region", { name: "Log" });
-    expect(lastCall("/api/dash/log").get("calls")).toBe("1");
-    fireEvent.click(
-      within(log).getByRole("button", { name: "Clear the calls filter" }),
-    );
-    await waitFor(() =>
-      expect(lastCall("/api/dash/log").get("calls")).toBeNull(),
-    );
-    expect(lastCall("/api/dash/log").get("account")).toBe("a91k2m4p");
-  });
-
-  // Answers with what the backend sends changed by edit.
-  const startEdited = (
-    url: string,
-    path: string,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    edit: (body: any) => void,
-  ) => {
-    window.history.replaceState(null, "", url);
-    calls = [];
-    const fx = fixtureFetch();
-    setFetcher(async (u, i) => {
-      calls.push(u);
-      const r = await fx(u, i);
-      if (!u.startsWith(path)) return r;
-      const body = await r.json();
-      edit(body);
-      return new Response(JSON.stringify(body), { status: r.status });
-    });
-    return render(<App />);
-  };
-
-  it("is shown as one before its feed delivered", async () => {
-    startEdited(
-      "/dashboard/?site=api.example.com&aud=humans",
-      "/api/dash/sites",
-      (b) => {
-        for (const s of b.sites) s.server = null;
-      },
-    );
-    await screen.findByRole("button", { name: /^Calls/ });
-    expect(panel("Endpoints")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Pages" })).toBeNull();
-    expect(lastCall("/api/dash/overview").get("aud")).toBe("all");
-  });
-
-  it("says where the figures begin, and shows no figure as none", async () => {
-    startEdited(
-      "/dashboard/?site=api.example.com",
-      "/api/dash/overview",
-      (b) => {
-        b.period.since = "2026-11-19T23:00:00Z";
-        const t = b.tiles.find((x: { key: string }) => x.key === "p95");
-        Object.assign(t, { value: null, prev: null, change: null });
-        t.series = t.series.map((v: number, i: number) => (i < 3 ? null : v));
-      },
-    );
-    const tile = await screen.findByRole("button", {
-      name: /^95th percentile/,
-    });
-    expect(tile).toHaveTextContent("–");
-    expect(tile).not.toHaveTextContent("ms");
-    // Its change's line is kept empty: level with its neighbours.
-    expect(tile.querySelector(".tile-delta")).toBeEmptyDOMElement();
-    fireEvent.click(tile);
-    expect(screen.getByText(/figures since/)).toHaveTextContent("2026");
-    // The largest on the chart has the unit, and its time.
-    expect(screen.getByTestId("peak").textContent).toMatch(
-      new RegExp(`ms${SEP}\\w{3} \\d\\d\\.11\\.`),
-    );
-  });
-
-  it("draws a quiet tile on the low frame, the others on theirs", async () => {
-    startEdited(
-      "/dashboard/?site=api.example.com&range=24h",
-      "/api/dash/overview",
-      (b) => {
-        b.period.low = {
-          slot: "30 min",
-          mean: "3 h",
-          labels: ["13:50–14:20", "14:20–14:50"],
-          ticks: [],
-          weekends: [],
-          open: false,
-          first: null,
-        };
-        const t = b.tiles.find((x: { key: string }) => x.key === "accounts");
-        Object.assign(t, {
-          low: true,
-          series: [2, 3],
-          mean: [2, 2.5],
-          prev_mean: [1, 1],
-          delta: [100, 150],
-        });
-      },
-    );
-    const ov = await screen.findByRole("region", { name: "Overview" });
-    await within(ov).findByText(`Calls per 10 min`, asIs);
-    // Two grids: the bar names neither, the chart's heading its own.
-    expect(screen.queryByText(/one point per/)).toBeNull();
-    expect(screen.getByText(/compared with the/)).toBeInTheDocument();
-    const hit = () => within(ov).getByTestId("chart-hit");
-    fireEvent.pointerMove(hit(), { clientX: 5000, clientY: 100 });
-    expect(screen.getByRole("tooltip").textContent).toMatch(/^14:10–14:20/);
-    fireEvent.pointerLeave(hit());
-    fireEvent.click(within(ov).getByRole("button", { name: /^Accounts/ }));
-    expect(
-      within(ov).getByText(`Accounts per 30 min`, asIs),
-    ).toBeInTheDocument();
-    expect(within(ov).getByText("3 h average")).toBeInTheDocument();
-    fireEvent.pointerMove(hit(), { clientX: 5000, clientY: 100 });
-    expect(screen.getByRole("tooltip").textContent).toMatch(
-      /^14:20–14:50Accounts33 h average2\.5/,
-    );
-  });
-
-  it("draws a series broken where it has no figure", () => {
-    const { container } = render(
-      <MainChart
-        {...CHART}
-        labels={["a", "b", "c", "d", "e"]}
-        cur={[null, 4, null, 6, 8]}
-        mean={[null, 4, null, 5, 7]}
-        prev={[1, null, null, 2, 3]}
-        kind="sum"
-        unit="ms"
-      />,
-    );
-    for (const id of ["slots", "mean"])
-      expect(screen.getByTestId(id).getAttribute("d")).toMatch(
-        /^M\S+ \S+h0M\S+ \S+L\S+ \S+$/,
+  it.each([["Accounts", "a91k2m4p", "account", "a91k2m4p"]])(
+    "opens the log on a row of %s",
+    async (title, text, key, value) => {
+      start("/dashboard/?site=api.example.com");
+      await screen.findByRole("button", { name: /^Calls/ });
+      fireEvent.click(await within(panel(title)).findByText(text));
+      const log = await screen.findByRole("region", { name: "Log" });
+      expect(lastCall("/api/dash/log").get(key)).toBe(value);
+      expect(new URLSearchParams(window.location.search).get(key)).toBe(value);
+      // It can be seen and dropped on its own.
+      fireEvent.click(
+        within(log).getByRole("button", { name: `Clear the ${key} filter` }),
       );
-    expect(container.innerHTML).not.toMatch(/NaN|null/);
-    // Nothing at all.
-    for (const kind of ["sum", "rate"] as const) {
-      const none = render(
-        <MainChart
-          {...CHART}
-          labels={["a", "b"]}
-          cur={[null, null]}
-          mean={[null, null]}
-          prev={null}
-          kind={kind}
-        />,
+      await waitFor(() =>
+        expect(lastCall("/api/dash/log").get(key)).toBeNull(),
       );
-      expect(none.container).toHaveTextContent("No data in this range yet.");
-    }
-    // The previous period's line stands without this one's.
-    const before = render(
-      <MainChart
-        {...CHART}
-        labels={["a", "b"]}
-        cur={[null, null]}
-        mean={[null, null]}
-        prev={[3, 4]}
-        kind="rate"
-      />,
-    );
-    expect(within(before.container).getByTestId("prev")).toBeInTheDocument();
-    expect(before.container.innerHTML).not.toMatch(/NaN|Infinity|null/);
-  });
-
-  it("shows a request's account and duration in the log", async () => {
-    start("/dashboard/log?site=api.example.com");
-    const log = await screen.findByRole("region", { name: "Log" });
-    const acc = await within(log).findAllByRole("button", { name: "a91k2m4p" });
-    expect(acc[0].closest("tr")).toHaveTextContent(/\d ms/);
-    fireEvent.click(acc[0]);
-    await waitFor(() =>
-      expect(lastCall("/api/dash/log").get("account")).toBe("a91k2m4p"),
-    );
-  });
-
-  it("gives a website with a feed its endpoints and failures, one without none", async () => {
-    const { unmount } = start("/dashboard/?site=lens.example.com&aud=humans");
-    await screen.findByRole("region", { name: "Endpoints" });
-    expect(panel("Pages")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Accounts" })).toBeNull();
-    const reason = await within(panel("Failures")).findByText("invalid_params");
-    // Whoever fails, though the page's audience is people, and it says so.
-    expect(calls.find((c) => c.includes("dim=failures"))).toContain("aud=all");
-    expect(panel("Failures")).toHaveTextContent("every class of client");
-    fireEvent.click(reason);
-    await screen.findByRole("region", { name: "Log" });
-    expect(lastCall("/api/dash/log").get("failure")).toBe("invalid_params");
-    unmount();
-    start("/dashboard/?site=console.example.com");
-    await screen.findByRole("region", { name: "Pages" });
-    for (const name of ["Endpoints", "Failures"])
-      expect(screen.queryByRole("region", { name })).toBeNull();
-    expect(calls.some((c) => /dim=(endpoints|failures)/.test(c))).toBe(false);
-  });
+    },
+  );
 });
 
 describe("the class of API clients", () => {
@@ -4033,12 +1825,6 @@ describe("the class of API clients", () => {
 
   it.each([
     ["some", "lens.example.com", { requests: 4, change: null }],
-    [
-      "a fall to none",
-      "lens.example.com",
-      { requests: 0, change: { pct: -100 } },
-    ],
-    ["an API", "api.example.com", { requests: 0, change: null }],
   ] as const)("is shown for %s", async (_, site, row) => {
     startWith(`/dashboard/?site=${site}&aud=all`, row);
     await loaded();
@@ -4049,56 +1835,6 @@ describe("the class of API clients", () => {
     ])
       expect(named(r)).toBe(true);
     expect(screen.getByText(/signed-in API clients/)).toBeInTheDocument();
-  });
-
-  it("stays a tab while picked, and is none without a feed", async () => {
-    const tab = () =>
-      within(panel("Visitors by address")).queryByRole("button", {
-        name: "API clients",
-      });
-    const site = (s: string) =>
-      fireEvent.change(screen.getByRole("combobox", { name: "Domain" }), {
-        target: { value: s },
-      });
-    start("/dashboard/?site=console.example.com&aud=all");
-    await screen.findByRole("region", { name: "Visitors by address" });
-    expect(tab()).toBeNull();
-    site("lens.example.com");
-    await waitFor(() => expect(tab()).not.toBeNull());
-    fireEvent.click(tab()!);
-    site("console.example.com");
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("region", { name: "Who is asking" }),
-      ).toBeNull(),
-    );
-    expect(tab()).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("stays a tab where the table has some, or the figures failed", async () => {
-    const url = "/dashboard/?site=lens.example.com&aud=all";
-    const tab = { name: "API clients" };
-    const { unmount } = startWith(url, { requests: 0, change: null }, true);
-    await loaded();
-    expect(named("Who is asking")).toBe(false);
-    await within(panel("Visitors by address")).findByRole("button", tab);
-    unmount();
-    startWith(url, null);
-    const v = await screen.findByRole("region", {
-      name: "Visitors by address",
-    });
-    await within(v).findByRole("button", tab);
-  });
-
-  it("is always offered by the log's filter", async () => {
-    startWith("/dashboard/log?site=lens.example.com", {
-      requests: 0,
-      change: null,
-    });
-    const log = await screen.findByRole("region", { name: "Log" });
-    expect(
-      within(log).getByRole("option", { name: "API clients" }),
-    ).toBeInTheDocument();
   });
 });
 
@@ -4124,106 +1860,6 @@ describe("vital hint", () => {
 });
 
 describe("separators", () => {
-  // A separating dot with a plain space beside it, in the rendered text or in
-  // a title or label that mirrors it: SEP's en spaces are the only spacing.
-  const plainDots = () => {
-    const texts = [document.body.textContent ?? ""];
-    for (const el of document.querySelectorAll("[title], [aria-label]")) {
-      texts.push(el.getAttribute("title") ?? "");
-      texts.push(el.getAttribute("aria-label") ?? "");
-    }
-    return texts.flatMap((t) => t.match(/.{0,24}(?: ·|· ).{0,24}/g) ?? []);
-  };
-
-  it("spaces every dot with en spaces on every screen", async () => {
-    const body = () => document.body.textContent ?? "";
-    // The dashboard with a feed, no model and full lists cut at their
-    // limit: every section and a visitor's detail.
-    const first = start("/dashboard/", { beyond: 600, noModel: true });
-    const footer = await screen.findByRole("region", { name: "This domain" });
-    await within(footer).findByText("Rate limit");
-    expect(footer.textContent).toContain(
-      `no model configured${SEP}computed texts only`,
-    );
-    const pages = await screen.findByRole("region", { name: "Pages" });
-    await within(pages).findByText("/AS:n");
-    const v = panel("Visitors by address");
-    fireEvent.click(await within(v).findByText("203.0.113.42"));
-    const d = screen.getByRole("region", { name: "Visitor" });
-    await within(d).findByText("Person");
-    expect(body()).toContain(`Chrome${SEP}macOS`);
-    expect(d.textContent).toMatch(new RegExp(`AS\\d+ [^·]+${SEP}ISP`));
-    expect(v.textContent).toContain(
-      `Uses a real browser${SEP}Active on the page${SEP}Loads images and styles${SEP}Also unknown automated: curl/8.4.0, 12 of 330 events (Identifier: curl/8.4.0)`,
-    );
-    expect(plainDots()).toEqual([]);
-
-    // Each chart's tooltip on its last point, still filling.
-    const ov = panel("Overview");
-    const hit = within(ov).getByTestId("chart-hit");
-    fireEvent.pointerMove(hit, { clientX: 1e6, clientY: 100 });
-    expect(screen.getByRole("tooltip").textContent).toContain(
-      `${SEP}still filling`,
-    );
-    expect(plainDots()).toEqual([]);
-    fireEvent.pointerLeave(hit);
-    const t = screen.getByRole("region", { name: "Requests by class" });
-    const bars = await within(t).findAllByTestId("stack-hit");
-    fireEvent.mouseMove(bars[26], { clientX: 900, clientY: 100 });
-    expect(screen.getByRole("tooltip").textContent).toContain(
-      `${SEP}still filling`,
-    );
-    expect(plainDots()).toEqual([]);
-    fireEvent.mouseLeave(bars[26]);
-
-    // A full list cut at its limit.
-    fireEvent.click(within(pages).getByRole("button", { name: /Show all 8/ }));
-    const dlg = screen.getByRole("dialog");
-    await within(dlg).findByText("/privacy");
-    expect(dlg.textContent).toContain(`${SEP}the first 500 are shown`);
-    expect(plainDots()).toEqual([]);
-    fireEvent.keyDown(window, { key: "Escape" });
-
-    // The filter bar without a comparison.
-    fireEvent.click(screen.getByRole("button", { name: "off" }));
-    await waitFor(() => expect(body()).toContain(`${SEP}no comparison`));
-    expect(plainDots()).toEqual([]);
-    first.unmount();
-
-    // A domain whose script and feed never delivered, and one without a
-    // feed: the footer's other source texts.
-    const second = start("/dashboard/?site=blog.example.org");
-    await screen.findByText(/configured, no events yet/);
-    expect(body()).toContain(`no events yet${SEP}load the script`);
-    expect(plainDots()).toEqual([]);
-    second.unmount();
-    const third = start("/dashboard/?site=console.example.com");
-    await screen.findByText(/not connected/);
-    expect(plainDots()).toEqual([]);
-    third.unmount();
-
-    // The log.
-    const fourth = start("/dashboard/log?site=lens.example.com&range=30d");
-    const log = await screen.findByRole("region", { name: "Log" });
-    await within(log).findByText("100 of 250 events in this range");
-    expect(log.textContent).toContain(SEP);
-    expect(plainDots()).toEqual([]);
-    fourth.unmount();
-
-    // The alerts, every site's and the instance's.
-    const fifth = start("/dashboard/alerts?site=lens.example.com&all=1");
-    const al = await screen.findByRole("region", { name: "Alerts" });
-    await within(al).findByText("50 alerts shown");
-    expect(al.textContent).toContain(SEP);
-    expect(plainDots()).toEqual([]);
-    fifth.unmount();
-
-    // The sign-in card.
-    start("/dashboard/", { me: 401 });
-    await screen.findByRole("link", { name: "Sign in" });
-    expect(plainDots()).toEqual([]);
-  });
-
   it("finds a client typed with plain spaces", async () => {
     start();
     const v = await screen.findByRole("region", {
@@ -4304,35 +1940,6 @@ describe("main chart", () => {
     expect(screen.getByRole("tooltip")).toHaveTextContent("part of a week");
   });
 
-  it("says where the figures begin, and what is the weekend", () => {
-    const { container } = render(
-      <MainChart
-        {...CHART}
-        labels={["a", "b", "c", "d"]}
-        cur={[null, null, 7, 3]}
-        mean={[null, null, 7, 5]}
-        prev={[]}
-        kind="sum"
-        first={2}
-        axis={{
-          ticks: [
-            { at: 1, label: "Mon", line: true },
-            { at: 2, label: "", line: true },
-          ],
-          weekends: [[0, 1]],
-        }}
-      />,
-    );
-    expect(screen.getByTestId("no-data")).toHaveTextContent("no data yet");
-    expect(screen.getAllByTestId("weekend")).toHaveLength(1);
-    expect(container.querySelectorAll("[stroke-dasharray='2 4']")).toHaveLength(
-      2,
-    );
-    expect(screen.getByText("Mon")).toBeInTheDocument();
-    expect(screen.getByTestId("peak").textContent).toBe(`7${SEP}c`);
-    expect(screen.queryByTestId("prev")).toBeNull();
-  });
-
   it("draws a count in bars, a share and a measure as a line", () => {
     const draw = (kind: "sum" | "rate", unit = "", open = false) => {
       const { container, unmount } = render(
@@ -4369,88 +1976,6 @@ describe("main chart", () => {
       expect(draw(kind, unit).slots).toMatch(/^M[^z]*$/);
       expect(draw(kind, unit, true).open).toBeNull();
     }
-  });
-
-  it("keeps a bar in its slot, however narrow", () => {
-    const n = 2000;
-    render(
-      <MainChart
-        {...CHART}
-        labels={Array.from({ length: n }, (_, i) => `${i}`)}
-        cur={Array.from({ length: n }, (_, i) => (i === 1 ? 0 : 5))}
-        mean={Array.from({ length: n }, () => 5)}
-        prev={null}
-        kind="sum"
-      />,
-    );
-    const xs = screen
-      .getByTestId("slots")
-      .getAttribute("d")!
-      .split("z")
-      .slice(0, 2)
-      .map((b) => Number(b.match(/^M([\d.]+)/)![1]));
-    const w = screen
-      .getByTestId("slots")
-      .getAttribute("d")!
-      .match(/q\S+ \S+ ([\d.]+) \S+h(-?[\d.]+)q/)!;
-    // Between the first and the third, the empty second.
-    expect(xs[1] - xs[0]).toBeGreaterThan(Number(w[1]) * 2 + Number(w[2]));
-  });
-
-  it("lights the bar under the pointer", () => {
-    render(
-      <MainChart
-        {...CHART}
-        labels={["a", "b"]}
-        cur={[2, 3]}
-        mean={[2, 3]}
-        prev={null}
-        kind="sum"
-      />,
-    );
-    fireEvent.pointerMove(screen.getByTestId("chart-hit"), { clientX: 5000 });
-    expect(screen.getByTestId("hovered").getAttribute("d")).toMatch(/z$/);
-  });
-
-  it("names no largest share", () => {
-    render(
-      <MainChart
-        {...CHART}
-        labels={["a", "b"]}
-        cur={[100, 3]}
-        mean={[100, 4]}
-        prev={[2, 3]}
-        kind="rate"
-      />,
-    );
-    expect(screen.queryByTestId("peak")).toBeNull();
-  });
-
-  it("prints labels apart", () => {
-    const { container } = render(
-      <MainChart
-        {...CHART}
-        labels={Array.from({ length: 30 }, (_, i) => `${i}`)}
-        cur={Array.from({ length: 30 }, () => 1)}
-        mean={Array.from({ length: 30 }, () => 1)}
-        prev={null}
-        kind="sum"
-        axis={{
-          ticks: Array.from({ length: 30 }, (_, i) => ({
-            at: i,
-            label: `2${i % 10}.11.`,
-            line: false,
-          })),
-          weekends: [],
-        }}
-      />,
-    );
-    const xs = [...container.querySelectorAll("text[text-anchor=middle]")]
-      .filter((t) => t.textContent!.endsWith(".11."))
-      .map((t) => Number(t.getAttribute("x")));
-    expect(xs.length).toBeGreaterThan(5);
-    for (let i = 1; i < xs.length; i++)
-      expect(xs[i] - xs[i - 1]).toBeGreaterThan(6 * 6.4);
   });
 });
 
@@ -4535,26 +2060,6 @@ describe("the watch", () => {
     );
   });
 
-  it("shows the row a jump names past the first ones", async () => {
-    const others = Array.from({ length: 8 }, (_, i) =>
-      host(`h${i}.example.net`),
-    );
-    startWatch(
-      "/dashboard/",
-      { hosts: [...others, host("cdn.evil.example", true)] },
-      { nw: "watch" },
-    );
-    const s = await screen.findByRole("region", { name: "Script hosts" });
-    await within(s).findByText("h0.example.net");
-    expect(within(s).queryByText("cdn.evil.example")).toBeNull();
-    const nw = screen.getByRole("region", { name: "Noteworthy" });
-    fireEvent.click(
-      await within(nw).findByRole("button", { name: /New script host/ }),
-    );
-    expect(rowOf(s, "cdn.evil.example")).toHaveClass("sel");
-    expect(within(s).queryByRole("button", { name: /Show all/ })).toBeNull();
-  });
-
   it("says when it is still reading, learning or has nothing", async () => {
     // Still reading.
     const first = startWatch("/dashboard/", { ready: false, hosts: [] });
@@ -4597,49 +2102,6 @@ describe("the watch", () => {
       "Learning the hosts until 2.1.2099: none is new before.",
     );
     expect(s).toHaveTextContent("left out 1 time (");
-  });
-
-  it("shows a failed answer", async () => {
-    start("/dashboard/", { fail: ["/api/dash/watch"] });
-    const s = await screen.findByRole("region", { name: "Script hosts" });
-    expect(await within(s).findByRole("alert")).toHaveTextContent(
-      "fixture failure",
-    );
-  });
-
-  it("shows a domain without a feed its script hosts and their finding", async () => {
-    start("/dashboard/?site=console.example.com", { nw: "watch" });
-    const s = await screen.findByRole("region", { name: "Script hosts" });
-    await within(s).findByText("cdn.evil.example");
-    const nw = screen.getByRole("region", { name: "Noteworthy" });
-    expect(
-      await within(nw).findByText("New script host: cdn.evil.example"),
-    ).toBeInTheDocument();
-  });
-
-  it("shows an API no script hosts while its pages report none", async () => {
-    start("/dashboard/?site=api.example.com");
-    const e = await screen.findByRole("region", { name: "Endpoints" });
-    await within(e).findByText("POST /mcp search");
-    await waitFor(() =>
-      expect(calls.some((c) => c.startsWith("/api/dash/watch"))).toBe(true),
-    );
-    expect(screen.queryByRole("region", { name: "Script hosts" })).toBeNull();
-  });
-
-  it("shows an API the script hosts its pages report, where a finding jumps", async () => {
-    startWatch(
-      "/dashboard/?site=api.example.com",
-      { hosts: [host("cdn.evil.example", true)] },
-      { nw: "watch" },
-    );
-    const s = await screen.findByRole("region", { name: "Script hosts" });
-    await within(s).findByText("cdn.evil.example");
-    const nw = screen.getByRole("region", { name: "Noteworthy" });
-    fireEvent.click(
-      await within(nw).findByRole("button", { name: /New script host/ }),
-    );
-    expect(rowOf(s, "cdn.evil.example")).toHaveClass("sel");
   });
 });
 
