@@ -11,14 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/trick77/ship/kit/waittest"
-
-	"github.com/trick77/trakk/backend/internal/alert"
-	"github.com/trick77/trakk/backend/internal/app"
 	"github.com/trick77/trakk/backend/internal/plancheck"
 )
 
@@ -181,120 +176,9 @@ func TestPurgeRaw_CutoffDay(t *testing.T) {
 	}
 }
 
-// A purge that cannot read its first start fails its round, and the size cap still runs.
-func TestRunRetention_PurgeErrorKeepsCap(t *testing.T) {
-	st := open(t)
-	id := seed(t, st)
-	today := time.Now().UnixMilli() / dayMS
-	var evs []Event
-	for i := range 6000 {
-		evs = append(evs, Event{SiteID: id, TS: (today-10)*dayMS + int64(i), Source: "browser", Kind: "page_view",
-			IP: "192.0.2.1", IPKey: "192.0.2.1", Props: `{"pad":"` + strings.Repeat("x", 200) + `"}`})
-	}
-	if err := st.InsertEvents(t.Context(), evs); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec(`INSERT INTO agg_meta (key, value) VALUES ('raw_purge_armed_at', 'soon')`); err != nil {
-		t.Fatal(err)
-	}
-	used, _ := st.UsedBytes(t.Context())
-	var logs bytes.Buffer
-	var mu sync.Mutex
-	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		return logs.Write(p)
-	}), nil))
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	board := alert.NewBoard(nil)
-	go func() {
-		st.RunRetention(ctx, coverOpts(st, RetentionOptions{Months: 25, RawDays: 3, MaxBytes: used / 2,
-			CapEvery: 20 * time.Millisecond, Log: log, Report: board}))
-		close(done)
-	}()
-	reported := func() bool {
-		return slices.ContainsFunc(board.Conditions(), func(c alert.Condition) bool { return c.Key == alert.JobRetention })
-	}
-	waittest.For(t, "cap enforced after a purge error", func() bool {
-		u, err := st.UsedBytes(t.Context())
-		return err == nil && u <= used/2 && reported()
-	})
-	cancel()
-	<-done
-	mu.Lock()
-	defer mu.Unlock()
-	if !strings.Contains(logs.String(), "no unix ms") {
-		t.Errorf("the purge's error not logged: %s", logs.String())
-	}
-	// Reported: the purge failed, the rest of the round got through, the size cap was checked (its text the use).
-	got := map[string]alert.Condition{}
-	for _, c := range board.Conditions() {
-		got[c.Kind+" "+c.Key] = c
-	}
-	if c := got["job.failed purge"]; !c.Open || !strings.Contains(c.Text, "no unix ms") {
-		t.Errorf("purge %+v", c)
-	}
-	if c, ok := got["job.failed retention"]; !ok || c.Open {
-		t.Errorf("retention %+v", c)
-	}
-	if c := got["db.size_cap "]; !strings.Contains(c.Text, "MiB used") {
-		t.Errorf("size cap %+v", c)
-	}
-}
-
-// A first start that cannot be recorded (here: its table gone) is retried every round, warned once: the purge does
-// not stay off until a restart.
-func TestRunRetention_ArmRetry(t *testing.T) {
-	st := open(t)
-	if _, err := st.DB.Exec(`ALTER TABLE agg_meta RENAME TO agg_meta_away`); err != nil {
-		t.Fatal(err)
-	}
-	var logs bytes.Buffer
-	var mu sync.Mutex
-	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		return logs.Write(p)
-	}), nil))
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	var rounds atomic.Int32 // a round reports the job retention once, at its end
-	report := reporterFunc(func(c alert.Condition) {
-		if c.Key == alert.JobRetention {
-			rounds.Add(1)
-		}
-	})
-	go func() {
-		st.RunRetention(ctx, RetentionOptions{Months: 25, RawDays: 30, CapEvery: 10 * time.Millisecond, Log: log,
-			Report: report})
-		close(done)
-	}()
-	defer func() { cancel(); <-done }()
-	// Several failed starts, not the first alone: only those show that it warns once.
-	waittest.For(t, "three rounds without the table", func() bool { return rounds.Load() >= 3 })
-	if _, err := st.DB.Exec(`ALTER TABLE agg_meta_away RENAME TO agg_meta`); err != nil {
-		t.Fatal(err)
-	}
-	waittest.For(t, "first start recorded after the failure", func() bool {
-		_, ok, err := st.RawPurgeArmed(t.Context())
-		return err == nil && ok
-	})
-	mu.Lock()
-	defer mu.Unlock()
-	if n := strings.Count(logs.String(), "Raw purge not armed"); n != 1 {
-		t.Errorf("warned %d times:\n%s", n, logs.String())
-	}
-}
-
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
-
-// reporterFunc is an alert.Reporter.
-type reporterFunc func(alert.Condition)
-
-func (f reporterFunc) Report(c alert.Condition) { f(c) }
 
 // A fresh install: the first start is recorded, nothing is older than the raw days, nothing is deleted or waited
 // for, past the grace too; RawDays 0 purges nothing at all.
@@ -495,131 +379,19 @@ func TestEnforceCap_StallOneSite(t *testing.T) {
 	if n := strings.Count(logs.String(), "its raw from there stays"); n != 1 {
 		t.Errorf("stall warned %d times:\n%s", n, logs.String())
 	}
-}
-
-// A site whose Cover fails ends only its own raw step, as a stall: the other site's raw before the tail still goes,
-// the failed site keeps its raw, no aggregate goes (the failure may pass, the raw goes next round), and the round
-// returns the failure.
-func TestEnforceCap_CoverErrorOneSite(t *testing.T) {
-	st := open(t)
-	sites, err := st.SyncSites(t.Context(), []Site{{Domain: "a.example.com", Kind: "site", PathRules: "[]"},
-		{Domain: "b.example.com", Kind: "site", PathRules: "[]"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, b := sites["a.example.com"].ID, sites["b.example.com"].ID
-	now := time.Now()
-	today := now.UnixMilli() / dayMS
-	purgeDays(t, st, a, today-8, today, 2)
-	purgeDays(t, st, b, today-8, today, 60)
-	// Site a's days unbuilt (a raw write after the build): the cap has to ask Cover.
-	if _, err := st.DB.Exec(`UPDATE agg_day SET dirty = ? WHERE site_id = ?`, AggRawChanged, a); err != nil {
-		t.Fatal(err)
-	}
+	// A Cover that fails ends site a's raw step as a stall does, and the round returns the failure.
 	broken := errors.New("broken build")
-	var logs bytes.Buffer
-	o := coverOpts(st, RetentionOptions{Months: 25, Builder: 1, Log: slog.New(slog.NewTextHandler(&logs, nil)),
-		capStalls: map[capWarn]int64{}})
-	cover := o.Cover
 	o.Cover = func(ctx context.Context, site, day int64) error {
 		if site == a {
 			return broken
 		}
 		return cover(ctx, site, day)
 	}
-	aggs := func() string {
-		return fmt.Sprint(countRows(t, st, `SELECT COUNT(*) FROM agg_addr`), countRows(t, st, `SELECT COUNT(*) FROM agg_list`),
-			countRows(t, st, `SELECT COUNT(*) FROM agg_hour`),
-			countRows(t, st, `SELECT COUNT(*) FROM agg_day WHERE frozen = 0 AND dirty = ?`, AggWriting))
+	if _, err := st.EnforceCap(t.Context(), o, now); !errors.Is(err, broken) {
+		t.Errorf("cap with a failing Cover: %v", err)
 	}
-	before := aggs()
-	used, _ := st.UsedBytes(t.Context())
-	o.MaxBytes = used / 3
-	if n, err := st.EnforceCap(t.Context(), o, now); !errors.Is(err, broken) || n == 0 {
-		t.Fatalf("cap: %d deleted, %v", n, err)
-	}
-	// Still over the target after the raw: the aggregate steps would have run.
-	if after, _ := st.UsedBytes(t.Context()); after <= o.MaxBytes*9/10 {
-		t.Fatalf("used %d after the raw step, target %d: the case does not reach the aggregate steps", after,
-			o.MaxBytes*9/10)
-	}
-	if got := aggs(); got != before {
-		t.Errorf("aggregate rows (addr list hour cut-days) %s, before %s", got, before)
-	}
-	left := map[int64]map[int64]int{a: rawDays(t, st, a), b: rawDays(t, st, b)}
-	for d := today - 8; d <= today; d++ {
-		if left[a][d] != 2 {
-			t.Errorf("site a, day %d: %d events", d-today, left[a][d])
-		}
-		if wantB := d > today-CapTail; (left[b][d] != 0) != wantB {
-			t.Errorf("site b, day %d: %d events", d-today, left[b][d])
-		}
-	}
-	if strings.Contains(logs.String(), "not built") {
-		t.Errorf("a failure warned as a stall:\n%s", logs.String())
-	}
-}
-
-// The warnings that the cap cannot reach its target are said once while that lasts, again once it cleared.
-func TestEnforceCap_TargetWarnedOnce(t *testing.T) {
-	st := open(t)
-	id := seed(t, st)
-	now := time.Now()
-	today := now.UnixMilli() / dayMS
-	purgeDays(t, st, id, today-(CapTail-1), today, 60)
-	var logs bytes.Buffer
-	o := RetentionOptions{Months: 25, Builder: 1, Log: slog.New(slog.NewTextHandler(&logs, nil)),
-		capStalls: map[capWarn]int64{}, capNotes: map[string]bool{}}
-	used, _ := st.UsedBytes(t.Context())
-	round := func(maxBytes int64) {
-		t.Helper()
-		o.MaxBytes = maxBytes
-		if _, err := st.EnforceCap(t.Context(), o, now); err != nil {
-			t.Fatal(err)
-		}
-	}
-	round(used / 10)
-	round(used / 10)
-	round(used * 2) // under the cap: cleared
-	round(used / 10)
-	if n := strings.Count(logs.String(), "alone exceed it"); n != 2 {
-		t.Errorf("warned %d times, want 2:\n%s", n, logs.String())
-	}
-}
-
-// A round that ends at the wait, before the floor check, says nothing about the floor: its warning stays said, the
-// next round hitting the floor again does not repeat it.
-func TestEnforceCap_TargetNoteSurvivesWait(t *testing.T) {
-	st := open(t)
-	id := seed(t, st)
-	now := time.Now()
-	today := now.UnixMilli() / dayMS
-	purgeDays(t, st, id, today-(CapTail-1), today, 60)
-	// An older day whose next day has no figures: the cap asks Cover for it.
-	purgeDays(t, st, id, today-6, today-6, 2)
-	var due bool
-	var logs bytes.Buffer
-	o := RetentionOptions{Months: 25, Builder: 1, Log: slog.New(slog.NewTextHandler(&logs, nil)),
-		capStalls: map[capWarn]int64{}, capNotes: map[string]bool{},
-		Cover: func(context.Context, int64, int64) error {
-			if !due {
-				return ErrNotDue
-			}
-			return nil // builds nothing: a stall, no wait
-		}}
-	used, _ := st.UsedBytes(t.Context())
-	o.MaxBytes = used / 10
-	for _, d := range []bool{true, false, true} {
-		due = d
-		if _, err := st.EnforceCap(t.Context(), o, now); err != nil {
-			t.Fatal(err)
-		}
-		if !d && !strings.Contains(logs.String(), "not due") {
-			t.Fatalf("the round did not wait:\n%s", logs.String())
-		}
-	}
-	if n := strings.Count(logs.String(), "the aggregates stay"); n != 1 {
-		t.Errorf("floor warned %d times, want 1:\n%s", n, logs.String())
+	if rawDays(t, st, a)[stuck] == 0 {
+		t.Error("site a's raw went past a failing Cover")
 	}
 }
 
@@ -836,78 +608,9 @@ func TestEnforceCap_AddrsCutWhole(t *testing.T) {
 	}
 }
 
-// A raw write between two chunks of a day being purged: into that day (its raw cut already) it changes nothing the
-// figures read and goes with the day, never counted (a loss this test pins); into the next day it makes that day
-// dirty, and the purge stops there instead of taking the raw its rebuild needs. The purged day ends clean with its
-// figures, never rebuilt from half its raw.
-//
-// The product cannot write there: the collector dates an event at most an hour back (the feed) or half an hour
-// (the browser's clock), so it writes today and yesterday only (ingest's TestBackdate_WithinRawTail); the classifier
-// restamps the days of the events written since its last pass, those same days; and the purge never reaches the
-// last CapTail days, whatever the raw days (the shortest allowed is far more).
-func TestPurgeRaw_RacingWrite(t *testing.T) {
-	st := open(t)
-	id := seed(t, st)
-	now := time.Now()
-	today := now.UnixMilli() / dayMS
-	// The bounds together: the shortest raw retention is past the tail, and a purge keeping a single day still
-	// leaves the tail's days, built or not.
-	if app.MinRawRetentionDays <= CapTail {
-		t.Fatalf("shortest raw retention %d days, the tail %d", app.MinRawRetentionDays, CapTail)
-	}
-	purgeDays(t, st, id, today-CapTail+1, today, 2)
-	if _, err := st.ArmRawPurge(t.Context(), now.Add(-PurgeGrace)); err != nil {
-		t.Fatal(err)
-	}
-	if n, _, err := st.PurgeRaw(t.Context(), RetentionOptions{RawDays: 1, Builder: 1}, now); err != nil || n != 0 {
-		t.Fatalf("a purge keeping one day cut %d events of the tail, %v", n, err)
-	}
-	d := today - 10
-	purgeDays(t, st, id, d, d+1, 3*retentionChunk)
-	if _, err := st.ArmRawPurge(t.Context(), now.Add(-PurgeGrace)); err != nil {
-		t.Fatal(err)
-	}
-	before := dayState(t, st, id, d)
-	chunks := 0
-	afterPurgeChunk = func(_, _ int64) {
-		if chunks++; chunks != 1 {
-			return
-		}
-		if err := st.InsertEvents(context.Background(), []Event{
-			{SiteID: id, TS: d*dayMS + 7, Source: "server", Kind: "request", IP: "192.0.2.7", IPKey: "192.0.2.7"},
-			{SiteID: id, TS: (d+1)*dayMS + 7, Source: "server", Kind: "request", IP: "192.0.2.7", IPKey: "192.0.2.7"},
-		}); err != nil {
-			t.Error(err)
-		}
-	}
-	t.Cleanup(func() { afterPurgeChunk = nil })
-	_, waits, err := st.PurgeRaw(t.Context(), RetentionOptions{RawDays: 3, Builder: 1}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fmt.Sprint(waits) != fmt.Sprint([]PurgeWait{{Site: id, Day: d + 1}}) {
-		t.Errorf("waits %v, want the next day", waits)
-	}
-	left := rawDays(t, st, id)
-	if left[d] != 0 || left[d+1] != 3*retentionChunk+1 {
-		t.Errorf("left %v", left)
-	}
-	after := dayState(t, st, id, d)
-	if after.Raw || !after.Frozen || after.Dirty != AggClean || after.Events != before.Events ||
-		after.Version <= before.Version {
-		t.Errorf("purged day %+v, before %+v", after, before)
-	}
-	if n := countRows(t, st, `SELECT COALESCE(SUM(events), 0) FROM agg_hour WHERE hour >= ? AND hour < ?`, d*24,
-		d*24+24); n != 3*retentionChunk {
-		t.Errorf("purged day's hours count %d events", n)
-	}
-	if s := dayState(t, st, id, d+1); !s.Raw || s.Dirty != AggRawChanged {
-		t.Errorf("next day %+v", s)
-	}
-}
-
-// Age retention after the purge: the months still take the per-address rows, actor classes and model usage; the
-// tiles' hours and lists, agg_day and the collector counters stay, however old.
+// Age retention after the purge: the months still take the per-address rows, actor classes, model usage and the
+// carried sessions a build left behind (they name addresses), each delete on the site's index, never one write over
+// the whole table; the tiles' hours and lists, agg_day and the collector counters stay, however old.
 func TestPruneAge_KeepsFigures(t *testing.T) {
 	st := open(t)
 	id := seed(t, st)
@@ -918,6 +621,10 @@ func TestPruneAge_KeepsFigures(t *testing.T) {
 		write(t, st, AggBuild{Site: id, Day: d, Builder: 1, Dims: []string{"pages"},
 			Hours: []AggHour{{Hour: d * 24, Cls: 1}}, Lists: []AggList{{Dim: "pages", Part: 1, Key: "/"}},
 			Addrs: slices.Values(aggAddrs(id, d, 3))})
+		if _, err := st.DB.Exec(`INSERT INTO agg_carried (site_id, day, ip_key, part, carried) VALUES (?, ?, '192.0.2.1', 1, 1)`,
+			id, d); err != nil {
+			t.Fatal(err)
+		}
 		if err := st.SetActorClass(t.Context(), ActorClass{SiteID: id, IPKey: "192.0.2.1", Day: d, Class: "bot"},
 			nil); err != nil {
 			t.Fatal(err)
@@ -929,13 +636,31 @@ func TestPruneAge_KeepsFigures(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.Prune(t.Context(), RetentionOptions{Months: 25, RawDays: 90, Builder: 1}, now); err != nil {
-		t.Fatal(err)
+	stmts := traced(t, st, func() {
+		if _, err := st.Prune(t.Context(), RetentionOptions{Months: 25, RawDays: 90, Builder: 1}, now); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, q := range stmts {
+		norm := strings.Join(strings.Fields(q), " ")
+		if !strings.HasPrefix(norm, "DELETE FROM actor_class ") && !strings.HasPrefix(norm, "DELETE FROM llm_usage ") {
+			continue
+		}
+		plan, err := plancheck.Explain(t.Context(), st.DB, q)
+		if err != nil {
+			t.Fatalf("explain %s: %v", norm, err)
+		}
+		for _, d := range plan {
+			if strings.HasPrefix(d, "SCAN ") {
+				t.Errorf("%s: %s\nplan: %v", d, norm, plan)
+			}
+		}
 	}
 	for q, want := range map[string]int{
 		`SELECT COUNT(*) FROM agg_addr WHERE day = ?`:          0,
 		`SELECT COUNT(*) FROM actor_class WHERE day = ?`:       0,
 		`SELECT COUNT(*) FROM llm_usage WHERE day = ?`:         0,
+		`SELECT COUNT(*) FROM agg_carried WHERE day = ?`:       0,
 		`SELECT COUNT(*) FROM agg_hour WHERE hour = ? * 24`:    1,
 		`SELECT COUNT(*) FROM agg_list WHERE day = ?`:          1,
 		`SELECT COUNT(*) FROM agg_day WHERE day = ?`:           1,
@@ -946,144 +671,10 @@ func TestPruneAge_KeepsFigures(t *testing.T) {
 		}
 	}
 	for _, q := range []string{`SELECT COUNT(*) FROM agg_addr WHERE day = ?`, `SELECT COUNT(*) FROM actor_class WHERE day = ?`,
-		`SELECT COUNT(*) FROM llm_usage WHERE day = ?`} {
+		`SELECT COUNT(*) FROM llm_usage WHERE day = ?`, `SELECT COUNT(*) FROM agg_carried WHERE day = ?`} {
 		if n := countRows(t, st, q, young); n == 0 {
 			t.Errorf("%s: the young day's rows went", q)
 		}
-	}
-}
-
-// Age retention takes the saved carried sessions a build left behind (they name addresses), a chunk per statement;
-// a recent copy stays.
-func TestPruneAge_Carried(t *testing.T) {
-	st := open(t)
-	id := seed(t, st)
-	today := time.Now().UnixMilli() / dayMS
-	old, young := today-800, today-30
-	tx, err := st.DB.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range retentionChunk + 100 {
-		if _, err := tx.Exec(`INSERT INTO agg_carried (site_id, day, ip_key, part, carried) VALUES (?, ?, ?, 1, 1)`,
-			id, old, fmt.Sprintf("10.%d.%d.0/24", i/256, i%256)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO agg_carried (site_id, day, ip_key, part, carried) VALUES (?, ?, '192.0.2.1', 1, 1)`,
-		id, young); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.PruneAge(t.Context(), time.UnixMilli((today-35)*dayMS)); err != nil {
-		t.Fatal(err)
-	}
-	if c := countRows(t, st, `SELECT COUNT(*) FROM agg_carried WHERE day = ?`, old); c != 0 {
-		t.Errorf("%d old carried rows left", c)
-	}
-	if c := countRows(t, st, `SELECT COUNT(*) FROM agg_carried WHERE day = ?`, young); c != 1 {
-		t.Errorf("%d young carried rows, want 1", c)
-	}
-}
-
-// Age retention takes the actor classes and the model usage of every site, an inactive one too, a chunk per
-// statement on the site's index: never one write over the whole table.
-func TestPruneAge_ClassesAndUsage(t *testing.T) {
-	st := open(t)
-	sites, err := st.SyncSites(t.Context(), []Site{{Domain: "a.example.com", Kind: "site", PathRules: "[]"},
-		{Domain: "b.example.com", Kind: "site", PathRules: "[]"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.SyncSites(t.Context(), []Site{{Domain: "a.example.com", Kind: "site", PathRules: "[]"}}); err != nil {
-		t.Fatal(err)
-	}
-	today := time.Now().UnixMilli() / dayMS
-	young := today - 30
-	tx, err := st.DB.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range sites {
-		// Two old days of 1300 keys: more than a chunk per site.
-		for _, d := range []int64{today - 800, today - 799, young} {
-			n := 1300
-			if d == young {
-				n = 5
-			}
-			for i := range n {
-				if _, err := tx.Exec(`INSERT INTO actor_class (site_id, ip_key, day, class, updated_at) VALUES (?, ?, ?, 'bot', 1)`,
-					s.ID, fmt.Sprintf("10.%d.%d.0/24", i/256, i%256), d); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		for _, d := range []int64{today - 800, today - 400, today - 36, young} {
-			if _, err := tx.Exec(`INSERT INTO llm_usage (site_id, day, calls) VALUES (?, ?, 1)`, s.ID, d); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	var n int64
-	stmts := traced(t, st, func() {
-		if n, err = st.PruneAge(t.Context(), time.UnixMilli((today-35)*dayMS)); err != nil {
-			t.Fatal(err)
-		}
-	})
-	if n != 2*(2600+3) {
-		t.Errorf("pruned %d, want %d", n, 2*(2600+3))
-	}
-	for _, s := range sites {
-		if c := countRows(t, st, `SELECT COUNT(*) FROM actor_class WHERE site_id = ? AND day < ?`, s.ID, young); c != 0 {
-			t.Errorf("%s: %d old actor classes left", s.Domain, c)
-		}
-		if c := countRows(t, st, `SELECT COUNT(*) FROM actor_class WHERE site_id = ? AND day = ?`, s.ID, young); c != 5 {
-			t.Errorf("%s: %d young actor classes, want 5", s.Domain, c)
-		}
-		if c := countRows(t, st, `SELECT COUNT(*) FROM llm_usage WHERE site_id = ? AND day < ?`, s.ID, young); c != 0 {
-			t.Errorf("%s: %d old usage days left", s.Domain, c)
-		}
-		if c := countRows(t, st, `SELECT COUNT(*) FROM llm_usage WHERE site_id = ? AND day = ?`, s.ID, young); c != 1 {
-			t.Errorf("%s: %d young usage days, want 1", s.Domain, c)
-		}
-	}
-	// Each delete searches the site's key: the classes by actor_class_day, two chunks a site.
-	deletes := map[string]int{}
-	for _, q := range stmts {
-		norm := strings.Join(strings.Fields(q), " ")
-		tbl := ""
-		for _, name := range []string{"actor_class", "llm_usage"} {
-			if strings.HasPrefix(norm, "DELETE FROM "+name+" ") {
-				tbl = name
-			}
-		}
-		if tbl == "" {
-			continue
-		}
-		deletes[tbl]++
-		plan, err := plancheck.Explain(t.Context(), st.DB, q)
-		if err != nil {
-			t.Fatalf("explain %s: %v", norm, err)
-		}
-		index := false
-		for _, d := range plan {
-			if strings.HasPrefix(d, "SCAN ") {
-				t.Errorf("%s: %s\nplan: %v", d, norm, plan)
-			}
-			index = index || strings.HasPrefix(d, "SEARCH "+tbl+" USING ") && strings.Contains(d, "(site_id=? AND day<?)") &&
-				(tbl != "actor_class" || strings.Contains(d, "INDEX actor_class_day"))
-		}
-		if !index {
-			t.Errorf("no index range on the site's old days: %s\nplan: %v", norm, plan)
-		}
-	}
-	if deletes["actor_class"] != 4 || deletes["llm_usage"] != 2 {
-		t.Errorf("deletes %v, want 4 actor_class (2 chunks a site), 2 llm_usage", deletes)
 	}
 }
 

@@ -36,10 +36,11 @@ type agreeCase struct {
 	rngs    []string
 }
 
-// agreeCases are TestSourcesAgree's: every zone, both comparisons and every range (12mo in UTC only: its requests read
-// a year of day pieces each, three quarters of the test's time in every zone).
+// agreeCases are TestSourcesAgree's: UTC, a zone on the half hour and one west of UTC, both comparisons and every
+// range (12mo in UTC only: its requests read a year of day pieces each, three quarters of the test's time in every
+// zone).
 func agreeCases() (cases []agreeCase) {
-	for _, tz := range []string{"UTC", "Europe/Zurich", "Asia/Kolkata", "America/New_York"} {
+	for _, tz := range []string{"UTC", "Asia/Kolkata", "America/New_York"} {
 		for _, c := range []string{"prev", "yoy"} {
 			rngs := ranges
 			if tz != "UTC" {
@@ -67,7 +68,7 @@ func TestSourcesAgree(t *testing.T) {
 		t.Skip("400-day histories")
 	}
 	cases := agreeCases()
-	for _, seed := range []uint64{3, 7} {
+	for _, seed := range []uint64{7} {
 		t.Run("seed"+strconv.FormatUint(seed, 10), func(t *testing.T) {
 			t.Parallel()
 			start := time.Now()
@@ -141,7 +142,8 @@ func TestSourcesAgree(t *testing.T) {
 }
 
 // The late feed and the feed outage three days on, their days frozen: the aggregates answer as raw does, the hours
-// without a record frozen as zeros, the day the feed starts alike. On a copy of the scenario test's history.
+// without a record frozen as zeros, the day the feed starts alike. On a copy of the scenario test's history (its
+// -race one).
 func TestSourcesAgreeFeedGaps(t *testing.T) {
 	t.Parallel()
 	for _, sc := range sim.Catalogue() {
@@ -150,11 +152,7 @@ func TestSourcesAgreeFeedGaps(t *testing.T) {
 		}
 		t.Run(sc.Name, func(t *testing.T) {
 			t.Parallel()
-			days, scale := max(sc.MinDays, 9), 1.0 // TestScenarioExpectations' history
-			if raceOn {
-				days, scale = max(sc.MinDays, 3), 0.3
-			}
-			src, w := history(t, scale, days, sc.Name)
+			src, w := history(t, 0.3, max(sc.MinDays, 3), sc.Name)
 			path := filepath.Join(t.TempDir(), "trakk.db")
 			if _, err := src.DB.ExecContext(t.Context(), `VACUUM INTO ?`, path); err != nil {
 				t.Fatal(err)

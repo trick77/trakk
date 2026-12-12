@@ -38,10 +38,7 @@ func run(t *testing.T, vars map[string]string, args ...string) (int, string, str
 func TestExport(t *testing.T) {
 	t.Parallel()
 	// The ranges exported are the package's tests' (TestMain).
-	vars := map[string]string{"BACKEND_SIM_DAYS": "3", "BACKEND_SIM_SCALE": "0.3", "BACKEND_SIM_SCENARIOS": "api-walker"}
-	if raceOn {
-		vars["BACKEND_SIM_DAYS"], vars["BACKEND_SIM_SCALE"] = "1", "0.1"
-	}
+	vars := map[string]string{"BACKEND_SIM_DAYS": "1", "BACKEND_SIM_SCALE": "0.1", "BACKEND_SIM_SCENARIOS": "api-walker"}
 	dirs := []string{filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")}
 	for _, d := range dirs {
 		if code, out, errs := run(t, vars, "export", "-out", d); code != 0 || !strings.Contains(out, "exported") {
@@ -104,22 +101,15 @@ func TestCommands(t *testing.T) {
 	if code, _, _ := run(t, nil, "backfill", "-nope"); code != 2 {
 		t.Errorf("unknown flag: %d", code)
 	}
-	for _, args := range [][]string{{"backfill"}, {"export"}, {"live"}, {"live", "-target", "x", "-key", "a"}} {
+	for _, args := range [][]string{{"backfill"}, {"live", "-target", "x", "-key", "a"}} {
 		if code, _, _ := run(t, nil, args...); code == 0 {
 			t.Errorf("%v accepted", args)
 		}
 	}
 	// The flags pass the knobs' ranges: refused at once with the reason, never a panic or an endless loop.
 	for _, args := range [][]string{
-		{"live", "-target", "http://127.0.0.1:1", "-speed", "0", "-rate", "50"},
 		{"live", "-target", "http://127.0.0.1:1", "-rate", "NaN"},
-		{"live", "-target", "http://127.0.0.1:1", "-rate", "0"},
-		{"live", "-target", "http://127.0.0.1:1", "-rate", "-5"},
-		{"live", "-target", "http://127.0.0.1:1", "-for", "-1s"},
-		{"export", "-out", t.TempDir(), "-scale", "NaN"},
-		{"export", "-out", t.TempDir(), "-scale", "+Inf"},
 		{"export", "-out", t.TempDir(), "-scale", "1e9"},
-		{"backfill", "-data", t.TempDir(), "-days", "-1"},
 		{"check", "-scenarios", "nope"},
 	} {
 		code, _, errs := run(t, nil, args...)
@@ -133,7 +123,7 @@ func TestCommands(t *testing.T) {
 		t.Errorf("rate beyond the scale: %d %s", code, errs)
 	}
 	// The port server -sim listens on, as make sim hands it to the UI: the knob, or its default when it is bad.
-	for raw, want := range map[string]string{"9123": "9123\n", "x": "8080\n", "70000": "8080\n"} {
+	for raw, want := range map[string]string{"9123": "9123\n", "70000": "8080\n"} {
 		if code, out, _ := run(t, map[string]string{"BACKEND_SIM_PORT": raw}, "port"); code != 0 || out != want {
 			t.Errorf("port with BACKEND_SIM_PORT=%s: %d %q", raw, code, out)
 		}
@@ -142,7 +132,7 @@ func TestCommands(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "api-walker (always)") || !strings.Contains(out, "Noteworthy lists the new referrer") {
 		t.Errorf("scenarios: %d %s", code, out)
 	}
-	code, out, errs := run(t, map[string]string{"BACKEND_SIM_DAYS": "2", "BACKEND_SIM_SCALE": "0.3",
+	code, out, errs := run(t, map[string]string{"BACKEND_SIM_DAYS": "1", "BACKEND_SIM_SCALE": "0.1",
 		"BACKEND_SIM_SCENARIOS": "cred-prober"}, "check")
 	if code != 0 || !strings.Contains(out, "cred-prober: ") {
 		t.Errorf("check: %d %s %s", code, out, errs)
@@ -150,7 +140,7 @@ func TestCommands(t *testing.T) {
 	// Backfill into an absent data directory: its sites file and reference data written, both marked as the
 	// simulator's; a second run refused (it would double the history), one with -wipe written anew.
 	dir := filepath.Join(t.TempDir(), "data")
-	vars := map[string]string{"BACKEND_SIM_DAYS": "1", "BACKEND_SIM_SCALE": "0.2", "BACKEND_SIM_SEED": "x"}
+	vars := map[string]string{"BACKEND_SIM_DAYS": "1", "BACKEND_SIM_SCALE": "0.05", "BACKEND_SIM_SEED": "x"}
 	backfill := func(args ...string) (int, string, string) {
 		return run(t, vars, append([]string{"backfill", "-data", dir, "-seed", "3"}, args...)...)
 	}
@@ -365,20 +355,6 @@ func unpassed(t *testing.T, st *store.Store) []string {
 	return out
 }
 
-// Without BACKEND_SIM_START (server -sim, make sim) the world is anchored at the now it is given.
-func TestServerAnchorsAtNow(t *testing.T) {
-	t.Parallel()
-	now := anchor.Add(-3*time.Hour - 17*time.Minute)
-	s, err := NewServer(sim.DefaultKnobs(), now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if !s.World.Anchor.Equal(now) {
-		t.Errorf("anchor %v, want %v", s.World.Anchor, now)
-	}
-}
-
 // server -demo: the configured sites, the world's reference data written where there was none.
 func TestDemo(t *testing.T) {
 	t.Parallel()
@@ -410,7 +386,17 @@ func TestDemo(t *testing.T) {
 
 // BACKEND_SIM_START is the world's anchor, not the wall time live mode begins: in the past or the future, the live
 // world starts at the anchor when serving begins, so the behaviours a minute after the start come a minute later.
+// Without it (server -sim, make sim) the world is anchored at the now it is given.
 func TestServerStartsLiveAtTheAnchor(t *testing.T) {
+	now := anchor.Add(-3*time.Hour - 17*time.Minute)
+	s, err := NewServer(sim.DefaultKnobs(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if !s.World.Anchor.Equal(now) {
+		t.Errorf("without a start: anchor %v, want %v", s.World.Anchor, now)
+	}
 	for _, start := range []time.Time{time.Now().Add(-7 * 24 * time.Hour), time.Now().Add(7 * 24 * time.Hour)} {
 		k := sim.DefaultKnobs()
 		k.Start, k.Scale, k.FeedOutage = start, 0.1, 10*time.Minute

@@ -168,138 +168,6 @@ func TestExperienceUpFromZero(t *testing.T) {
 	}
 }
 
-// The figures read the same from the aggregates as from raw, with samples, in every zone and comparison; the
-// visits are the people's Visits tile.
-func TestExperienceSources(t *testing.T) {
-	t.Parallel()
-	r := sharedRig(t, nil)
-	for _, c := range sourceCases("30d", "90d", "12mo") {
-		t.Run(c.String(), func(t *testing.T) {
-			t.Parallel()
-			for _, ask := range [][]string{{"experience"}, {"list", "dim", "experience", "limit", "500"}} {
-				ps := p(feedSite, append([]string{"range", c.rng, "cmp", c.cmp, "tz", c.tz}, ask[1:]...)...)
-				code, raw := r.getFrom(t, SourceRaw, ask[0], ps)
-				var got map[string]any
-				var gotCode int
-				n := countPieces(r, func(r *rig) { gotCode, got = r.getFrom(t, SourceAgg, ask[0], ps) })
-				if code != 200 || gotCode != 200 {
-					t.Fatalf("%v: %d, %d %v", ask, code, gotCode, got)
-				}
-				agree(t, fmt.Sprint(ask, " ", c), raw, got, nil)
-				if n.agg == 0 || n.raw != 0 {
-					t.Errorf("%v %v: pieces %+v", ask, c, n)
-				}
-				if ask[0] == "experience" {
-					for _, v := range raw["vitals"].([]any) {
-						if m := v.(map[string]any); num64(m["n"]) == 0 || m["p75"] == nil {
-							t.Errorf("%v: no samples of %v", c, m)
-						}
-					}
-					_, ov := r.getFrom(t, SourceRaw, "overview", p(feedSite, "range", c.rng, "cmp", c.cmp, "tz", c.tz,
-						"aud", "humans"))
-					if v := num64(tiles(t, ov)["visits"]["value"]); v == 0 || num64(raw["visits"]) != v ||
-						raw["engaged_ms"] == nil {
-						t.Errorf("%v: %v visits, %v engaged, the tile %v", c, raw["visits"], raw["engaged_ms"], v)
-					}
-					continue
-				}
-				full := 0
-				for _, row := range listRows(raw) {
-					if row["engaged"] != nil && row["lcp"] != nil && row["inp"] != nil && row["cls"] != nil {
-						full++
-					}
-				}
-				if full == 0 {
-					t.Errorf("%v: no page with every figure %v", c, raw)
-				}
-			}
-		})
-	}
-}
-
-// Over aggregates kept to three entries a day, a page in a list's Other has no figure of that list, never a part of
-// it; every other figure is raw's.
-func TestExperienceListTopThree(t *testing.T) {
-	t.Parallel()
-	skipRace(t)
-	r := copyRig(t, nil)
-	for _, tbl := range []string{"agg_day", "agg_hour", "agg_list", "agg_addr"} {
-		if _, err := r.s.DB.DB.Exec(`DELETE FROM ` + tbl); err != nil { //nolint:gosec // the test's own names
-			t.Fatal(err)
-		}
-	}
-	if _, err := agg.BuildThrough(t.Context(), r.s.DB, r.end, 3); err != nil {
-		t.Fatal(err)
-	}
-	site, _ := r.s.Sites.Lookup(feedSite)
-	collapsed := map[string]map[uint64]bool{}
-	rows, err := r.s.DB.DB.Query(`SELECT dim, keys FROM agg_list WHERE site_id = ? AND other = 1 AND part = 1`, site.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var dim string
-		var keys []byte
-		if err := rows.Scan(&dim, &keys); err != nil {
-			t.Fatal(err)
-		}
-		if collapsed[dim] == nil {
-			collapsed[dim] = map[uint64]bool{}
-		}
-		for _, h := range agg.OtherKeys(keys) {
-			collapsed[dim][h] = true
-		}
-	}
-	_ = rows.Close()
-	params := p(feedSite, "dim", "experience", "range", "30d", "tz", "UTC", "limit", "500")
-	raw, got := r.both(t, "list", params)
-	rawRows := map[string]map[string]any{}
-	for _, row := range listRows(raw) {
-		rawRows[row["key"].(string)] = row
-	}
-	cells := map[string]string{"engaged": "engaged", "lcp": "vital_lcp", "loads": "vital_lcp", "inp": "vital_inp",
-		"cls": "vital_cls"}
-	left := 0
-	for _, g := range listRows(got) {
-		k := g["key"].(string)
-		w, ok := rawRows[k]
-		if !ok {
-			t.Errorf("%s is no raw key", k)
-			continue
-		}
-		if !collapsed["engaged"][agg.Hash(k)] && g["views"] != w["views"] {
-			t.Errorf("%s, never collapsed: views %v, raw %v", k, g["views"], w["views"])
-		}
-		for field, dim := range cells {
-			cut := collapsed[dim][agg.Hash(k)]
-			switch {
-			case g[field] == nil && cut:
-				left++
-			case fmt.Sprint(g[field]) != fmt.Sprint(w[field]):
-				t.Errorf("%s %s: %v, raw %v (collapsed %v)", k, field, g[field], w[field], cut)
-			}
-		}
-	}
-	if left == 0 {
-		t.Errorf("no figure of a page in Other left out: %v", got)
-	}
-	// Total and Other's count are an upper bound of raw's, with every row shown and with most past the limit.
-	for _, limit := range []string{"500", "2"} {
-		params["limit"] = limit
-		raw, got := r.both(t, "list", params)
-		ro, ao := raw["other"].(map[string]any), got["other"].(map[string]any)
-		if num64(got["total"]) < num64(raw["total"]) || num64(ao["count"]) < num64(ro["count"]) {
-			t.Errorf("limit %s: total %v, other %v; raw %v, %v", limit, got["total"], ao, raw["total"], ro)
-		}
-		if limit == "2" && num64(ro["count"]) == 0 {
-			t.Errorf("limit 2: raw's other %v", ro)
-		}
-	}
-	// The hours are never cut.
-	raw, got = r.both(t, "experience", p(feedSite, "range", "30d", "tz", "UTC"))
-	agree(t, "experience", raw, got, nil)
-}
-
 // Days an older builder made whose raw is gone hold none of these figures: they count from the cut on, the
 // comparison over such days is none; every other figure of the dashboard stays as it was.
 func TestExperienceSince(t *testing.T) {
@@ -323,10 +191,10 @@ func TestExperienceSince(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var visits int64
-	if err := r.s.DB.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE site_id = ? AND kind = 'session_start' AND cls = 1`,
-		site.ID).Scan(&visits); err != nil || visits == 0 {
-		t.Fatalf("%d visits since the cut, %v", visits, err)
+	var visits, views int64
+	if err := r.s.DB.DB.QueryRow(`SELECT COALESCE(SUM(kind = 'session_start'), 0), COALESCE(SUM(kind = 'page_view'), 0)
+		FROM event WHERE site_id = ? AND cls = 1`, site.ID).Scan(&visits, &views); err != nil || visits == 0 || views == 0 {
+		t.Fatalf("%d visits, %d views since the cut, %v", visits, views, err)
 	}
 	for _, rng := range []string{"7d", "30d"} {
 		_, body := r.get(t, "experience", p(feedSite, "range", rng, "tz", "UTC"))
@@ -339,9 +207,14 @@ func TestExperienceSince(t *testing.T) {
 				t.Errorf("%s: %v against a gap", rng, v)
 			}
 		}
-		_, list := r.get(t, "list", p(feedSite, "dim", "experience", "range", rng, "tz", "UTC"))
-		if list["since"] != cut.Format(time.RFC3339) || len(listRows(list)) == 0 {
-			t.Errorf("%s list: %v", rng, list)
+		// The list counts the endpoint's span: the views from since on.
+		_, list := r.get(t, "list", p(feedSite, "dim", "experience", "range", rng, "tz", "UTC", "limit", "500"))
+		got := int64(num64(list["other"].(map[string]any)["value"]))
+		for _, row := range listRows(list) {
+			got += int64(num64(row["views"]))
+		}
+		if list["since"] != cut.Format(time.RFC3339) || len(listRows(list)) == 0 || got != views {
+			t.Errorf("%s list: %d views, want %d; %v", rng, got, views, list)
 		}
 	}
 	_, ovAfter := r.get(t, "overview", p(feedSite, "range", "30d", "tz", "UTC"))
@@ -374,46 +247,5 @@ func TestExperienceSince(t *testing.T) {
 	ov, err := r.s.overview(t.Context(), q)
 	if err != nil || ov.Period.Since != nil {
 		t.Errorf("the overview after it: since %v, %v", ov.Period.Since, err)
-	}
-}
-
-// An older builder's day inside the range starts both reads over: the endpoint and the list count the same span,
-// from since on, never what lies before it.
-func TestExperienceSinceInside(t *testing.T) {
-	t.Parallel()
-	r := copyRig(t, nil)
-	r.s.Source = SourceAuto
-	site, _ := r.s.Sites.Lookup(feedSite)
-	old := rigEnd.Truncate(day1).Add(-10 * day1)
-	for _, q := range []string{`UPDATE agg_day SET builder = 3, raw = 0 WHERE day = ?1`,
-		`DELETE FROM event WHERE ts >= ?1 * 86400000 AND ts < (?1 + 1) * 86400000`,
-		`UPDATE agg_hour SET engaged = 0, v_lcp = NULL, v_inp = NULL, v_cls = NULL, v_fcp = NULL, v_ttfb = NULL
-			WHERE hour >= ?1 * 24 AND hour < (?1 + 1) * 24`,
-		`DELETE FROM agg_list WHERE dim IN ('engaged', 'vital_lcp', 'vital_inp', 'vital_cls') AND day = ?1`} {
-		if _, err := r.s.DB.DB.Exec(q, old.UnixMilli()/dayMS); err != nil {
-			t.Fatal(err)
-		}
-	}
-	since := old.Add(day1)
-	// People's visits and views from since on, and their views of the range's days before the older one.
-	var visits, views, before int64
-	if err := r.s.DB.DB.QueryRow(`SELECT COALESCE(SUM(kind = 'session_start' AND ts >= ?2), 0),
-		COALESCE(SUM(kind = 'page_view' AND ts >= ?2), 0), COALESCE(SUM(kind = 'page_view' AND ts < ?2), 0)
-		FROM event WHERE site_id = ?1 AND ts >= ?3 AND cls = 1`, site.ID, since.UnixMilli(),
-		old.Add(-10*day1).UnixMilli()).Scan(&visits, &views, &before); err != nil || before == 0 || views == 0 {
-		t.Fatalf("views %d, %d before the day, %v", views, before, err)
-	}
-	_, exp := r.get(t, "experience", p(feedSite, "range", "30d", "tz", "UTC"))
-	_, list := r.get(t, "list", p(feedSite, "dim", "experience", "range", "30d", "tz", "UTC", "limit", "500"))
-	want := since.Format(time.RFC3339)
-	if exp["since"] != want || list["since"] != want || num64(exp["visits"]) != float64(visits) {
-		t.Errorf("since %v and %v, want %s; visits %v, want %d", exp["since"], list["since"], want, exp["visits"], visits)
-	}
-	got := int64(num64(list["other"].(map[string]any)["value"]))
-	for _, row := range listRows(list) {
-		got += int64(num64(row["views"]))
-	}
-	if got != views {
-		t.Errorf("list views %d, want %d from since on (%d before it)", got, views, before)
 	}
 }

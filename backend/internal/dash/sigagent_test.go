@@ -233,6 +233,7 @@ func TestServicesSince(t *testing.T) {
 	t.Parallel()
 	r := servicesRig(t, nil)
 	r.s.Source = SourceAuto
+	prevSince(t, r)
 	others := []string{"probed", "refused", "networks"}
 	before := map[string]map[string]any{}
 	for _, dim := range others {
@@ -270,38 +271,27 @@ func TestServicesSince(t *testing.T) {
 	if s := ov2["period"].(map[string]any)["since"]; s != nil {
 		t.Errorf("overview since %v", s)
 	}
-}
-
-// A day an older builder made inside the range starts the figures over: what lies before it is in no row, as since
-// says.
-func TestServicesSinceDrops(t *testing.T) {
-	t.Parallel()
-	r := servicesRig(t, nil)
-	r.s.Source = SourceAuto
-	old := rigEnd.Truncate(day1).Add(-3 * day1)
+	// A day an older builder made inside the range starts the figures over: what lies before it is in no row.
 	for _, q := range []string{`UPDATE agg_day SET builder = 3, raw = 0 WHERE day = ?1`,
 		`DELETE FROM event WHERE ts >= ?1 * 86400000 AND ts < (?1 + 1) * 86400000`,
 		`DELETE FROM agg_list WHERE dim = 'services' AND day = ?1`} {
-		if _, err := r.s.DB.DB.Exec(q, old.UnixMilli()/dayMS); err != nil {
+		if _, err := r.s.DB.DB.Exec(q, cut.UnixMilli()/dayMS); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, body := r.get(t, "list", p(feedSite, "dim", "services", "range", "30d", "tz", "UTC", "limit", "50"))
-	if want := old.Add(day1).Format(time.RFC3339); body["since"] != want {
+	_, body = r.get(t, "list", p(feedSite, "dim", "services", "range", "30d", "tz", "UTC", "limit", "50"))
+	if want := cut.Add(day1).Format(time.RFC3339); body["since"] != want {
 		t.Errorf("since %v, want %s", body["since"], want)
 	}
-	// The three days after it, never the two built before it.
 	if cb := rowsByKey(body)["ClaudeBot"]; num64(cb["value"]) != 15 || cb["change"] != nil {
-		t.Errorf("ClaudeBot %v", cb)
+		t.Errorf("ClaudeBot after the day %v", cb)
 	}
 }
 
-// A comparison over days an older builder made has no change, and the list says from when on the comparison has
-// figures.
-func TestServicesPrevSince(t *testing.T) {
-	t.Parallel()
-	r := servicesRig(t, nil)
-	r.s.Source = SourceAuto
+// prevSince: a comparison over days an older builder made has no change, and the list says from when on the
+// comparison has figures.
+func prevSince(t *testing.T, r *rig) {
+	t.Helper()
 	ask := p(feedSite, "dim", "services", "range", "7d", "tz", "UTC", "limit", "50")
 	_, before := r.get(t, "list", ask)
 	if cb := rowsByKey(before)["ClaudeBot"]; cb["change"] == nil || before["prev_since"] != nil {

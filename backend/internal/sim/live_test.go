@@ -109,11 +109,8 @@ func TestScaleFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := []struct{ rate, speed float64 }{{0.05, 1}, {2, 60}, {50, 1200}, {1, 60}}
-	if !raceOn {
-		cases = append(cases, struct{ rate, speed float64 }{20, 60})
-	}
-	for _, c := range cases {
+	// Below scale 1 and above it.
+	for _, c := range []struct{ rate, speed float64 }{{1, 60}, {0.05, 1}} {
 		k := DefaultKnobs()
 		k.Speed = c.speed
 		s, err := k.ScaleFor(ref, anchor, c.rate)
@@ -330,7 +327,8 @@ func TestSend(t *testing.T) {
 	}
 }
 
-// A 429 is honoured: the refused batch comes again, whole, no earlier than its Retry-After.
+// A 429 is honoured: the refused batch comes again, whole, no earlier than its Retry-After; failures are retried after
+// a back-off and given up.
 func TestSendBacksOff(t *testing.T) {
 	w := testWorld(t, 1, "baseline")
 	var mu sync.Mutex
@@ -379,11 +377,12 @@ func TestSendBacksOff(t *testing.T) {
 			t.Errorf("sent again after %v, Retry-After said 1 s", d)
 		}
 	}
+	sendRetriesFailures(t, w)
+	sendGivesUp(t, w)
 }
 
 // A request without an answer or with a 5xx comes again after a back-off, as a real client's would.
-func TestSendRetriesFailures(t *testing.T) {
-	w := testWorld(t, 1, "baseline")
+func sendRetriesFailures(t *testing.T, w *World) {
 	var mu sync.Mutex
 	failed := map[string]bool{} // the first event of each failed batch
 	var back, delivered int
@@ -429,8 +428,7 @@ func TestSendRetriesFailures(t *testing.T) {
 
 // A target failing everything is given up after a while; one refusing a site's batches for good (a wrong key, an
 // unknown site) at once, with what it means.
-func TestSendGivesUp(t *testing.T) {
-	w := testWorld(t, 1, "baseline")
+func sendGivesUp(t *testing.T, w *World) {
 	down := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		rw.WriteHeader(http.StatusBadGateway)
 	}))

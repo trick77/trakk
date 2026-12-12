@@ -22,7 +22,8 @@ func TestHistClassesArePermanent(t *testing.T) {
 	}
 }
 
-// Percentiles are within 5 % of the exact nearest-rank value, whatever the shape.
+// Percentiles are within 5 % of the exact nearest-rank value, whatever the shape; values outside the classes clamp to
+// their ends.
 func TestHistPercentile(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // G404: test data
 	for name, gen := range map[string]func() int64{
@@ -46,9 +47,6 @@ func TestHistPercentile(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestHistEdges(t *testing.T) {
 	var h Hist
 	if _, ok := h.Percentile(50); ok || h.Marshal() != nil {
 		t.Error("an empty histogram answers")

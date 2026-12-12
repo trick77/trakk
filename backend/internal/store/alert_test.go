@@ -9,21 +9,6 @@ import (
 	"github.com/trick77/trakk/backend/internal/plancheck"
 )
 
-// A row from before the heard column (its default) reads back with none heard.
-func TestAlertHeardDefault(t *testing.T) {
-	st := open(t)
-	ctx := t.Context()
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO alert (site_id, rule, kind, key, state, severity, text, first_at,
-		last_at, told) VALUES (1, 'jobs', 'job.failed', 'agg', 'open', 'normal', 'The aggregate build failed', 1000, 1000,
-		'open')`); err != nil {
-		t.Fatal(err)
-	}
-	a, ok, err := st.LastAlert(ctx, "jobs", 1, "agg")
-	if err != nil || !ok || a.Heard == nil || len(a.Heard) != 0 || a.Told != "open" {
-		t.Fatalf("row %+v %v %v", a, ok, err)
-	}
-}
-
 func TestAlertRows(t *testing.T) {
 	st := open(t)
 	ctx := t.Context()
@@ -120,6 +105,17 @@ func TestAlertRows(t *testing.T) {
 	}
 	if in, _ := st.InSet(ctx, "new-errors", 1); len(in) != 1 {
 		t.Errorf("the baseline row went: %+v", in)
+	}
+
+	// A row from before the heard column (its default) reads back with none heard.
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO alert (site_id, rule, kind, key, state, severity, text, first_at,
+		last_at, told) VALUES (1, 'jobs', 'job.failed', 'old', 'open', 'normal', 'The aggregate build failed', 9000, 9000,
+		'open')`); err != nil {
+		t.Fatal(err)
+	}
+	if old, ok, err := st.LastAlert(ctx, "jobs", 1, "old"); err != nil || !ok || old.Heard == nil || len(old.Heard) != 0 ||
+		old.Told != "open" {
+		t.Errorf("row from before heard %+v %v %v", old, ok, err)
 	}
 }
 

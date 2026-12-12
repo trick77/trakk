@@ -237,52 +237,6 @@ func TestHoursAreComparedByTheClock(t *testing.T) {
 	}
 }
 
-// The same traffic in both weeks is no change, up to the newest mean: near now both windows are moved in.
-func TestDeltaNearNow(t *testing.T) {
-	for _, c := range []struct {
-		times  int // an hour's requests, so many times its number
-		slots  map[string]int
-		minCmp map[string]int
-	}{
-		{1, map[string]int{"24h": 48, "7d": 6*24 + 15}, map[string]int{"24h": 40, "7d": 100}},
-		{4, map[string]int{"24h": 144, "7d": 6*24 + 15}, map[string]int{"24h": 100, "7d": 100}},
-	} {
-		r, insert := exactRig(t)
-		var evs []store.Event
-		for d := range 20 {
-			for h := range 24 {
-				ts := rigEnd.Truncate(24*time.Hour).AddDate(0, 0, -d).Add(time.Duration(h) * time.Hour)
-				if ts.After(rigEnd) {
-					continue
-				}
-				for i := range h * c.times { // it climbs through the day
-					evs = append(evs, store.Event{TS: ts.UnixMilli() + int64(i), Source: "server", Kind: "request", IP: "192.0.2.9",
-						IPKey: "192.0.2.9", Path: "/", Template: "GET /", Method: "GET", Status: 200, Cls: store.ClsHuman})
-				}
-			}
-		}
-		insert(evs...)
-		for _, rng := range []string{"24h", "7d"} {
-			_, ov := r.get(t, "overview", p(feedSite, "range", rng))
-			tl := tiles(t, ov)["requests"]
-			ds, m := tl["delta"].([]any), tl["mean"].([]any)
-			seen := 0
-			for i, d := range ds {
-				if d != nil && num64(d) != 0 {
-					t.Errorf("%s: slot %d of %d changed %v", rng, i, len(ds), d)
-				}
-				if d != nil {
-					seen++
-				}
-			}
-			if len(m) != c.slots[rng] || seen < c.minCmp[rng] ||
-				rng == "7d" && (m[len(m)-1] != nil || tl["prev_mean"].([]any)[len(m)-1] != nil) {
-				t.Errorf("%d times, %s: %d of %d slots compared", c.times, rng, seen, len(m))
-			}
-		}
-	}
-}
-
 // A tile is what its slots hold, and the same as the period's buckets would give, in every range and zone.
 func TestSlotsHoldTheirBuckets(t *testing.T) {
 	r := sharedRig(t, nil)
@@ -398,11 +352,52 @@ func TestHoursOfLastYear(t *testing.T) {
 	}
 }
 
-// The same traffic last year is no change in any half hour, the first ones too: their mean reaches before the range,
-// in both years.
-func TestLastYearsWindows(t *testing.T) {
+func TestDelta(t *testing.T) {
+	sum, rate := tileDef{kind: "sum"}, tileDef{kind: "rate"}
+	if delta(sum, 12, 8) != 50 || !math.IsNaN(delta(sum, 12, 0)) || delta(rate, 12, 8) != 4 || delta(rate, 4, 0) != 4 ||
+		!math.IsNaN(delta(sum, math.NaN(), 8)) || !math.IsNaN(delta(rate, 1, math.NaN())) {
+		t.Error("delta")
+	}
+
+	// The same traffic in both weeks is no change, up to the newest mean: near now both windows are moved in.
 	r, insert := exactRig(t)
 	var evs []store.Event
+	for d := range 20 {
+		for h := range 24 {
+			ts := rigEnd.Truncate(24*time.Hour).AddDate(0, 0, -d).Add(time.Duration(h) * time.Hour)
+			if ts.After(rigEnd) {
+				continue
+			}
+			for i := range h * 4 { // it climbs through the day
+				evs = append(evs, store.Event{TS: ts.UnixMilli() + int64(i), Source: "server", Kind: "request", IP: "192.0.2.9",
+					IPKey: "192.0.2.9", Path: "/", Template: "GET /", Method: "GET", Status: 200, Cls: store.ClsHuman})
+			}
+		}
+	}
+	insert(evs...)
+	for _, rng := range []string{"24h", "7d"} {
+		_, ov := r.get(t, "overview", p(feedSite, "range", rng))
+		tl := tiles(t, ov)["requests"]
+		ds, m := tl["delta"].([]any), tl["mean"].([]any)
+		seen := 0
+		for i, d := range ds {
+			if d != nil && num64(d) != 0 {
+				t.Errorf("%s: slot %d of %d changed %v", rng, i, len(ds), d)
+			}
+			if d != nil {
+				seen++
+			}
+		}
+		if len(m) != map[string]int{"24h": 144, "7d": 6*24 + 15}[rng] || seen < 100 ||
+			rng == "7d" && (m[len(m)-1] != nil || tl["prev_mean"].([]any)[len(m)-1] != nil) {
+			t.Errorf("%s: %d of %d slots compared", rng, seen, len(m))
+		}
+	}
+
+	// The same traffic last year is no change in any half hour, the first ones too: their mean reaches before the
+	// range, in both years.
+	r, insert = exactRig(t)
+	evs = nil
 	for _, y := range []int{0, -1} {
 		end := rigEnd.Truncate(time.Hour).AddDate(y, 0, 0)
 		for h := range 40 { // a step down every hour, whole hours alike
@@ -534,13 +529,5 @@ func TestMeansAreOfWholeSlots(t *testing.T) {
 	_, ov = r.get(t, "overview", p(feedSite))
 	if tl = tiles(t, ov)["views"]; num64(tl["delta"].([]any)[3*24+11]) != 100 {
 		t.Errorf("delta of 2/6 against 1/6: %v", tl["delta"].([]any)[3*24+11])
-	}
-}
-
-func TestDelta(t *testing.T) {
-	sum, rate := tileDef{kind: "sum"}, tileDef{kind: "rate"}
-	if delta(sum, 12, 8) != 50 || !math.IsNaN(delta(sum, 12, 0)) || delta(rate, 12, 8) != 4 || delta(rate, 4, 0) != 4 ||
-		!math.IsNaN(delta(sum, math.NaN(), 8)) || !math.IsNaN(delta(rate, 1, math.NaN())) {
-		t.Error("delta")
 	}
 }

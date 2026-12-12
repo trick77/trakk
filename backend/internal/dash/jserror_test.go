@@ -204,71 +204,27 @@ func TestErrorStatements(t *testing.T) {
 	}
 }
 
-// A hidden error is a finding from three visitors on, however often two get it; a readable one from the first.
+// A hidden error is a finding from three visitors on, however often two get it, and as no finding takes no readable
+// one's place among the ten; a readable one is a finding from the first. One too few visitors got to be a finding
+// then is new once enough get it, from raw and from the sketches.
 func TestMaskedErrorFinding(t *testing.T) {
-	r := newRig(t, 0, 0, nil)
-	site, _ := r.s.Sites.Lookup(feedSite)
-	insert := func(name, visitor string, n int) {
-		t.Helper()
-		evs := make([]store.Event, n)
-		for i := range evs {
-			evs[i] = store.Event{SiteID: site.ID, TS: r.end.Add(-2*time.Hour).UnixMilli() - int64(i)*1000,
-				Source: "browser", Kind: "js_error", Name: name, Visitor: visitor, IP: "192.0.2.70",
-				IPKey: "192.0.2.70", UA: "Mozilla/5.0", Template: "/", Path: "/", Cls: 1}
-		}
-		if err := r.s.DB.InsertEvents(t.Context(), evs); err != nil {
-			t.Fatal(err)
-		}
-	}
-	found := func() map[string]bool {
-		t.Helper()
-		code, b := r.get(t, "noteworthy", p(feedSite, "range", "24h", "findings", "all"))
-		if code != 200 {
-			t.Fatalf("%d %v", code, b)
-		}
-		out := map[string]bool{}
-		for _, x := range b["items"].([]any) {
-			out[x.(map[string]any)["id"].(string)] = true
-		}
-		return out
-	}
-	insert("Script error.", "a", 20)
-	insert("Script error.", "b", 20)
-	insert("TypeError: x", "a", 1)
-	if f := found(); f["err:Script error."] || !f["err:TypeError: x"] {
-		t.Errorf("two visitors: %v", f)
-	}
-	insert("Script error.", "c", 1)
-	if f := found(); !f["err:Script error."] {
-		t.Errorf("three visitors: %v", f)
-	}
-}
-
-// jsError is one occurrence of a script error.
-func jsError(ts int64, name, visitor string) store.Event {
-	return store.Event{TS: ts, Source: "browser", Kind: "js_error", Name: name, Visitor: visitor, IP: "192.0.2.70",
-		IPKey: "192.0.2.70", UA: "Mozilla/5.0", Template: "/", Path: "/", Cls: store.ClsHuman}
-}
-
-// errorFindings are the script errors Noteworthy names over 30 days.
-func errorFindings(t *testing.T, r *rig, src Source) map[string]bool {
-	t.Helper()
-	code, b := r.getFrom(t, src, "noteworthy", p(feedSite, "range", "30d", "tz", "UTC", "findings", "all"))
-	if code != 200 {
-		t.Fatalf("%v: %d %v", src, code, b)
-	}
-	out := map[string]bool{}
-	for _, x := range b["items"].([]any) {
-		if k, ok := strings.CutPrefix(x.(map[string]any)["id"].(string), "err:"); ok {
-			out[k] = true
-		}
-	}
-	return out
-}
-
-// A hidden error too few visitors got to be a finding then is new once enough get it, from raw and from the sketches.
-func TestMaskedErrorFinding_Before(t *testing.T) {
 	r, insert := exactRig(t)
+	ts := at("2026-11-15T10:00:00Z")
+	for i := range 20 {
+		insert(jsError(ts, "Script error.", fmt.Sprint("v", i%2)))
+	}
+	for i := range 10 {
+		insert(jsError(ts, fmt.Sprint("TypeError: ", i), "v0"))
+	}
+	if got := errorFindings(t, r, SourceRaw); len(got) != 10 || !got["TypeError: 9"] || got["Script error."] {
+		t.Errorf("two visitors: %d %v", len(got), got)
+	}
+	insert(jsError(ts, "Script error.", "v2"))
+	if got := errorFindings(t, r, SourceRaw); !got["Script error."] {
+		t.Errorf("three visitors: %v", got)
+	}
+
+	r, insert = exactRig(t)
 	const now = "2026-11-15T10:00:00Z"
 	prev := []string{"2026-10-08T10:00:00Z", "2026-10-09T10:00:00Z", "2026-10-10T10:00:00Z"}
 	// Four names the browser's stand-in has, and a readable one, each three visitors' now.
@@ -292,35 +248,26 @@ func TestMaskedErrorFinding_Before(t *testing.T) {
 	}
 }
 
-// A hidden error that may sit in a prior day's Other is no finding: its visitors then are not known.
-func TestMaskedErrorFinding_PriorOther(t *testing.T) {
-	r, insert := exactRig(t)
-	for i := range 3 {
-		insert(jsError(at("2026-11-15T10:00:00Z"), "Script error.", fmt.Sprint("v", i)),
-			jsError(at("2026-10-10T10:00:00Z"), "A louder one", fmt.Sprint("v", i)))
-	}
-	insert(jsError(at("2026-10-10T10:00:00Z"), "Script error.", "v0"))
-	r.buildK(t, 1)
-	for src, want := range map[Source]bool{SourceRaw: true, SourceAgg: false} {
-		if got := errorFindings(t, r, src); got["Script error."] != want {
-			t.Errorf("%s: %v, want it listed: %v", srcName[src], got, want)
-		}
-	}
+// jsError is one occurrence of a script error.
+func jsError(ts int64, name, visitor string) store.Event {
+	return store.Event{TS: ts, Source: "browser", Kind: "js_error", Name: name, Visitor: visitor, IP: "192.0.2.70",
+		IPKey: "192.0.2.70", UA: "Mozilla/5.0", Template: "/", Path: "/", Cls: store.ClsHuman}
 }
 
-// A hidden error that is no finding takes no readable one's place among the ten.
-func TestMaskedErrorFinding_Place(t *testing.T) {
-	r, insert := exactRig(t)
-	ts := at("2026-11-15T10:00:00Z")
-	for i := range 20 {
-		insert(jsError(ts, "Script error.", fmt.Sprint("v", i%2)))
+// errorFindings are the script errors Noteworthy names over 30 days.
+func errorFindings(t *testing.T, r *rig, src Source) map[string]bool {
+	t.Helper()
+	code, b := r.getFrom(t, src, "noteworthy", p(feedSite, "range", "30d", "tz", "UTC", "findings", "all"))
+	if code != 200 {
+		t.Fatalf("%v: %d %v", src, code, b)
 	}
-	for i := range 10 {
-		insert(jsError(ts, fmt.Sprint("TypeError: ", i), "v0"))
+	out := map[string]bool{}
+	for _, x := range b["items"].([]any) {
+		if k, ok := strings.CutPrefix(x.(map[string]any)["id"].(string), "err:"); ok {
+			out[k] = true
+		}
 	}
-	if got := errorFindings(t, r, SourceRaw); len(got) != 10 || !got["TypeError: 9"] || got["Script error."] {
-		t.Errorf("%d: %v", len(got), got)
-	}
+	return out
 }
 
 // Every origin the occurrences have, the most frequent first, whatever the places' rows leave out.

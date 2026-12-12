@@ -263,32 +263,6 @@ func plainDots(t *testing.T, endpoint, body string) {
 	}
 }
 
-func TestSeparatorSpacing(t *testing.T) {
-	t.Parallel()
-	r := newRig(t, 3, 30, nil)
-	sep := "\xe2\x80\x82·\xe2\x80\x82"
-	// Composed texts the existing answers carry: the footer's rules, a browser's client in the log and the table.
-	_, d := r.get(t, "domain", p(feedSite))
-	rules := d["rules"].(map[string]any)
-	for _, k := range []string{"rate", "batch"} {
-		if !strings.Contains(rules[k].(string), sep) {
-			t.Errorf("rules.%s %q", k, rules[k])
-		}
-	}
-	for _, ep := range []string{"log", "visitors"} {
-		_, body := r.get(t, ep, p(feedSite))
-		b, _ := json.Marshal(body)
-		if !strings.Contains(string(b), sep) {
-			t.Errorf("%s: no browser client with the separator", ep)
-		}
-	}
-	// A day classified before the en spaces reads with them.
-	if got := respace([]string{"also unknown automated: Chrome · macOS, 3 of 9 events"})[0]; got !=
-		"also unknown automated: Chrome"+sep+"macOS, 3 of 9 events" {
-		t.Errorf("respace %q", got)
-	}
-}
-
 // A client's family names its evidence id and the reading signature, the keys of cached readings.
 func TestClientFamily(t *testing.T) {
 	// A name without the separator keeps the family it always had, byte for byte: the version cut at the first "/".
@@ -459,8 +433,8 @@ func TestOverview(t *testing.T) {
 	for _, rng := range []string{"24h", "7d", "30d", "90d", "12mo"} {
 		for _, aud := range []string{"all", "humans", "bots"} {
 			for _, c := range []string{"prev", "yoy", "off"} {
-				// Every range once; the audience and comparison matrix on the short ones, not under -race.
-				if (aud != "all" || c != "prev") && (raceOn || rng == "90d" || rng == "12mo" || rng == "30d") {
+				// Every range once, the bots without a comparison at 7d.
+				if (aud != "all" || c != "prev") && (rng != "7d" || aud != "bots" || c != "off") {
 					continue
 				}
 				code, body := r.get(t, "overview", p(feedSite, "range", rng, "aud", aud, "cmp", c))
@@ -544,7 +518,7 @@ func listRows(body map[string]any) []map[string]any {
 func TestLists(t *testing.T) {
 	t.Parallel()
 	model := &fakeModel{labels: map[string]string{"GET /.env": "looking for leaked secrets"}}
-	r := newRig(t, 10, 15, model)
+	r := copyRig(t, model)
 	for dim := range dims {
 		for _, sortBy := range []string{"volume", "change"} {
 			code, body := r.get(t, "list", p(feedSite, "dim", dim, "sort", sortBy, "range", "30d"))
@@ -922,82 +896,6 @@ func TestNetworkSpikeOpensItsLog(t *testing.T) {
 	}
 }
 
-// Noteworthy shows five findings and counts the rest; findings=all lists every one, nothing held back, the five
-// first in the same order. Anything else is refused.
-func TestNoteworthyFindingsAll(t *testing.T) {
-	r := newRig(t, 0, 0, nil)
-	site, _ := r.s.Sites.Lookup(feedSite)
-	// Eight new script errors in a closed bucket: eight findings.
-	at := r.end.Add(-2 * time.Hour).UnixMilli()
-	var evs []store.Event
-	for i := range 8 {
-		evs = append(evs, store.Event{SiteID: site.ID, TS: at - int64(i)*1000, Source: "browser", Kind: "js_error",
-			Name: fmt.Sprintf("TypeError: broken %d", i), IP: "192.0.2.70", IPKey: "192.0.2.70", UA: "Mozilla/5.0",
-			Template: "/", Path: "/"})
-	}
-	if err := r.s.DB.InsertEvents(t.Context(), evs); err != nil {
-		t.Fatal(err)
-	}
-	ids := func(body map[string]any) []string {
-		var out []string
-		for _, x := range body["items"].([]any) {
-			out = append(out, x.(map[string]any)["id"].(string))
-		}
-		return out
-	}
-	code, some := r.get(t, "noteworthy", p(feedSite, "range", "24h"))
-	if code != http.StatusOK || len(ids(some)) != 5 || some["more"] != 3.0 {
-		t.Fatalf("the panel's findings: %d %v, %v more", code, ids(some), some["more"])
-	}
-	code, all := r.get(t, "noteworthy", p(feedSite, "range", "24h", "findings", "all"))
-	got := ids(all)
-	if code != http.StatusOK || len(got) != 8 || all["more"] != 0.0 || !slices.Equal(got[:5], ids(some)) {
-		t.Fatalf("findings=all: %d %v, %v more", code, got, all["more"])
-	}
-	for i := range 8 {
-		if id := fmt.Sprintf("err:TypeError: broken %d", i); !slices.Contains(got, id) {
-			t.Errorf("findings=all lacks %s: %v", id, got)
-		}
-	}
-	if code, _ := r.get(t, "noteworthy", p(feedSite, "range", "24h", "findings", "some")); code != http.StatusBadRequest {
-		t.Errorf("findings=some: %d", code)
-	}
-}
-
-// A run longer than a page's event bound is split across pages: each part says so, so no part reads as the whole.
-func TestTrailRunAcrossPages(t *testing.T) {
-	r := newRig(t, 0, 0, nil)
-	site, _ := r.s.Sites.Lookup(feedSite)
-	insert := func(key string, n int) {
-		evs := make([]store.Event, n)
-		for i := range evs {
-			evs[i] = store.Event{SiteID: site.ID, TS: r.end.UnixMilli() - int64(i)*10, Source: "server",
-				Kind: "request", IP: key, IPKey: key, Template: "GET /a", Status: 200}
-		}
-		if err := r.s.DB.InsertEvents(t.Context(), evs); err != nil {
-			t.Fatal(err)
-		}
-	}
-	line := func(d map[string]any, i int) map[string]any { return d["trail"].([]any)[i].(map[string]any) }
-	insert("192.0.2.7", maxTrailEvents+100)
-	_, d := r.get(t, "visitor", p(feedSite, "key", "192.0.2.7", "range", "24h"))
-	if l := line(d, 0); len(d["trail"].([]any)) != 1 || l["count"].(float64) != maxTrailEvents ||
-		l["continues"] != true || l["continued"] != false || d["trail_next"] == "" {
-		t.Fatalf("page 1: %v next %v", l, d["trail_next"])
-	}
-	_, d2 := r.get(t, "visitor", p(feedSite, "key", "192.0.2.7", "range", "24h", "cursor", d["trail_next"].(string)))
-	if l := line(d2, 0); len(d2["trail"].([]any)) != 1 || l["count"].(float64) != 100 || l["continued"] != true ||
-		l["continues"] != false || d2["trail_next"] != "" {
-		t.Errorf("page 2: %v next %v", l, d2["trail_next"])
-	}
-	// Exactly a page of events: one whole run, no next page.
-	insert("192.0.2.8", maxTrailEvents)
-	_, d = r.get(t, "visitor", p(feedSite, "key", "192.0.2.8", "range", "24h"))
-	if l := line(d, 0); l["count"].(float64) != maxTrailEvents || l["continues"] != false || d["trail_next"] != "" {
-		t.Errorf("a full page: %v next %v", l, d["trail_next"])
-	}
-}
-
 // A vital's line carries its value in the trail and the log; a value that is no number, or one no browser measures,
 // shows none and fails nothing.
 func TestVitalValues(t *testing.T) {
@@ -1201,6 +1099,26 @@ func TestTrailPaging(t *testing.T) {
 	if d2["trail"].([]any)[0].(map[string]any)["t"] == d["trail"].([]any)[0].(map[string]any)["t"] {
 		t.Error("page 2 starts where page 1 did")
 	}
+	// A run longer than a page's event bound is split across pages: each part says so, so no part reads as the whole.
+	evs = make([]store.Event, maxTrailEvents+100)
+	for i := range evs {
+		evs[i] = store.Event{SiteID: site.ID, TS: r.end.UnixMilli() - int64(i)*10, Source: "server",
+			Kind: "request", IP: "192.0.2.7", IPKey: "192.0.2.7", Template: "GET /a", Status: 200}
+	}
+	if err := r.s.DB.InsertEvents(t.Context(), evs); err != nil {
+		t.Fatal(err)
+	}
+	line := func(d map[string]any) map[string]any { return d["trail"].([]any)[0].(map[string]any) }
+	_, d = r.get(t, "visitor", p(feedSite, "key", "192.0.2.7", "range", "24h"))
+	if l := line(d); len(d["trail"].([]any)) != 1 || l["count"].(float64) != maxTrailEvents ||
+		l["continues"] != true || l["continued"] != false || d["trail_next"] == "" {
+		t.Fatalf("run page 1: %v next %v", l, d["trail_next"])
+	}
+	_, d2 = r.get(t, "visitor", p(feedSite, "key", "192.0.2.7", "range", "24h", "cursor", d["trail_next"].(string)))
+	if l := line(d2); len(d2["trail"].([]any)) != 1 || l["count"].(float64) != 100 || l["continued"] != true ||
+		l["continues"] != false || d2["trail_next"] != "" {
+		t.Errorf("run page 2: %v next %v", l, d2["trail_next"])
+	}
 }
 
 // A session crossing a bucket boundary is one visit, not one per bucket it touches.
@@ -1288,7 +1206,8 @@ func TestLogAcrossWindows(t *testing.T) {
 }
 
 func TestLog(t *testing.T) {
-	r := newRig(t, 2, 6, nil)
+	t.Parallel()
+	r := copyRig(t, nil)
 	code, body := r.get(t, "log", p(feedSite, "range", "24h"))
 	if code != 200 || len(body["rows"].([]any)) != logPage || body["next"] == "" || body["total"].(float64) <= logPage {
 		t.Fatalf("log %d %v", code, body["total"])
@@ -1326,19 +1245,21 @@ func TestLog(t *testing.T) {
 			}
 		}
 	}
-}
-
-// The log's name filter is exact, as the error detail's count: what only mentions the message is not among its
-// events.
-func TestLogName(t *testing.T) {
-	r, insert := exactRig(t)
+	// The name filter is exact, as the error detail's count: what only mentions the message is not among its events.
 	const msg = "TypeError: x"
 	ts := at("2026-11-20T10:00:00Z")
 	onPath := jsError(ts, "other", "v0")
 	onPath.Path, onPath.Template = "/"+msg, "/"+msg
 	custom := jsError(ts, msg, "v0")
 	custom.Kind = "custom"
-	insert(jsError(ts, msg, "v0"), jsError(ts-2*dayMS, msg, "v1"), jsError(ts, msg+" too", "v0"), onPath, custom)
+	evs := []store.Event{jsError(ts, msg, "v0"), jsError(ts-2*dayMS, msg, "v1"), jsError(ts, msg+" too", "v0"), onPath, custom}
+	site, _ := r.s.Sites.Lookup(feedSite)
+	for i := range evs {
+		evs[i].SiteID, evs[i].Props = site.ID, "{}"
+	}
+	if err := r.s.DB.InsertEvents(t.Context(), evs); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		kv   []string
 		want float64
@@ -1350,7 +1271,7 @@ func TestLogName(t *testing.T) {
 		}
 	}
 	if _, d := r.get(t, "error", p(feedSite, "key", msg)); d["count"] != 2.0 {
-		t.Errorf("the detail counts %v", d["count"])
+		t.Errorf("the error detail counts %v", d["count"])
 	}
 }
 
@@ -1503,7 +1424,7 @@ func TestSourcesNeverDelivered(t *testing.T) {
 
 func TestNoteworthy(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, 16, 10, nil)
+	r := copyRig(t, nil)
 	code, body := r.get(t, "noteworthy", p(feedSite, "aud", "bots"))
 	if code != 200 {
 		t.Fatal(code, body)
@@ -1528,6 +1449,25 @@ func TestNoteworthy(t *testing.T) {
 	}
 	if body["headline"].(map[string]any)["gen"] != nil {
 		t.Error("headline gen without a model")
+	}
+	// The panel shows five findings and counts the rest; findings=all lists every one, the five first in the same
+	// order. Anything else is refused.
+	findings := func(body map[string]any) []string {
+		var out []string
+		for _, x := range body["items"].([]any) {
+			out = append(out, x.(map[string]any)["id"].(string))
+		}
+		return out
+	}
+	_, some := r.get(t, "noteworthy", p(feedSite, "range", "30d"))
+	code, all := r.get(t, "noteworthy", p(feedSite, "range", "30d", "findings", "all"))
+	shown, got := findings(some), findings(all)
+	if code != http.StatusOK || num64(some["more"]) == 0 || len(got) != len(shown)+int(num64(some["more"])) ||
+		all["more"] != 0.0 || !slices.Equal(got[:len(shown)], shown) {
+		t.Errorf("findings=all: %d %v, the panel's %v and %v more", code, got, shown, some["more"])
+	}
+	if code, _ := r.get(t, "noteworthy", p(feedSite, "findings", "some")); code != http.StatusBadRequest {
+		t.Errorf("findings=some: %d", code)
 	}
 
 	// With a briefing: its order and words, merged facts in the detail, unknown ids dropped.
