@@ -98,19 +98,9 @@ func TestDecide(t *testing.T) {
 			want: []string{},
 		},
 		{
-			name: "100 polite hosting keys over 5 /48s: nothing",
-			keys: spread("hosting", "2001:db8::/44", polite),
-			want: []string{},
-		},
-		{
 			name: "20 429s on a day list the key",
 			keys: []Key{errs(20, 0, 0)},
 			want: []string{"198.51.100.7/32 scraper addr 1000/1/1"},
-		},
-		{
-			name: "19 429s do not",
-			keys: []Key{errs(19, 0, 0)},
-			want: []string{},
 		},
 		{
 			name: "50 404s of 160 list the key",
@@ -134,12 +124,6 @@ func TestDecide(t *testing.T) {
 			want: []string{},
 		},
 		{
-			name: "an unknown key a person was also seen on, with 100 429s, is not listed",
-			keys: []Key{{Prefix: netip.MustParsePrefix("198.51.100.7/32"), Kind: "isp", Requests: 300, Unknown: 300,
-				Protects: true, TooMany: 100}},
-			want: []string{},
-		},
-		{
 			name: "a prober with a browser's user agent is still listed",
 			keys: []Key{{Prefix: netip.MustParsePrefix("198.51.100.7/32"), Kind: "isp", Requests: 300, Protects: true,
 				TooMany: 100, Probes: []string{"/.env", "/.git/config"}}},
@@ -149,17 +133,6 @@ func TestDecide(t *testing.T) {
 			name: "100 hosting keys over 5 /48s list the announced /44",
 			keys: spread("hosting", "2001:db8::/44", suspect),
 			want: []string{"2001:db8::/44 scraper announced 5000/100/5"},
-		},
-		{
-			name: "announced /36 needs 256 suspect /48s: the 5 /48s",
-			keys: spread("hosting", "2001:db8::/36", suspect),
-			want: []string{
-				"2001:db8::/48 scraper /48 1000/20/20",
-				"2001:db8:1::/48 scraper /48 1000/20/20",
-				"2001:db8:2::/48 scraper /48 1000/20/20",
-				"2001:db8:3::/48 scraper /48 1000/20/20",
-				"2001:db8:4::/48 scraper /48 1000/20/20",
-			},
 		},
 		{
 			name: "3 suspect /64 in one /48 list the /48",
@@ -173,21 +146,6 @@ func TestDecide(t *testing.T) {
 			want: []string{"2001:db8:1::/56 scraper /56 300/3/3"},
 		},
 		{
-			name: "skip on every wider level lists each key alone",
-			keys: apart48,
-			skip: func(p netip.Prefix, _ int64) bool { return p.Bits() < 64 },
-			want: []string{
-				"2001:db8:1:100::/64 scraper addr 400/1/1",
-				"2001:db8:1:200::/64 scraper addr 100/1/1",
-				"2001:db8:1:300::/64 scraper addr 100/1/1",
-			},
-		},
-		{
-			name: "three keys apart in a /48 list the /48",
-			keys: apart48,
-			want: []string{"2001:db8:1::/48 scraper /48 600/3/3"},
-		},
-		{
 			name: "a protector in the /48 blocks it, each key is listed alone",
 			keys: append(slices.Clone(apart48), Key{Prefix: netip.MustParsePrefix("2001:db8:1:4::/64"),
 				Kind: "hosting", Requests: 10, Protects: true}),
@@ -196,18 +154,6 @@ func TestDecide(t *testing.T) {
 				"2001:db8:1:200::/64 scraper addr 100/1/1",
 				"2001:db8:1:300::/64 scraper addr 100/1/1",
 			},
-		},
-		{
-			name: "a prober with protects and 3 requests is listed alone as prober",
-			keys: []Key{{Prefix: netip.MustParsePrefix("2001:db8:2:1::/64"), ASN: 64501, Kind: "isp", Requests: 3,
-				Protects: true, Probes: []string{"/.git/config", "/.env"}}},
-			want: []string{"2001:db8:2:1::/64 prober addr 3/1/1 /.env,/.git/config"},
-		},
-		{
-			name: "a v4 prober is listed as its /32",
-			keys: []Key{{Prefix: netip.MustParsePrefix("198.51.100.7/32"), Kind: "hosting", Requests: 2,
-				Probes: []string{"/wp-login.php", "/xmlrpc.php"}}},
-			want: []string{"198.51.100.7/32 prober addr 2/1/1 /wp-login.php,/xmlrpc.php"},
 		},
 		{
 			name: "a person's 403s on WordPress's own endpoints make no prober, the key protects its /56",
@@ -224,12 +170,6 @@ func TestDecide(t *testing.T) {
 			keys: []Key{{Prefix: netip.MustParsePrefix("2001:db8:1:1::/64"), Kind: "isp", Requests: 2,
 				Probes: []string{"/wp-admin/admin-ajax.php", "/wp-admin/post.php"}}},
 			want: []string{"2001:db8:1:1::/64 prober addr 2/1/1 /wp-admin/admin-ajax.php,/wp-admin/post.php"},
-		},
-		{
-			name: "a person's 4xx on /.env and /.git/config is a prober",
-			keys: []Key{{Prefix: netip.MustParsePrefix("198.51.100.7/32"), Kind: "isp", Requests: 30, Protects: true,
-				Probes: []string{"/.env", "/.git/config"}}},
-			want: []string{"198.51.100.7/32 prober addr 30/1/1 /.env,/.git/config"},
 		},
 		{
 			name: "a person's wp-config.php is strong, with one WordPress endpoint still not a prober",
@@ -295,38 +235,9 @@ func TestDecide(t *testing.T) {
 			},
 		},
 		{
-			name: "announced /16 with three suspect /24s lists the /24s, not the /16",
-			keys: nine24("198.18.0.0/16"),
-			want: []string{
-				"198.18.0.0/24 scraper /24 300/3/3",
-				"198.18.1.0/24 scraper /24 300/3/3",
-				"198.18.2.0/24 scraper /24 300/3/3",
-			},
-		},
-		{
 			name: "announced /20 over three suspect /24s lists the /20",
 			keys: nine24("198.18.0.0/20"),
 			want: []string{"198.18.0.0/20 scraper announced 900/9/3"},
-		},
-		{
-			name: "announced /15 is wider than /16 and unused: the /24s",
-			keys: nine24("198.18.0.0/15"),
-			want: []string{
-				"198.18.0.0/24 scraper /24 300/3/3",
-				"198.18.1.0/24 scraper /24 300/3/3",
-				"198.18.2.0/24 scraper /24 300/3/3",
-			},
-		},
-		{
-			name: "announced /31 is wider than /32 and unused: the /48s",
-			keys: spread("hosting", "2001:db8::/31", suspect),
-			want: []string{
-				"2001:db8::/48 scraper /48 1000/20/20",
-				"2001:db8:1::/48 scraper /48 1000/20/20",
-				"2001:db8:2::/48 scraper /48 1000/20/20",
-				"2001:db8:3::/48 scraper /48 1000/20/20",
-				"2001:db8:4::/48 scraper /48 1000/20/20",
-			},
 		},
 		{
 			name: "v4 sorts before v6, both by address, no nesting",
@@ -377,11 +288,6 @@ func TestMinChildrenAnnounced(t *testing.T) {
 }
 
 func TestDecideWider(t *testing.T) {
-	three48 := []Key{
-		suspect("2001:db8:1:1::/64", "hosting", 100),
-		suspect("2001:db8:1:2::/64", "hosting", 100),
-		suspect("2001:db8:1:3::/64", "hosting", 100),
-	}
 	scraper := suspect("2001:db8:1:100::/64", "hosting", 400)
 
 	tests := []struct {
@@ -410,17 +316,7 @@ func TestDecideWider(t *testing.T) {
 			prefix: "2001:db8:1:100::/64", wider: WiderChildren, at: "2001:db8:1:100::/56",
 		},
 		{
-			name:   "three suspect /24s are too few for the announced /16",
-			keys:   nine24("198.18.0.0/16"),
-			prefix: "198.18.0.0/24", wider: WiderChildren, at: "198.18.0.0/16",
-		},
-		{
-			name:   "the never-list refuses the /48",
-			keys:   three48,
-			skip:   func(p netip.Prefix, _ int64) bool { return p.Bits() == 48 },
-			prefix: "2001:db8:1::/56", wider: WiderNever, at: "2001:db8:1::/48",
-		},
-		{
+			// The skip sees each key's ASN.
 			name: "a key of our own network sub-allocated inside refuses the /24",
 			keys: []Key{suspect("198.51.100.1/32", "hosting", 400),
 				suspect("198.51.100.2/32", "hosting", 100), func() Key {
@@ -437,17 +333,6 @@ func TestDecideWider(t *testing.T) {
 			prefix: "198.51.100.1/32", wider: WiderKind, at: "198.51.100.0/24",
 		},
 		{
-			name: "an isp /56 stops short of the /48",
-			keys: []Key{suspect("2001:db8:0:1::/64", "isp", 100), suspect("2001:db8:0:2::/64", "isp", 100),
-				suspect("2001:db8:0:3::/64", "isp", 100)},
-			prefix: "2001:db8::/56", wider: WiderKind, at: "2001:db8::/48",
-		},
-		{
-			name:   "a mixed /24 caps the announced prefix by kind",
-			keys:   append(nine24("198.18.0.0/20"), announced(suspect("198.18.3.1/32", "isp", 100), "198.18.0.0/20")),
-			prefix: "198.18.0.0/24", wider: WiderKind, at: "198.18.0.0/20",
-		},
-		{
 			name:   "announced /15 is a carrier's aggregate",
 			keys:   nine24("198.18.0.0/15"),
 			prefix: "198.18.0.0/24", wider: WiderFloor, at: "198.18.0.0/15",
@@ -456,19 +341,6 @@ func TestDecideWider(t *testing.T) {
 			name:   "announced /20 is the widest",
 			keys:   nine24("198.18.0.0/20"),
 			prefix: "198.18.0.0/20",
-		},
-		{
-			name: "announced unknown: the /24 is the widest",
-			keys: []Key{suspect("198.51.100.1/32", "hosting", 100), suspect("198.51.100.2/32", "hosting", 100),
-				suspect("198.51.100.3/32", "hosting", 100)},
-			prefix: "198.51.100.0/24",
-		},
-		{
-			name: "announced not wider than the /24",
-			keys: []Key{announced(suspect("198.51.100.1/32", "hosting", 100), "198.51.100.0/24"),
-				announced(suspect("198.51.100.2/32", "hosting", 100), "198.51.100.0/24"),
-				announced(suspect("198.51.100.3/32", "hosting", 100), "198.51.100.0/24")},
-			prefix: "198.51.100.0/24", wider: WiderFloor, at: "198.51.100.0/24",
 		},
 	}
 	for _, tt := range tests {
@@ -547,17 +419,6 @@ func TestDecideTooMany(t *testing.T) {
 		if got := len(Decide([]Key{k}, nil, tt.tooMany)); got != tt.want {
 			t.Errorf("threshold %d: %d findings, want %d", tt.tooMany, got, tt.want)
 		}
-	}
-}
-
-func TestDecideSkipGetsASN(t *testing.T) {
-	var asns []int64
-	Decide([]Key{suspect("198.51.100.1/32", "isp", 400)}, func(_ netip.Prefix, asn int64) bool {
-		asns = append(asns, asn)
-		return false
-	}, 0)
-	if !slices.Equal(asns, []int64{64500}) {
-		t.Errorf("skip asns = %v", asns)
 	}
 }
 

@@ -193,15 +193,14 @@ func TestDashboardGuard(t *testing.T) {
 			t.Errorf("%s: %d", p, w.Code)
 		}
 	}
-}
 
-func TestAuthDisabled(t *testing.T) {
-	h := routes(t, newAuth(t, true))
-	if w := do(h, httptest.NewRequest("GET", "/api/me", nil)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "dev") {
-		t.Errorf("me: %d %q", w.Code, w.Body)
+	// Auth disabled: a dev user, sign-in redirects straight back.
+	off := routes(t, newAuth(t, true))
+	if w := do(off, httptest.NewRequest("GET", "/api/me", nil)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "dev") {
+		t.Errorf("auth off, me: %d %q", w.Code, w.Body)
 	}
-	if w := do(h, httptest.NewRequest("GET", "/api/auth/login", nil)); w.Code != http.StatusFound {
-		t.Errorf("login: %d", w.Code)
+	if w := do(off, httptest.NewRequest("GET", "/api/auth/login", nil)); w.Code != http.StatusFound {
+		t.Errorf("auth off, login: %d", w.Code)
 	}
 }
 

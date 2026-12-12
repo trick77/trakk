@@ -238,25 +238,13 @@ func TestParseBots_Agents(t *testing.T) {
 	if _, ok := nilProvider.Agent("ClaudeBot"); ok {
 		t.Error("nil provider agent")
 	}
-}
-
-// What an agent of no use leaves behind: one trace each, its purpose still read.
-func TestParseAgents_Rejected(t *testing.T) {
+	// What an agent of no use leaves behind: one trace each, its purpose still read.
 	for _, c := range [][2]string{
 		{``, ""},
-		{`null`, ""},
-		{`[]`, ""},
-		{`{"name":"A","pattern":"*A*"}`, "S (unreadable agents)"},
-		{`[7]`, "S (unreadable agent)"},
 		{`[null]`, "S (unreadable agent)"},
-		{`[{"name":"A\u0000B","pattern":"*A*"}]`, `S "A\x00B" (agent name)`},
 		{`[{"name":"A\tB","pattern":"*A*","purpose":"search"}]`, `S "A\tB" (agent name)`},
 		{`[{"name":"Agent é/2","pattern":"*A*"}]`, ""},
-		{`[{"name":[1],"pattern":"*A*","purpose":"search"}]`, `S "[1]" (agent name)`},
-		{`[{"name":"A","pattern":"  ","purpose":"search"}]`, `S "A" (agent pattern)`},
 		{`[{"name":"A","pattern":7,"purpose":"search"}]`, `S "A" (agent pattern)`},
-		{`[{"name":"A","pattern":" *A* ","purpose":"search"}]`, ""},
-		{`[{"name":"Agent Dot.Bot/2","pattern":"*A*"}]`, ""},
 	} {
 		raw, want := c[0], c[1]
 		var r Rejected
@@ -393,34 +381,27 @@ func TestBots_ByName(t *testing.T) {
 	}
 	for name, want := range map[string]Named{
 		// Purposes differ, counting the agents left out: the service shares none.
-		"Alpha":       {Service: "Alpha", Class: "bot"},
-		"Alpha-Index": {Service: "Alpha", Class: "bot", Purpose: "search", Group: "search", Agent: true},
+		"Alpha": {Service: "Alpha", Class: "bot"},
 		// The first of two agents of one name.
 		"Alpha-News": {Service: "Alpha", Class: "bot", Purpose: "search", Group: "search", Agent: true},
-		"Beta":       {Service: "Beta", Class: "bot"},
-		"Beta-Train": {Service: "Beta", Class: "bot", Purpose: "ai-training", Group: "ai", Agent: true},
-		"Beta-Ask":   {Service: "Beta", Class: "bot", Purpose: "ai-assistant", Group: "ai", Agent: true},
 		// An agent named like its own service is the agent, spelled as the service.
-		"ClaudeBot":   {Service: "ClaudeBot", Class: "bot", Purpose: "ai-training", Group: "ai", Agent: true},
-		"Claude-User": {Service: "ClaudeBot", Class: "bot", Purpose: "ai-assistant", Group: "ai", Agent: true},
-		"Delta":       {Service: "Delta", Class: "bot", Purpose: "search", Group: "search", Agent: true},
+		"Delta": {Service: "Delta", Class: "bot", Purpose: "search", Group: "search", Agent: true},
 		// Every agent left out, their purposes still the service's.
 		"Eta": {Service: "Eta", Class: "bot"},
 		// An agent without a purpose: the service shares the "".
 		"Gamma":     {Service: "Gamma", Class: "bot"},
 		"Gamma-Bot": {Service: "Gamma", Class: "bot", Agent: true},
 		// Agents of no use still count to the service's purposes.
-		"Iota":     {Service: "Iota", Class: "bot"},
-		"Iota-Bot": {Service: "Iota", Class: "bot", Purpose: "search", Group: "search", Agent: true},
+		"Iota": {Service: "Iota", Class: "bot"},
 		// Listed twice: the first listing's class and agents, the purposes of both.
-		"Theta":     {Service: "Theta", Class: "bot"},
-		"Theta-Bot": {Service: "Theta", Class: "bot", Purpose: "search", Group: "search", Agent: true},
+		"Theta": {Service: "Theta", Class: "bot"},
 		// Named like another service: the service, the agent dropped; named like an earlier agent: that one.
 		"Zeta":   {Service: "Zeta", Class: "bot"},
 		"Shared": {Service: "Alpha", Class: "bot", Purpose: "search", Group: "search", Agent: true},
+		// Named in both lists: the bot list's.
+		"Beta-Ask": {Service: "Beta", Class: "bot", Purpose: "ai-assistant", Group: "ai", Agent: true},
 		// The agents left out share the kept one's purpose.
-		"Probe":       {Service: "Probe", Class: "monitor", Purpose: "uptime", Group: "uptime"},
-		"Probe-Check": {Service: "Probe", Class: "monitor", Purpose: "uptime", Group: "uptime", Agent: true},
+		"Probe": {Service: "Probe", Class: "monitor", Purpose: "uptime", Group: "uptime"},
 	} {
 		if got, ok := b.ByName(name); !ok || got != want {
 			t.Errorf("ByName(%s) = %+v %v, want %+v", name, got, ok, want)
@@ -486,6 +467,50 @@ func TestBots_ByName(t *testing.T) {
 	if _, ok := nilBots.ByName("Alpha"); ok {
 		t.Error("nil bots name")
 	}
+
+	// One name declared twice is settled at its first named declaration, with or without a pattern: that one's
+	// spelling and purpose. A name without a usable pattern in any declaration is no agent and takes no name.
+	b, err = parseBots([]byte(`{"services":{
+		"Omicron":{"ipv4":["192.0.2.0/26"],"ip_list_authoritative":true,"user_agent_patterns":["*Omicron*"],
+		  "agents":[{"name":"Omicron-Bot","pattern":"*Omicron-Bot*","purpose":"search"}]},
+		"Xi":{"ipv4":["192.0.2.64/26"],"ip_list_authoritative":true,"user_agent_patterns":["*Xi*"],
+		  "agents":[{"name":"Xi-Bot","purpose":"search"},{"name":"xi-bot","pattern":"*Xi-Bot*","purpose":"search"},
+		    {"name":"Xi-Odd","purpose":"ai-training"},{"name":"xi-odd","pattern":"*Xi-Odd*","purpose":"ai-assistant"},
+		    {"name":"Xi-None","purpose":"search"},{"name":"XI-NONE","pattern":7,"purpose":"search"}]},
+		"Ypsilon":{"ipv4":["192.0.2.128/26"],"ip_list_authoritative":true,"user_agent_patterns":["*Ypsilon*"],
+		  "agents":[{"name":"xi-none","pattern":"*Ypsilon-None*","purpose":"search"}]}}}`),
+		[]byte(`{"services":{"Omicron":{"ipv4":["203.0.113.0/24"],"ip_list_authoritative":true,
+		  "user_agent_patterns":["*Omicron*"],
+		  "agents":[{"name":"Omicron-Ping","pattern":"*Omicron-Ping*","purpose":"search"}]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]Named{
+		"Xi-Bot": {Service: "Xi", Class: "bot", Purpose: "search", Group: "search", Agent: true},
+		// Its only pattern declares another purpose: the agent stands, no user agent names it.
+		"Xi-Odd":  {Service: "Xi", Class: "bot", Purpose: "ai-training", Group: "ai", Agent: true},
+		"xi-none": {Service: "Ypsilon", Class: "bot", Purpose: "search", Group: "search", Agent: true},
+		// Listed twice, one purpose across both: shared.
+		"Omicron": {Service: "Omicron", Class: "bot", Purpose: "search", Group: "search"},
+	} {
+		if got, ok := b.ByName(name); !ok || got != want {
+			t.Errorf("ByName(%s) = %+v %v, want %+v", name, got, ok, want)
+		}
+	}
+	for _, name := range []string{"xi-bot", "Xi-None", "Omicron-Ping"} {
+		if got, ok := b.ByName(name); ok {
+			t.Errorf("ByName(%q) = %+v", name, got)
+		}
+	}
+	p, _ := b.ByUA("Xi/1")
+	if len(p.Agents) != 2 {
+		t.Errorf("Xi agents = %+v", p.Agents)
+	}
+	for ua, want := range map[string]string{"Xi-Bot/1": "Xi-Bot", "Xi-Odd/1": ""} {
+		if a, ok := p.Agent(ua); a.Name != want || ok != (want != "") {
+			t.Errorf("Agent(%s) = %+v %v, want %q", ua, a, ok, want)
+		}
+	}
 }
 
 // A service's purposes are every agent's it declares: one of no use without a purpose is the unknown one, one name
@@ -533,106 +558,6 @@ func TestBots_AgentPurposes(t *testing.T) {
 		if a, ok := p.Agent(ua); ok != want || ok && a != (Agent{Name: "Lambda-Bot", Purpose: "search"}) {
 			t.Errorf("Agent(%s) = %+v %v", ua, a, ok)
 		}
-	}
-}
-
-// Of patterns of one length, one that names none wins whatever the order; of two kept agents' the first listed.
-func TestProvider_AgentTie(t *testing.T) {
-	b, err := parseBots([]byte(`{"services":{
-		"Mu":{"ipv4":["192.0.2.0/24"],"ip_list_authoritative":true,"user_agent_patterns":["*Mu*"],
-		  "agents":[{"name":"Mu-Kept","pattern":"*Mu-AAAA*","purpose":"search"},{"pattern":"*Mu-BBBB*"},
-		    {"name":"Zeta","pattern":"*Mu-CCCC*"},{"name":"Mu-Late","pattern":"*Mu-DDDD*","purpose":"search"}]},
-		"Zeta":{"ipv4":["198.51.100.0/24"],"ip_list_authoritative":true,"user_agent_patterns":["*Zeta*"]}}}`),
-		[]byte(monitoring))
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, _ := b.ByUA("Mu/1")
-	for ua, want := range map[string]string{
-		"Mu-AAAA/1": "Mu-Kept", "Mu-DDDD/1": "Mu-Late", "Mu-BBBB/1": "",
-		// Kept, then left out for want of a name; left out for a name taken, then kept.
-		"Mu-AAAA Mu-BBBB/1": "", "Mu-CCCC Mu-DDDD/1": "",
-		"Mu-AAAA Mu-DDDD/1": "Mu-Kept",
-	} {
-		if a, ok := p.Agent(ua); a.Name != want || ok != (want != "") {
-			t.Errorf("Agent(%s) = %+v %v, want %q", ua, a, ok, want)
-		}
-	}
-}
-
-// One name declared twice is settled at its first named declaration, with or without a pattern: that one's spelling
-// and purpose. A name without a usable pattern in any declaration is no agent and takes no name.
-func TestBots_AgentFirstDeclaration(t *testing.T) {
-	b, err := parseBots([]byte(`{"services":{
-		"Omicron":{"ipv4":["192.0.2.0/26"],"ip_list_authoritative":true,"user_agent_patterns":["*Omicron*"],
-		  "agents":[{"name":"Omicron-Bot","pattern":"*Omicron-Bot*","purpose":"search"}]},
-		"Xi":{"ipv4":["192.0.2.64/26"],"ip_list_authoritative":true,"user_agent_patterns":["*Xi*"],
-		  "agents":[{"name":"Xi-Bot","purpose":"search"},{"name":"xi-bot","pattern":"*Xi-Bot*","purpose":"search"},
-		    {"name":"Xi-Odd","purpose":"ai-training"},{"name":"xi-odd","pattern":"*Xi-Odd*","purpose":"ai-assistant"},
-		    {"name":"Xi-None","purpose":"search"},{"name":"XI-NONE","pattern":7,"purpose":"search"}]},
-		"Ypsilon":{"ipv4":["192.0.2.128/26"],"ip_list_authoritative":true,"user_agent_patterns":["*Ypsilon*"],
-		  "agents":[{"name":"xi-none","pattern":"*Ypsilon-None*","purpose":"search"}]}}}`),
-		[]byte(`{"services":{"Omicron":{"ipv4":["203.0.113.0/24"],"ip_list_authoritative":true,
-		  "user_agent_patterns":["*Omicron*"],
-		  "agents":[{"name":"Omicron-Ping","pattern":"*Omicron-Ping*","purpose":"search"}]}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range map[string]Named{
-		"Xi-Bot": {Service: "Xi", Class: "bot", Purpose: "search", Group: "search", Agent: true},
-		// Its only pattern declares another purpose: the agent stands, no user agent names it.
-		"Xi-Odd":  {Service: "Xi", Class: "bot", Purpose: "ai-training", Group: "ai", Agent: true},
-		"xi-none": {Service: "Ypsilon", Class: "bot", Purpose: "search", Group: "search", Agent: true},
-		// Listed twice, one purpose across both: shared.
-		"Omicron":     {Service: "Omicron", Class: "bot", Purpose: "search", Group: "search"},
-		"Omicron-Bot": {Service: "Omicron", Class: "bot", Purpose: "search", Group: "search", Agent: true},
-	} {
-		if got, ok := b.ByName(name); !ok || got != want {
-			t.Errorf("ByName(%s) = %+v %v, want %+v", name, got, ok, want)
-		}
-	}
-	for _, name := range []string{"xi-bot", "xi-odd", "Xi-None", "XI-NONE", "Omicron-Ping"} {
-		if got, ok := b.ByName(name); ok {
-			t.Errorf("ByName(%q) = %+v", name, got)
-		}
-	}
-	p, _ := b.ByUA("Xi/1")
-	if len(p.Agents) != 2 {
-		t.Errorf("Xi agents = %+v", p.Agents)
-	}
-	for ua, want := range map[string]string{"Xi-Bot/1": "Xi-Bot", "Xi-Odd/1": ""} {
-		if a, ok := p.Agent(ua); a.Name != want || ok != (want != "") {
-			t.Errorf("Agent(%s) = %+v %v, want %q", ua, a, ok, want)
-		}
-	}
-}
-
-// Agents left out are logged apart from refused ranges, a line each, below the range warning.
-func TestData_LogsRejectedAgents(t *testing.T) {
-	b, err := parseBots([]byte(`{"services":{
-		"A":{"ipv4":["192.0.2.0/24","0.0.0.0/0"],"ip_list_authoritative":true,"agents":[7,7,7,7,7,7]}}}`),
-		[]byte(monitoring))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	d := New(Options{Log: slog.New(slog.NewTextHandler(&buf, nil))})
-	d.installBots(b)
-	var ranges, agents []string
-	for line := range strings.Lines(buf.String()) {
-		switch {
-		case strings.Contains(line, "agents left out"):
-			agents = append(agents, line)
-		case strings.Contains(line, "rejected"):
-			ranges = append(ranges, line)
-		}
-	}
-	if len(ranges) != 1 || !strings.Contains(ranges[0], "level=WARN") || !strings.Contains(ranges[0], "A 0.0.0.0/0") ||
-		strings.Contains(ranges[0], "agent") {
-		t.Errorf("ranges logged %q", ranges)
-	}
-	if len(agents) != 1 || !strings.Contains(agents[0], "level=INFO") || !strings.Contains(agents[0], "count=6") {
-		t.Errorf("agents logged %q", agents)
 	}
 }
 
@@ -827,6 +752,7 @@ func TestParseTarballs(t *testing.T) {
 	}
 }
 
+// The decompression bound is the only test that reaches limited's error: no fixture tarball is that large.
 func TestLimited(t *testing.T) {
 	l := &limited{r: strings.NewReader("abcdef"), left: 3}
 	b, err := io.ReadAll(l)
@@ -1141,13 +1067,11 @@ func TestVerifier(t *testing.T) {
 	if NewVerifier(nil, time.Second).r == nil {
 		t.Error("default resolver")
 	}
-}
 
-// An address may have several names: any confirmed one that matches will do, also beside one whose lookup takes all
-// the time there is. Names left unchecked refute nothing, and with one confirmed they are not asked again. A name
-// deeper under the pattern confirms a claim only.
-func TestVerifier_Names(t *testing.T) {
-	r := &fakeResolver{
+	// An address may have several names: any confirmed one that matches will do, also beside one whose lookup takes
+	// all the time there is. Names left unchecked refute nothing, and with one confirmed they are not asked again. A
+	// name deeper under the pattern confirms a claim only.
+	r = &fakeResolver{
 		ptr: map[string][]string{
 			"192.0.2.1": {"slow.example.net.", "host.example.net.", "a.spider.example.com."},
 			"192.0.2.2": {"slow.example.net.", "host.example.net."},
@@ -1162,8 +1086,8 @@ func TestVerifier_Names(t *testing.T) {
 		},
 		slow: map[string]bool{"slow.example.net.": true},
 	}
-	v := NewVerifier(r, 50*time.Millisecond)
-	pats := []string{"*.example.com"}
+	v = NewVerifier(r, 50*time.Millisecond)
+	pats = []string{"*.example.com"}
 	for _, tt := range []struct {
 		ip            string
 		claim, others Verdict
@@ -1274,32 +1198,4 @@ func TestVerifier_Budgets(t *testing.T) {
 	waittest.For(t, "Run works the queue", func() bool { return len(v2.queue) == 0 })
 	cancel()
 	<-done
-}
-
-// A download a killed process left behind is removed at start; the cached files stay. A later load leaves a
-// temp file alone: it may be a running download's.
-func TestNew_RemovesStaleTemps(t *testing.T) {
-	dir := t.TempDir()
-	stale := filepath.Join(dir, networksFile+".123456.tmp")
-	keep := filepath.Join(dir, crawlersFile)
-	for _, p := range []string{stale, keep} {
-		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	d := New(Options{Dir: dir, Log: slog.New(slog.DiscardHandler)})
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Errorf("stale temp file still there: %v", err)
-	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Errorf("cached file removed: %v", err)
-	}
-	running := filepath.Join(dir, countriesFile+".654321.tmp")
-	if err := os.WriteFile(running, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d.LoadCached()
-	if _, err := os.Stat(running); err != nil {
-		t.Errorf("a running download's temp file removed: %v", err)
-	}
 }

@@ -69,15 +69,14 @@ func fetch(h http.Handler, auth fetchAuth) *httptest.ResponseRecorder {
 	return w
 }
 
-func TestAbusersHandlerOff(t *testing.T) {
-	h := fetchHandler(t)
-	h.KeyHashes = nil
-	if w := fetch(h, basic("x", testKey)); w.Code != http.StatusNotFound {
-		t.Errorf("status %d, want 404", w.Code)
-	}
-}
-
+// No key configured: the route is off (404). Otherwise a wrong key is refused with 401 and never recorded.
 func TestAbusersHandlerRefuses(t *testing.T) {
+	off := fetchHandler(t)
+	off.KeyHashes = nil
+	if w := fetch(off, basic("x", testKey)); w.Code != http.StatusNotFound {
+		t.Errorf("no keys: status %d, want 404", w.Code)
+	}
+
 	h := fetchHandler(t)
 	listed(t, h.Store, "203.0.113.5/32")
 	for name, auth := range map[string]fetchAuth{

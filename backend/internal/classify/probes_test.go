@@ -152,7 +152,7 @@ func TestFamilyReason(t *testing.T) {
 
 // The probes are reasons: no class changes by them, and two browsers of one user agent are not added up.
 func TestPass_ProbesAreReasons(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 		Accepted: 5}}); err != nil {
 		t.Fatal(err)

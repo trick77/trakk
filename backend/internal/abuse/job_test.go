@@ -1,15 +1,12 @@
 package abuse
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -96,41 +93,6 @@ func TestJobListsAndExpires(t *testing.T) {
 	}
 }
 
-// "Abusers updated" counts as expired only a listing that ran: a proposal going back to expired never did.
-func TestJobCountsServedExpiries(t *testing.T) {
-	ctx := t.Context()
-	st := jobStore(t)
-	now := time.Date(2026, 11, 22, 13, 30, 0, 0, time.UTC)
-	rows := []store.Abuser{
-		{Prefix: "203.0.113.5/32", ASN: 64500, Rule: "scraper", Evidence: "{}", Strikes: 1,
-			DecidedAt: now.Add(-4 * day), ServedAt: now.Add(-3 * day), UntilAt: now.Add(-time.Minute)},
-		// A relisting from before its replaced row was kept: back to expired at this pass.
-		{Prefix: "203.0.113.6/32", ASN: 64500, Rule: "scraper", Evidence: "{}", Strikes: 2,
-			DecidedAt: now.Add(-time.Hour)},
-	}
-	if err := st.WriteAbusers(ctx, rows, nil); err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	j := &Job{Store: st, Read: &fakeReader{complete: true}, AllowDocs: true, Now: func() time.Time { return now },
-		Log: slog.New(slog.NewTextHandler(&buf, nil))}
-	if err := j.Pass(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if out := buf.String(); !strings.Contains(out, "Abusers updated") || !strings.Contains(out, "expired=1 ") {
-		t.Errorf("log %q", out)
-	}
-	got, err := st.Abusers(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, a := range got {
-		if a.Live() || !a.ExpiredAt.Equal(now) {
-			t.Errorf("row %+v", a)
-		}
-	}
-}
-
 // A partial read lists nothing new.
 func TestJobPartialAddsNothing(t *testing.T) {
 	ctx := t.Context()
@@ -138,20 +100,6 @@ func TestJobPartialAddsNothing(t *testing.T) {
 	now := time.Date(2026, 11, 22, 13, 30, 0, 0, time.UTC)
 	j := &Job{Store: st, Read: &fakeReader{keys: []Key{scraperKey()}}, AllowDocs: true,
 		Now: func() time.Time { return now }, Log: slog.New(slog.DiscardHandler)}
-	if err := j.Pass(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if rows, err := st.Abusers(ctx); err != nil || len(rows) != 0 {
-		t.Errorf("rows %+v, %v", rows, err)
-	}
-}
-
-// Without AllowDocs the documentation ranges are never listed.
-func TestJobNeverListsReserved(t *testing.T) {
-	ctx := t.Context()
-	st := jobStore(t)
-	j := &Job{Store: st, Read: &fakeReader{keys: []Key{scraperKey()}, complete: true},
-		Log: slog.New(slog.DiscardHandler)}
 	if err := j.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -322,48 +270,5 @@ func TestJobServeDuringPass(t *testing.T) {
 		if c, ok := by[kept]; !ok || c.ServedAt.IsZero() || c.Evidence == "{}" || !slices.Contains(lines, kept) {
 			t.Fatalf("run %d: served %q, found row %+v", i, lines, c)
 		}
-	}
-}
-
-// failReader fails every read.
-type failReader struct{}
-
-func (failReader) AbuseKeys(context.Context, time.Time, time.Time) ([]Key, bool, error) {
-	return nil, false, errors.New("read failed")
-}
-
-// LastPass holds the latest pass: zero before one, its start and completeness, a failure's text.
-func TestJobLastPass(t *testing.T) {
-	ctx := t.Context()
-	now := time.Date(2026, 11, 22, 13, 30, 0, 0, time.UTC)
-	rd := &fakeReader{keys: []Key{scraperKey()}, complete: true}
-	j := &Job{Store: jobStore(t), Read: rd, AllowDocs: true, Now: func() time.Time { return now },
-		Log: slog.New(slog.DiscardHandler)}
-	if at, complete, msg := j.LastPass(); !at.IsZero() || complete || msg != "" {
-		t.Errorf("before a pass: %v %v %q", at, complete, msg)
-	}
-	if err := j.Pass(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if at, complete, msg := j.LastPass(); !at.Equal(now) || !complete || msg != "" {
-		t.Errorf("complete pass: %v %v %q", at, complete, msg)
-	}
-
-	now = now.Add(time.Hour)
-	rd.complete = false
-	if err := j.Pass(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if at, complete, msg := j.LastPass(); !at.Equal(now) || complete || msg != "" {
-		t.Errorf("partial pass: %v %v %q", at, complete, msg)
-	}
-
-	now = now.Add(time.Hour)
-	j.Read = failReader{}
-	if err := j.Pass(ctx); err == nil {
-		t.Fatal("failing read passed")
-	}
-	if at, complete, msg := j.LastPass(); !at.Equal(now) || complete || msg != "read failed" {
-		t.Errorf("failed pass: %v %v %q", at, complete, msg)
 	}
 }

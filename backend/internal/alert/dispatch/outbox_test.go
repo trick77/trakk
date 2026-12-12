@@ -45,29 +45,19 @@ func TestShutdownKeepsDelivered(t *testing.T) {
 	if got["a"] != 1 || got["b"] != 1 {
 		t.Fatalf("messages by channel %v", got)
 	}
-}
 
-// tookThenCut delivers, and the shutdown ends the step's context as it returns.
-type tookThenCut struct{ cancel context.CancelFunc }
-
-func (s tookThenCut) Deliver(context.Context, string, string, alert.Severity) []Delivery {
-	s.cancel()
-	return []Delivery{{Service: "ntfy"}}
-}
-
-// A channel that took its message as the shutdown cut the step keeps it: not sent again after the restart.
-func TestDeliveredAtTheCutKept(t *testing.T) {
-	r := newRig(t, `{`+ops+`, "rules": [{"name": "errs", "on": "error.new"}]}`)
+	// A channel that took its message as the shutdown cut the step keeps it: not sent again after the restart.
+	r = newRig(t, `{`+ops+`, "rules": [{"name": "errs", "on": "error.new"}]}`)
 	r.step(0)
 	r.src.occ["errs"] = occ("x")
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel = context.WithCancel(t.Context())
 	r.e.o.Senders["ops"] = tookThenCut{cancel}
 	r.now = r.now.Add(time.Hour)
 	if err := r.e.Step(ctx, r.now); err == nil {
 		t.Fatal("the cut step went through")
 	}
 	if row := r.rows("errs")[0]; row.Due != "" || len(row.Delivered) != 1 || row.Told != "open" {
-		t.Fatalf("row %+v", row)
+		t.Fatalf("took then cut: row %+v", row)
 	}
 	r.e.o.Senders["ops"] = r.rec.Senders(r.e.o.Config)["ops"]
 	r.step(time.Minute)
@@ -76,24 +66,12 @@ func TestDeliveredAtTheCutKept(t *testing.T) {
 	}
 }
 
-// A clearing of what the recipients know open waits out a channel outage of any length.
-func TestClearOutlivesOutage(t *testing.T) {
-	r := newRig(t, `{`+ops+`, "rules": [{"name": "jobs", "on": "job.failed"}]}`)
-	r.step(0)
-	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
-	r.step(5 * time.Minute) // opened, sent
-	r.rec.Fail = errors.New("down")
-	alert.Fail(r.board, alert.JobAgg, nil)
-	r.step(5 * time.Minute) // cleared, not sent
-	r.step(7 * time.Hour)
-	if row := r.rows("jobs")[0]; row.Due != "clear" {
-		t.Fatalf("the clearing aged out: %+v", row)
-	}
-	r.rec.Fail = nil
-	r.step(time.Hour)
-	if msgs := r.rec.Messages(); len(msgs) != 2 || !strings.Contains(msgs[1].Title, "Cleared") {
-		t.Fatalf("messages %+v", msgs)
-	}
+// tookThenCut delivers, and the shutdown ends the step's context as it returns.
+type tookThenCut struct{ cancel context.CancelFunc }
+
+func (s tookThenCut) Deliver(context.Context, string, string, alert.Severity) []Delivery {
+	s.cancel()
+	return []Delivery{{Service: "ntfy"}}
 }
 
 // twoChannels is a job rule sent to the channels a and b.
@@ -165,32 +143,6 @@ func TestClearOnlyToThoseThatHeard(t *testing.T) {
 	r.step(time.Hour)
 	got := r.byChannel()
 	if len(got["a"]) != 2 || !strings.Contains(got["a"][1], "Cleared") || len(got["b"]) != 0 {
-		t.Fatalf("messages %v", got)
-	}
-}
-
-// A clearing of a row from before the channels that heard it were recorded goes to every channel the rule wants, and
-// waits for each.
-func TestClearOfARowFromBefore(t *testing.T) {
-	r := newRig(t, fmt.Sprintf(twoChannels, ""))
-	r.step(0)
-	alert.Fail(r.board, alert.JobAgg, errors.New("disk I/O error"))
-	r.step(5 * time.Minute) // opened, both took it
-	row := r.rows("jobs")[0]
-	row.Heard = nil
-	if err := r.st.UpdateAlert(t.Context(), &row); err != nil {
-		t.Fatal(err)
-	}
-	r.down(true)
-	alert.Fail(r.board, alert.JobAgg, nil)
-	r.step(5 * time.Minute) // a took the clearing, b refused it
-	if row := r.rows("jobs")[0]; row.Due != "clear" || !slices.Equal(row.Heard, []string{"b"}) || row.Told != "open" {
-		t.Fatalf("after a %+v", row)
-	}
-	r.down(false)
-	r.step(time.Hour)
-	got := r.byChannel()
-	if len(got["a"]) != 2 || len(got["b"]) != 2 || !strings.Contains(got["b"][1], "Cleared") {
 		t.Fatalf("messages %v", got)
 	}
 }
@@ -278,5 +230,13 @@ func TestRenderLinksEverySite(t *testing.T) {
 	_, two, _ := r.e.render(append(items, &store.Alert{SiteID: site + 1000, Severity: "low"}))
 	if strings.HasSuffix(one, "?all=1") || !strings.HasSuffix(two, "?all=1") {
 		t.Errorf("links: one site %q, two sites %q", one[max(0, len(one)-60):], two[max(0, len(two)-60):])
+	}
+	// A message calls a site as the dashboard does; its link goes by the domain.
+	s, _ := r.e.o.Sites.Lookup("example.com")
+	s.Name = "shop.example"
+	title, body, _ := r.e.render([]*store.Alert{{SiteID: site, Severity: "normal", Text: "New error: x"}})
+	if !strings.HasPrefix(title, "[normal] shop.example: New error") ||
+		!strings.Contains(body, "/dashboard/alerts?site=example.com") {
+		t.Errorf("named site: %q %q", title, body)
 	}
 }

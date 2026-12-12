@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"math"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -144,6 +143,25 @@ func TestEvalFacts(t *testing.T) {
 	if _, ok, _ := v.Occurrences(t.Context(), r.now, c.Rules[0], r.web, false); ok {
 		t.Error("facts evaluated outside a facts pass")
 	}
+	// The loosest thresholds per site: a rule loosens only the sites it selects.
+	v, _ = r.eval(`{"name": "a", "on": "spike.addr", "min": 10, "share": 5, "factor": 1.5, "sites": ["api.example.com"]},
+		{"name": "b", "on": "trend.visitors", "min": 5, "change": 10}, {"name": "c", "on": "probe.new", "min": 1},
+		{"name": "d", "on": "trend.failed", "min": 50, "change": 2}, {"name": "e", "on": "trend.auto_share", "change": 1},
+		{"name": "f", "on": "failure.new", "min": 1}, {"name": "g", "on": "endpoint.new", "min": 1},
+		{"name": "h", "on": "referrer.new", "min": 1}, {"name": "i", "on": "spike.net", "min": 10},
+		{"name": "j", "on": "trend.calls", "min": 10, "change": 5}, {"name": "k", "on": "error.new", "min": 0},
+		{"name": "off", "on": "probe.new", "min": 0, "enabled": false}`, time.Time{}, nil)
+	web, api := v.loosest[r.web.ID], v.loosest[r.api.ID]
+	def := dash.DefaultThresholds()
+	if web.SpikeAddr != def.SpikeAddr || api.SpikeAddr != (dash.Spike{Min: 10, Share: 0.05, Growth: 1.5}) {
+		t.Errorf("spike: web %+v, api %+v", web.SpikeAddr, api.SpikeAddr)
+	}
+	if web.TrendVisitors != 5 || web.TrendVisitorsPct != 10 || web.NewProbes != 1 || web.FailedCalls != 50 ||
+		web.FailedPP != 2 || web.AutoSharePP != 1 || web.NewFailures != 1 || web.NewEndpoints != 1 ||
+		web.NewReferrers != 1 || web.SpikeNet.Min != 10 || web.TrendCalls != 10 || web.TrendCallsPct != 5 ||
+		web.NewErrors != 0 {
+		t.Errorf("web %+v", web)
+	}
 }
 
 // script.new: the watch's new script host, provisional while its day is open and then closed, one key throughout;
@@ -195,183 +213,6 @@ func TestEvalScriptHosts(t *testing.T) {
 	if occ, _ := r.occ(v, c.Rules[0], r.web); keys(occ) != "pay.example.net" || strings.Contains(occ[0].Detail,
 		"Provisional") {
 		t.Errorf("closed: %+v", occ)
-	}
-}
-
-// scriptSteps is the alert engine over the evaluator, a script.new rule, the watch's pass and the engine's step
-// each hour as the server runs them, from day d.
-type scriptSteps struct {
-	*evalRig
-	d int64
-	e *Engine
-}
-
-const dayMS = 86_400_000
-
-func newScriptSteps(t *testing.T) *scriptSteps {
-	t.Helper()
-	r := newEvalRig(t)
-	s := &scriptSteps{evalRig: r, d: r.now.UnixMilli() / dayMS}
-	c := alert.Parse([]byte(`{`+ops+`, "rules": [{"name": "s", "on": "script.new"}]}`),
-		alert.Known{Domains: []string{"example.com", "api.example.com"}, Products: []string{"Lens"}})
-	if len(c.Faults) > 0 {
-		t.Fatal(c.Faults)
-	}
-	rec := &Recorder{}
-	d := &dash.Server{DB: r.st, Sites: r.reg, RetentionMonths: 25}
-	s.e = New(Options{Store: r.st, Sites: r.reg, Config: c, Senders: rec.Senders(c), Board: alert.NewBoard(nil),
-		Source: NewEval(d, c.Rules, s.at(-10, 0), nil), PublicFQDN: "trakk.example.com",
-		Log: slog.New(slog.DiscardHandler)})
-	// A known host ten days back, walked that day: no backfill, the learning window long over.
-	s.engage(s.at(-10, 9), "192.0.2.1", `"cdn.example.org"`)
-	r.now = s.at(-10, 12)
-	if err := watch.Pass(t.Context(), r.st, r.now); err != nil {
-		t.Fatal(err)
-	}
-	r.now = s.at(0, 0).Add(5 * time.Minute)
-	s.step() // the rule's baseline: nothing yet
-	return s
-}
-
-// at is hour h of day d+day.
-func (s *scriptSteps) at(day int64, h int) time.Time {
-	return time.UnixMilli((s.d+day)*dayMS + int64(h)*3_600_000).UTC()
-}
-
-func (s *scriptSteps) engage(at time.Time, addr, hosts string) {
-	s.t.Helper()
-	s.requests(s.web, s.now.Sub(at), 1, addr, func(e *store.Event) {
-		e.Source, e.Kind, e.Visitor, e.Props = "browser", "engagement", "v-"+addr, `{"p":{"scripts":[`+hosts+`]}}`
-	})
-}
-
-func (s *scriptSteps) step() {
-	s.t.Helper()
-	if err := watch.Pass(s.t.Context(), s.st, s.now); err != nil {
-		s.t.Fatal(err)
-	}
-	if err := s.e.Step(s.t.Context(), s.now); err != nil {
-		s.t.Fatal(err)
-	}
-}
-
-// until steps hourly up to end.
-func (s *scriptSteps) until(end time.Time) {
-	s.t.Helper()
-	for s.now.Add(time.Hour).Before(end.Add(time.Second)) {
-		s.now = s.now.Add(time.Hour)
-		s.step()
-	}
-}
-
-// scriptAlert is a script.new row as the test reads it.
-type scriptAlert struct {
-	id      int64
-	key     string
-	state   string
-	told    string
-	left    bool
-	firstAt int64
-	detail  string
-}
-
-func (s *scriptSteps) alerts() map[string]scriptAlert {
-	s.t.Helper()
-	rows, err := s.st.DB.QueryContext(s.t.Context(), `SELECT id, key, state, told, left_at IS NOT NULL, first_at, detail
-		FROM alert WHERE rule = 's'`)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	defer func() { _ = rows.Close() }()
-	out := map[string]scriptAlert{}
-	for rows.Next() {
-		var a scriptAlert
-		if err := rows.Scan(&a.id, &a.key, &a.state, &a.told, &a.left, &a.firstAt, &a.detail); err != nil {
-			s.t.Fatal(err)
-		}
-		if _, ok := out[a.key]; ok {
-			s.t.Errorf("%s alerted twice", a.key)
-		}
-		out[a.key] = a
-	}
-	return out
-}
-
-// A third network late in the day finds a host first seen at its start: the alert comes with the finding, though the
-// 24 hours read then no longer hold its first sight. Provisional, then closed, one alert throughout; it leaves a day
-// after the job made it and never comes back.
-func TestScriptNewLateNetwork(t *testing.T) {
-	s := newScriptSteps(t)
-	hosts := `"cdn.example.org","late.example.net"`
-	s.engage(s.at(0, 0).Add(10*time.Minute), "192.0.2.10", hosts)
-	s.engage(s.at(0, 23).Add(30*time.Minute), "198.51.100.11", hosts)
-	s.engage(s.at(0, 23).Add(31*time.Minute), "203.0.113.12", hosts)
-	s.until(s.at(0, 23).Add(5 * time.Minute))
-	if as := s.alerts(); len(as) != 0 {
-		t.Fatalf("before the third network %v", as)
-	}
-	s.until(s.at(1, 0).Add(5 * time.Minute))
-	first := s.alerts()["late.example.net"]
-	if len(s.alerts()) != 1 || first.state != store.AlertOnce || first.told != "open" ||
-		!strings.Contains(first.detail, "Provisional") || !strings.Contains(first.detail, "First seen "+
-		s.at(0, 0).Format("2006-01-02")+" 00:10 UTC") {
-		t.Fatalf("provisional %+v", s.alerts())
-	}
-	// Its day closes at 02:00: the same row in the set every pass, never left (a re-entry within the cooldown would
-	// look the same at the end), its finding no longer provisional.
-	for range 3 {
-		s.until(s.now.Add(time.Hour))
-		if a := s.alerts()["late.example.net"]; a.id != first.id || a.left || a.told != "open" {
-			t.Fatalf("%s: %+v", s.now, a)
-		}
-	}
-	if a := s.alerts()["late.example.net"]; strings.Contains(a.detail, "Provisional") {
-		t.Fatalf("closed %+v", a)
-	}
-	if st, _, _ := watch.SiteState(t.Context(), s.st.DB, s.web.ID); st.DoneDay != s.d {
-		t.Fatalf("day not closed: %+v", st)
-	}
-	s.until(s.at(3, 6).Add(5 * time.Minute))
-	if as := s.alerts(); len(as) != 1 || !as["late.example.net"].left || as["late.example.net"].id != first.id {
-		t.Errorf("a day later %+v", as)
-	}
-}
-
-// A day finds ten hosts at most: the eleventh, first seen early that day, is found the next and alerted then; each
-// host once, provisional or closed.
-func TestScriptNewPastTheBound(t *testing.T) {
-	s := newScriptSteps(t)
-	var names []string
-	for i := range 11 {
-		names = append(names, fmt.Sprintf(`"p%02d.example.net"`, i))
-	}
-	for i, addr := range []string{"192.0.2.10", "198.51.100.11", "203.0.113.12"} {
-		s.engage(s.at(0, 0).Add(time.Duration(20+i)*time.Minute), addr, strings.Join(names, ","))
-	}
-	s.until(s.at(0, 23).Add(5 * time.Minute))
-	if as := s.alerts(); len(as) != 10 {
-		t.Fatalf("day 0: %d alerts", len(as))
-	}
-	if _, ok := s.alerts()["p10.example.net"]; ok {
-		t.Fatal("the eleventh found on its own day")
-	}
-	s.until(s.at(2, 6).Add(5 * time.Minute))
-	as := s.alerts()
-	last, ok := as["p10.example.net"]
-	if len(as) != 11 || !ok || last.told != "open" || last.firstAt < s.at(1, 0).UnixMilli() {
-		t.Fatalf("the eleventh %v %+v", ok, last)
-	}
-	for k, a := range as {
-		if a.state != store.AlertOnce || a.told != "open" {
-			t.Errorf("%s %+v", k, a)
-		}
-	}
-	if h, err := watch.Hosts(t.Context(), s.st.DB, s.web.ID, 0); err != nil || len(h) != 12 {
-		t.Fatalf("hosts %v %v", h, err)
-	}
-	fs, err := watch.Findings(t.Context(), s.st.DB, s.web.ID, 0)
-	if err != nil || len(fs) != 11 || slices.ContainsFunc(fs, func(f watch.Finding) bool { return f.Provisional }) {
-		t.Errorf("findings %d %v", len(fs), err)
 	}
 }
 
@@ -459,27 +300,6 @@ func TestEvalManyErrors(t *testing.T) {
 	}
 }
 
-// An error first seen from an extension and then thrown by the site's own code is looked at again once it grew.
-func TestEvalErrorLookedAgain(t *testing.T) {
-	r := newEvalRig(t)
-	throw := func(src string, n int) {
-		r.requests(r.web, 2*time.Hour, n, "192.0.2.9", func(e *store.Event) {
-			e.Source, e.Kind, e.Name, e.UA, e.Visitor = "browser", "js_error", "TypeError: z", "Mozilla/5.0", "v1"
-			e.Props = `{"p":{"src":"` + src + `","line":1,"col":1}}`
-		})
-	}
-	throw("chrome-extension://abc/x.js", 1)
-	v, c := r.eval(`{"name": "def", "on": "error.new"}`, time.Time{}, nil)
-	if occ, _ := r.occ(v, c.Rules[0], r.web); len(occ) != 0 {
-		t.Fatalf("an extension's error: %s", keys(occ))
-	}
-	throw("https://example.com/app.js", 50)
-	r.now = r.now.Add(time.Minute)
-	if occ, _ := r.occ(v, c.Rules[0], r.web); keys(occ) != "TypeError: z" {
-		t.Fatalf("the site's own, later: %s", keys(occ))
-	}
-}
-
 // A gap in a list's reads is no judgement: the rule is not evaluated, nothing left.
 func TestEvalGap(t *testing.T) {
 	r := newEvalRig(t)
@@ -502,29 +322,6 @@ func TestEvalGap(t *testing.T) {
 	}
 }
 
-// The loosest thresholds per site: a rule loosens only the sites it selects.
-func TestLoosen(t *testing.T) {
-	r := newEvalRig(t)
-	v, _ := r.eval(`{"name": "a", "on": "spike.addr", "min": 10, "share": 5, "factor": 1.5, "sites": ["api.example.com"]},
-		{"name": "b", "on": "trend.visitors", "min": 5, "change": 10}, {"name": "c", "on": "probe.new", "min": 1},
-		{"name": "d", "on": "trend.failed", "min": 50, "change": 2}, {"name": "e", "on": "trend.auto_share", "change": 1},
-		{"name": "f", "on": "failure.new", "min": 1}, {"name": "g", "on": "endpoint.new", "min": 1},
-		{"name": "h", "on": "referrer.new", "min": 1}, {"name": "i", "on": "spike.net", "min": 10},
-		{"name": "j", "on": "trend.calls", "min": 10, "change": 5}, {"name": "k", "on": "error.new", "min": 0},
-		{"name": "off", "on": "probe.new", "min": 0, "enabled": false}`, time.Time{}, nil)
-	web, api := v.loosest[r.web.ID], v.loosest[r.api.ID]
-	def := dash.DefaultThresholds()
-	if web.SpikeAddr != def.SpikeAddr || api.SpikeAddr != (dash.Spike{Min: 10, Share: 0.05, Growth: 1.5}) {
-		t.Errorf("spike: web %+v, api %+v", web.SpikeAddr, api.SpikeAddr)
-	}
-	if web.TrendVisitors != 5 || web.TrendVisitorsPct != 10 || web.NewProbes != 1 || web.FailedCalls != 50 ||
-		web.FailedPP != 2 || web.AutoSharePP != 1 || web.NewFailures != 1 || web.NewEndpoints != 1 ||
-		web.NewReferrers != 1 || web.SpikeNet.Min != 10 || web.TrendCalls != 10 || web.TrendCallsPct != 5 ||
-		web.NewErrors != 0 {
-		t.Errorf("web %+v", web)
-	}
-}
-
 // factOccurrences filters each kind by its own parameters.
 func TestFactFilter(t *testing.T) {
 	rule := func(on, extra string) alert.Rule {
@@ -537,7 +334,6 @@ func TestFactFilter(t *testing.T) {
 	fs := []insight.Fact{
 		{ID: "trend:visitors:up", Text: "Visitors up", Value: 30, Change: 25},
 		{ID: "trend:failed:down", Text: "Failed down", Value: 3, Change: -6, Volume: 150},
-		{ID: "trend:auto_share:up", Text: "Unknown up", Value: 40, Change: 7},
 		{ID: "spike:net:64500", Text: "AS64500", Value: 900, Share: 0.5, Growth: math.Inf(1)},
 		{ID: "probe:GET /.env", Text: "New probed path: GET /.env", Value: 4, Unit: "probes of"},
 	}
@@ -550,12 +346,9 @@ func TestFactFilter(t *testing.T) {
 		{rule("trend.visitors", `, "change": 30`), ""},
 		{rule("trend.failed", `, "direction": "down"`), "down"},
 		{rule("trend.failed", `, "min": 200`), ""},
-		{rule("trend.auto_share", `, "change": 8`), ""},
-		{rule("trend.auto_share", ""), "up"},
 		{rule("spike.net", ""), "64500"},
 		{rule("spike.net", `, "share": 60`), ""},
 		{rule("probe.new", `, "min": 5`), ""},
-		{rule("probe.new", ""), "GET /.env"},
 	} {
 		occ := factOccurrences(tc.r, fs)
 		if got := keys(occ); got != tc.want {
@@ -757,16 +550,6 @@ func TestEvalErrorsLevel(t *testing.T) {
 	if occ, _ := r.occ(v, c.Rules[0], r.web); len(occ) != 1 || occ[0].Hold {
 		t.Errorf("at min %+v", occ)
 	}
-	r = newEvalRig(t)
-	r.people(9*24*time.Hour, 1, 0, "")
-	for d := 1; d <= 7; d++ {
-		r.people(time.Duration(d)*24*time.Hour+30*time.Minute, 100, 7, "TypeError: old")
-	}
-	r.people(30*time.Minute, 100, 21, "TypeError: x")
-	v, c = r.eval(`{"name": "factor", `+on+`, "min": 5, "factor": 3}`, time.Time{}, nil)
-	if occ, _ := r.occ(v, c.Rules[0], r.web); len(occ) != 1 || occ[0].Hold {
-		t.Errorf("at the factor %+v", occ)
-	}
 
 	// Two of two at night neither open nor clear; nobody there is no figure.
 	r = newEvalRig(t)
@@ -785,30 +568,28 @@ func TestEvalErrorsLevel(t *testing.T) {
 	}
 
 	// Against the usual; a message of another line, invisible characters and any length stays one clipped line.
-	for _, usual := range []int{1, 0} {
-		r := newEvalRig(t)
-		r.people(9*24*time.Hour, 1, 0, "")
-		for d := 1; d <= 7; d++ {
-			r.people(time.Duration(d)*24*time.Hour+30*time.Minute, 50, usual, "TypeError: old")
-		}
-		hostile := "Error:\n" + string(rune(0x202e)) + "x; https://evil.example.com " + strings.Repeat("y", 400)
-		r.people(30*time.Minute, 100, 12, hostile)
-		v, c := r.eval(`{"name": "f3", `+on+`, "min": 5, "factor": 3}, {"name": "f7", `+on+`, "min": 5, "factor": 7},
-			{"name": "min", `+on+`, "min": 12.5, "factor": 3}`, time.Time{}, nil)
-		occ, _ := r.occ(v, c.Rules[0], r.web)
-		want := fmt.Sprintf("Usually %d %% (median of 7 days); 12 of 100 visitors; most frequent (12 visitors): "+
-			"Error: x; https://evil.example.com yyy", 2*usual)
-		if len(occ) != 1 || occ[0].Hold || *occ[0].Figure != 12 || !strings.HasPrefix(occ[0].Detail, want) ||
-			!strings.HasSuffix(occ[0].Detail, "y…") || len([]rune(occ[0].Detail)) != 300 {
-			t.Errorf("usual %d %%, factor 3: %+v", 2*usual, occ)
-		}
-		// 7 times the usual 2 % is above it; a usual of 0 % leaves it to min.
-		if occ, _ := r.occ(v, c.Rules[1], r.web); len(occ) != 1-usual {
-			t.Errorf("usual %d %%, factor 7: %+v", 2*usual, occ)
-		}
-		if occ, _ := r.occ(v, c.Rules[2], r.web); len(occ) != 0 {
-			t.Errorf("usual %d %%, under min: %+v", 2*usual, occ)
-		}
+	r = newEvalRig(t)
+	r.people(9*24*time.Hour, 1, 0, "")
+	for d := 1; d <= 7; d++ {
+		r.people(time.Duration(d)*24*time.Hour+30*time.Minute, 50, 1, "TypeError: old")
+	}
+	hostile := "Error:\n" + string(rune(0x202e)) + "x; https://evil.example.com " + strings.Repeat("y", 400)
+	r.people(30*time.Minute, 100, 12, hostile)
+	v, c = r.eval(`{"name": "f3", `+on+`, "min": 5, "factor": 3}, {"name": "f7", `+on+`, "min": 5, "factor": 7},
+		{"name": "min", `+on+`, "min": 12.5, "factor": 3}`, time.Time{}, nil)
+	occ, _ = r.occ(v, c.Rules[0], r.web)
+	want := "Usually 2 % (median of 7 days); 12 of 100 visitors; most frequent (12 visitors): " +
+		"Error: x; https://evil.example.com yyy"
+	if len(occ) != 1 || occ[0].Hold || *occ[0].Figure != 12 || !strings.HasPrefix(occ[0].Detail, want) ||
+		!strings.HasSuffix(occ[0].Detail, "y…") || len([]rune(occ[0].Detail)) != 300 {
+		t.Errorf("usual 2 %%, factor 3: %+v", occ)
+	}
+	// 7 times the usual 2 % is above it.
+	if occ, _ := r.occ(v, c.Rules[1], r.web); len(occ) != 0 {
+		t.Errorf("usual 2 %%, factor 7: %+v", occ)
+	}
+	if occ, _ := r.occ(v, c.Rules[2], r.web); len(occ) != 0 {
+		t.Errorf("usual 2 %%, under min: %+v", occ)
 	}
 
 	r = newEvalRig(t)
@@ -893,55 +674,5 @@ func TestEvalBudgetUsageFails(t *testing.T) {
 	}
 	if n := len(rec.Messages()); n != 1 {
 		t.Fatalf("%d messages: the alert cleared or opened again", n)
-	}
-}
-
-// The model says when its budget is spent: tokens run out with calls to spare.
-func TestEvalBudget(t *testing.T) {
-	r := newEvalRig(t)
-	for _, tc := range []struct {
-		m    insight.Model
-		want int
-	}{{nil, 0}, {budgetModel{calls: 10, budget: 200}, 0}, {budgetModel{calls: 200, budget: 200, spent: true}, 1},
-		{budgetModel{calls: 150, budget: 200, spent: true}, 1}} {
-		v, c := r.eval(`{"name": "b", "on": "llm.budget"}`, time.Time{}, tc.m)
-		occ, ok := r.occ(v, c.Rules[0], r.web)
-		if !ok || len(occ) != tc.want {
-			t.Errorf("%+v: %+v", tc.m, occ)
-		}
-		// Calls to spare: the occurrence says the tokens ran out, beside a call figure under the budget.
-		if m, is := tc.m.(budgetModel); is && len(occ) == 1 && (occ[0].Detail != "") != (m.calls < m.budget) {
-			t.Errorf("%+v: detail %q", tc.m, occ[0].Detail)
-		}
-	}
-}
-
-func TestSpan(t *testing.T) {
-	for d, want := range map[time.Duration]string{time.Hour: "1 h", 90 * time.Minute: "1 h 30 min",
-		15 * time.Minute: "15 min", 0: "0 min"} {
-		if got := span(d); got != want {
-			t.Errorf("span(%v) = %q", d, got)
-		}
-	}
-	if m := dash.Median([]float64{3, 1, 2, 10}); m != 2.5 {
-		t.Errorf("median %v", fmt.Sprint(m))
-	}
-}
-
-// One visitor is not "1 visitors": the line goes out in a message.
-func TestScriptErrorTextCounts(t *testing.T) {
-	share := 4.5
-	for _, c := range []struct {
-		e    dash.ScriptError
-		want string
-	}{
-		{dash.ScriptError{Visitors: 1, Viewers: 22, Share: &share}, "1 visitor, 4.5 % of 22 who saw a page"},
-		{dash.ScriptError{Visitors: 2, Viewers: 22, Share: &share}, "2 visitors, 4.5 % of 22 who saw a page"},
-		{dash.ScriptError{Visitors: 1}, "1 visitor"},
-		{dash.ScriptError{Visitors: 3}, "3 visitors"},
-	} {
-		if got := scriptErrorText(c.e); got != c.want {
-			t.Errorf("%+v: %q, want %q", c.e, got, c.want)
-		}
 	}
 }

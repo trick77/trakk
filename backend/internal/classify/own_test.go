@@ -14,7 +14,7 @@ const kumaUA = "Uptime-Kuma/2.5.3"
 // unknown, the same monitor software elsewhere is no claim on the probe, and a list's range over the address does not
 // override it.
 func TestPass_OwnProbe(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	own, err := refdata.ParseOwn([]byte(`{"services":{
 	 "Home Kuma":{"ipv4":["198.51.100.50"],"user_agent_patterns":["Uptime-Kuma/*"]},
 	 "Robot Kuma":{"ipv4":["69.162.124.231"],"user_agent_patterns":["Uptime-Kuma/*"]}}}`))

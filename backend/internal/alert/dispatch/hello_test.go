@@ -65,12 +65,10 @@ func TestHelloQuiet(t *testing.T) {
 	if n := len(r.rec.Messages()); n != 4 {
 		t.Fatalf("%d messages after the quiet time, want 4", n)
 	}
-}
 
-// A failure is recorded for the footer and never quiets the next start's test, a delivery minutes before it
-// neither: that start checks the fix.
-func TestHelloFailure(t *testing.T) {
-	r := newRig(t, helloFile)
+	// A failure is recorded for the footer and never quiets the next start's test, a delivery minutes before it
+	// neither: that start checks the fix.
+	r = newRig(t, helloFile)
 	r.e.o.Hello = true
 	r.helloAt(t.Context(), r.now) // both took one
 	r.rec.Fail = errors.New("refused by ntfy://user:secret@ntfy.example.com/t")

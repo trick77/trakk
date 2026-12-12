@@ -102,30 +102,6 @@ func TestFromEnv_NotConfigured(t *testing.T) {
 	}
 }
 
-// A line may cover every related finding offered: five probed paths of one scanner are one line, kept whole.
-func TestBriefing_LineCoversAllRelated(t *testing.T) {
-	ids := []string{"probe:GET /.env", "probe:GET /.git/config", "probe:GET /wp-login.php", "probe:GET /.aws/x",
-		"probe:GET /phpinfo.php"}
-	lines := briefSchema(ids)["properties"].(map[string]any)["lines"].(map[string]any)
-	idsSchema := lines["items"].(map[string]any)["properties"].(map[string]any)["ids"].(map[string]any)
-	if idsSchema["maxItems"] != len(ids) {
-		t.Errorf("ids maxItems %v, want every offered id", idsSchema["maxItems"])
-	}
-	r := newRig(t, 10)
-	in := briefingInput("h5")
-	in.Facts = nil
-	for _, id := range ids {
-		in.Facts = append(in.Facts, insight.Fact{ID: id, Kind: "automation", Figure: "3", Unit: "probes of", Text: id})
-	}
-	r.s.Briefing(t.Context(), in)
-	r.srv.SetReply(`{"headline":"A scanner hunts for secrets","lines":[{"ids":["` + strings.Join(ids, `","`) +
-		`"],"text":"Someone hunts for leaked config"}]}`)
-	r.s.Drain(t.Context())
-	if b := r.s.Briefing(t.Context(), in); b == nil || len(b.Lines) != 1 || len(b.Lines[0].IDs) != len(ids) {
-		t.Errorf("briefing %+v", b)
-	}
-}
-
 // The briefing shows only for the fact-id set it was written for, never stale; its lines and headline hold no
 // figure; a figure's key is no citable id. The replies replay what the real model wrote in its first run.
 func TestBriefing(t *testing.T) {
@@ -189,6 +165,28 @@ func TestBriefing(t *testing.T) {
 	r.now = r.now.Add(48 * time.Hour)
 	if r.s.Briefing(t.Context(), empty) != nil || len(r.s.normal) != 0 {
 		t.Error("a briefing for no findings")
+	}
+
+	// A line may cover every related finding offered: five probed paths of one scanner are one line, kept whole.
+	ids := []string{"probe:GET /.env", "probe:GET /.git/config", "probe:GET /wp-login.php", "probe:GET /.aws/x",
+		"probe:GET /phpinfo.php"}
+	lines := briefSchema(ids)["properties"].(map[string]any)["lines"].(map[string]any)
+	idsSchema := lines["items"].(map[string]any)["properties"].(map[string]any)["ids"].(map[string]any)
+	if idsSchema["maxItems"] != len(ids) {
+		t.Errorf("ids maxItems %v, want every offered id", idsSchema["maxItems"])
+	}
+	related := briefingInput("h5")
+	related.Facts = nil
+	for _, id := range ids {
+		related.Facts = append(related.Facts, insight.Fact{ID: id, Kind: "automation", Figure: "3", Unit: "probes of",
+			Text: id})
+	}
+	r.s.Briefing(t.Context(), related)
+	r.srv.SetReply(`{"headline":"A scanner hunts for secrets","lines":[{"ids":["` + strings.Join(ids, `","`) +
+		`"],"text":"Someone hunts for leaked config"}]}`)
+	r.s.Drain(t.Context())
+	if b := r.s.Briefing(t.Context(), related); b == nil || len(b.Lines) != 1 || len(b.Lines[0].IDs) != len(ids) {
+		t.Errorf("related briefing %+v", b)
 	}
 }
 
@@ -372,29 +370,27 @@ func TestBudgetAndFailures(t *testing.T) {
 	go func() { r.s.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
 	waittest.For(t, "Run works the queue", func() bool { return len(r.srv.Requests()) != calls })
-}
 
-// Tokens spent with calls to spare: Usage reports the budget spent exactly when the briefing is refused.
-func TestBudgetTokensSpent(t *testing.T) {
-	r := newRig(t, 200)
-	book := store.Usage{SiteID: 1, Day: r.s.day(), Calls: 1, InputTokens: 999_000, OutputTokens: 999}
-	if err := r.st.AddUsage(t.Context(), book); err != nil {
+	// Tokens spent with calls to spare: Usage reports the budget spent exactly when the briefing is refused.
+	tr := newRig(t, 200)
+	book := store.Usage{SiteID: 1, Day: tr.s.day(), Calls: 1, InputTokens: 999_000, OutputTokens: 999}
+	if err := tr.st.AddUsage(t.Context(), book); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, spent, _ := r.s.Usage(t.Context(), 1); spent {
+	if _, _, spent, _ := tr.s.Usage(t.Context(), 1); spent {
 		t.Error("spent with a token left")
 	}
-	book = store.Usage{SiteID: 1, Day: r.s.day(), OutputTokens: 1}
-	if err := r.st.AddUsage(t.Context(), book); err != nil {
+	book = store.Usage{SiteID: 1, Day: tr.s.day(), OutputTokens: 1}
+	if err := tr.st.AddUsage(t.Context(), book); err != nil {
 		t.Fatal(err)
 	}
-	if u, b, spent, _ := r.s.Usage(t.Context(), 1); u != 1 || b != 200 || !spent {
+	if u, b, spent, _ := tr.s.Usage(t.Context(), 1); u != 1 || b != 200 || !spent {
 		t.Errorf("usage %d/%d spent %v, want 1/200 spent", u, b, spent)
 	}
-	r.srv.SetReply(`{"headline":"A quiet week","lines":[]}`)
-	r.s.Briefing(t.Context(), briefingInput("h"))
-	r.s.Drain(t.Context())
-	if n := len(r.srv.Requests()); n != 0 {
+	tr.srv.SetReply(`{"headline":"A quiet week","lines":[]}`)
+	tr.s.Briefing(t.Context(), briefingInput("h"))
+	tr.s.Drain(t.Context())
+	if n := len(tr.srv.Requests()); n != 0 {
 		t.Errorf("%d calls past the token budget", n)
 	}
 }

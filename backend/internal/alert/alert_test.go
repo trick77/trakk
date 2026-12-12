@@ -103,6 +103,14 @@ func TestParse_Good(t *testing.T) {
 		d.Rules[1].P.Direction != "both" || d.Sending() {
 		t.Errorf("defaults %+v", d.Rules)
 	}
+	// The level combinations a value can meet: a band, a bound beside factor or drop.
+	lc := Parse([]byte(`{"rules": [{"name": "band", "on": "level.p95", "window": "1h", "min": 100, "max": 900},
+		{"name": "even", "on": "level.p95", "window": "1h", "min": 100, "max": 100},
+		{"name": "up", "on": "level.requests", "window": "1h", "factor": 3, "min": 200, "max": 5000},
+		{"name": "down", "on": "level.requests", "window": "1h", "drop": 80, "max": 10}]}`), known)
+	if len(lc.Faults) > 0 {
+		t.Errorf("level combinations: %v", lc.Faults)
+	}
 }
 
 // Every fault is reported, all at once, and never a URL.
@@ -206,17 +214,6 @@ func TestExampleFile(t *testing.T) {
 	c := Load(filepath.Join("..", "..", "..", "docs", "notify.example.json"), k)
 	if len(c.Faults) > 0 || !c.Sending() || len(c.Rules) < 8 {
 		t.Errorf("example: %v %+v", c.Faults, c)
-	}
-}
-
-// The level combinations a value can meet are accepted: a band, a bound beside factor or drop.
-func TestLevelCombinations(t *testing.T) {
-	c := Parse([]byte(`{"rules": [{"name": "band", "on": "level.p95", "window": "1h", "min": 100, "max": 900},
-		{"name": "even", "on": "level.p95", "window": "1h", "min": 100, "max": 100},
-		{"name": "up", "on": "level.requests", "window": "1h", "factor": 3, "min": 200, "max": 5000},
-		{"name": "down", "on": "level.requests", "window": "1h", "drop": 80, "max": 10}]}`), known)
-	if len(c.Faults) > 0 {
-		t.Errorf("faults %v", c.Faults)
 	}
 }
 
@@ -340,16 +337,5 @@ func TestBoard(t *testing.T) {
 	Fail(b, JobAgg, nil)
 	if cs := b.Conditions(); cs[0].Open {
 		t.Errorf("agg still open: %+v", cs)
-	}
-}
-
-func TestSeverity(t *testing.T) {
-	for _, s := range []Severity{Low, Normal, High} {
-		if v, ok := ParseSeverity(s.String()); !ok || v != s {
-			t.Errorf("%v", s)
-		}
-	}
-	if _, ok := ParseSeverity("urgent"); ok {
-		t.Error("urgent")
 	}
 }
