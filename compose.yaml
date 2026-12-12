@@ -61,7 +61,7 @@ services:
       traefik.http.routers.trakk.middlewares: trakk-compress
       traefik.http.middlewares.trakk-compress.compress: "true"
       com.centurylinklabs.watchtower.enable: "false"
-      diun.enable: "false"
+      ship.deploy: "true"
 
 networks:
   traefik:
