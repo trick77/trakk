@@ -12,8 +12,9 @@ ui:
   # ship empties it but for .gitkeep before ui.build; vite writes there with emptyOutDir off.
   embed: backend/web/dist
 steps:
-  # The tests that compare or play long histories are too slow under -race even with SQLite not instrumented
-  # (go.testflags): they skip it and run here.
+  # The tests that compare or play long histories, or run the simulator at its largest scale, are too slow under -race
+  # even with SQLite not instrumented (go.testflags): they skip it, or their long part, and run here. TestServer's
+  # rules' passes need its scale 1.5. A test that gains a raceOn skip joins the list.
   # ship runs its steps for docs alone too, where its own go test does not: nothing but Markdown changed, skip. A git
   # that cannot tell runs the tests.
   - name: go test, full histories
@@ -22,7 +23,7 @@ steps:
       if git diff --quiet "$base" -- ':(top)' ':(top,exclude)*.md'; then
         echo "(nothing but docs changed)"
       else
-        go test -count=1 ./internal/dash/ ./internal/sim/simcli/
+        go test -count=1 -run '^(TestLargeTable|TestPlanMemory|TestRequestsAcrossMidnight|TestSourcesAgree|TestScenarioExpectations|TestGrowthAnySeed|TestServer)$' ./internal/dash/ ./internal/sim/ ./internal/sim/simcli/
       fi
     dir: backend
   # Pinned: an upstream release must not fail the gate on a spec nobody touched. .spectral.yaml says what is off.
