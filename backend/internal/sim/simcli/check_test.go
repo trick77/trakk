@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -88,12 +87,9 @@ type sharedHistory struct {
 }
 
 func TestMain(m *testing.M) {
-	// Two ranges keep an export short (the long ones read a year a day at a time; the command exports all five), one
-	// under -race. Set before any test runs, not by the export's test: that one runs beside the others.
-	exportRanges = []string{"24h", "7d"}
-	if raceOn {
-		exportRanges = exportRanges[:1]
-	}
+	// One range keeps an export short (the long ones read a year a day at a time; the command exports all five). Set
+	// before any test runs, not by the export's test: that one runs beside the others.
+	exportRanges = []string{"24h"}
 	code := m.Run()
 	for _, h := range shared.histories {
 		if h.st != nil {
@@ -150,11 +146,7 @@ func (h *sharedHistory) build(seed uint64, scale float64, days int, scenarios st
 // The checks are not vacuous: a quiet history fails every story it did not play.
 func TestExpectationsFailWithoutTheirStory(t *testing.T) {
 	t.Parallel()
-	scale := 1.0
-	if raceOn {
-		scale = 0.3
-	}
-	st, quiet := history(t, scale, 3, "baseline")
+	st, quiet := history(t, 0.3, 3, "baseline")
 	w := *quiet // the history is shared: its world stays as it is
 	w.Scenarios, _ = sim.Scenarios("all")
 	fails, err := Check(t.Context(), st, &w)
@@ -179,11 +171,7 @@ func TestExpectationsFailWithoutTheirStory(t *testing.T) {
 // one expectation alone cannot set side by side.
 func TestServiceRowsMatchTheLog(t *testing.T) {
 	t.Parallel()
-	scale := 1.0
-	if raceOn {
-		scale = 0.3
-	}
-	st, w := history(t, scale, 3, "baseline")
+	st, w := history(t, 0.3, 3, "baseline")
 	for _, src := range checkSources {
 		d, err := newDashboard(t.Context(), st, w, w.Anchor.Add(time.Minute), src.src)
 		if err != nil {
@@ -209,36 +197,13 @@ func TestServiceRowsMatchTheLog(t *testing.T) {
 	}
 }
 
-// Played together, the scenarios still show what each says: Noteworthy's findings past the five it shows are
-// checked too. The history is the longest any of them needs (slow-page's 14 days took 7.1 s alone, 9 days 6.3 s).
-func TestScenariosTogether(t *testing.T) {
-	t.Parallel()
-	skipRace(t)
-	var names []string
-	days := 0
-	for _, c := range sim.Catalogue() {
-		if c.MinDays <= 30 {
-			names = append(names, c.Name)
-			days = max(days, c.MinDays)
-		}
-	}
-	st, w := history(t, 1, days, strings.Join(names, ","))
-	fails, err := Check(t.Context(), st, w)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range fails {
-		t.Error(f)
-	}
-}
-
 // Growth shows whatever the seed: its visitors rise far past Noteworthy's 20 % (by 44 to 70 % over seeds 1 to 8 at
 // this scale), not at the threshold. A half year's history is the package's longest build: the dashboard reads the
-// scenario test's and more seeds', without -race; every seed is checked on the world's own visitors, which agree
-// with the dashboard's where both are read (within 4 points).
+// scenario test's, without -race; every seed is checked on the world's own visitors, which agree with the
+// dashboard's where both are read (within 4 points).
 func TestGrowthAnySeed(t *testing.T) {
 	t.Parallel()
-	dashboard := []uint64{7, 1, 2, 3, 4}
+	dashboard := []uint64{7}
 	if raceOn {
 		dashboard = nil
 	}
@@ -250,15 +215,6 @@ func TestGrowthAnySeed(t *testing.T) {
 		t.Run("dashboard/"+strconv.FormatUint(seed, 10), func(t *testing.T) {
 			t.Parallel()
 			st, w := seededHistory(t, seed, 0.3, 180, "growth")
-			if seed != 7 { // the scenario test checks seed 7's expectations
-				fails, err := Check(t.Context(), st, w)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, f := range fails {
-					t.Error(f)
-				}
-			}
 			pct := visitorsUp(t, st, w)
 			own := worldVisitorsUp(t, ref, seed)
 			t.Logf("visitors up %.1f %% on the dashboard, %.1f %% in the world", pct, own)

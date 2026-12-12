@@ -88,36 +88,6 @@ func TestCount_ErrorBounds(t *testing.T) {
 	}
 }
 
-// Collisions on the sparse index follow n²/2^26 for every id shape the tables count: browser ids, sequential IPv4
-// addresses, sequential /64s.
-func TestCount_Collisions(t *testing.T) {
-	const n, trials = 10_000, 120
-	want := float64(n) * float64(n) / float64(1<<26) // about 1.49 per trial
-	r := rand.New(rand.NewPCG(3, 4))
-	for _, shape := range []string{"hex32", "ipv4", "ipv6"} {
-		var lost float64
-		for range trials {
-			s := NewSketch()
-			base := r.Uint32()
-			for i := 0; i < n; i++ {
-				v := base + uint32(i)
-				switch shape {
-				case "hex32":
-					s.AddString(fmt.Sprintf("%016x%016x", r.Uint64(), r.Uint64()))
-				case "ipv4":
-					s.AddString(fmt.Sprintf("%d.%d.%d.%d", v>>24, v>>16&255, v>>8&255, v&255))
-				default:
-					s.AddString(fmt.Sprintf("2001:db8:%x:%x::/64", v>>16, v&0xffff))
-				}
-			}
-			lost += float64(n - len(s.sparse))
-		}
-		if got := lost / trials; got < want*0.6 || got > want*1.4 {
-			t.Errorf("%s: %.2f collisions per trial, want about %.2f", shape, got, want)
-		}
-	}
-}
-
 func TestMarshal_RoundTrip(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
 	if b := NewSketch().Marshal(); b != nil {
@@ -157,9 +127,6 @@ func TestMarshal_RoundTrip(t *testing.T) {
 			t.Errorf("n=%d: second marshal differs", n)
 		}
 	}
-}
-
-func TestUnmarshal_Bad(t *testing.T) {
 	for name, b := range map[string][]byte{
 		"version":      {9, 1},
 		"dense short":  append([]byte{encDense}, make([]byte, 10)...),

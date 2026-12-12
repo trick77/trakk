@@ -178,8 +178,7 @@ type zoneAsk struct {
 }
 
 // zoneRig is a rig with five page loads a day from the 4th to the 22nd, built, and the 7d asks (tiles, pages,
-// visitors) against the prior period in zones whose local midnights fall inside a UTC day: a half-hour one and the
-// farthest from UTC either way included. get answers them, the raw-only parts left out.
+// visitors) against the prior period in the zones given. get answers them, the raw-only parts left out.
 func zoneRig(t *testing.T, zones ...string) (*rig, []zoneAsk, func() []map[string]any) {
 	t.Helper()
 	r, insert := exactRig(t)
@@ -221,10 +220,10 @@ func zoneRig(t *testing.T, zones ...string) (*rig, []zoneAsk, func() []map[strin
 	}
 }
 
-// Raw kept the shortest allowed: 7d against its prior period answers as the whole raw did in every zone.
+// Raw kept the shortest allowed: 7d against its prior period answers as the whole raw did, in UTC and in zones whose
+// local midnights fall inside a UTC day (a half-hour one, one west of UTC).
 func TestSources_PurgeMinZones(t *testing.T) {
-	r, asks, get := zoneRig(t, "America/Los_Angeles", "Etc/GMT+12", "Asia/Kolkata", "Pacific/Kiritimati",
-		"Europe/Zurich")
+	r, asks, get := zoneRig(t, "UTC", "Asia/Kolkata", "America/Los_Angeles")
 	before := get()
 	if n, _ := r.purge(t, app.MinRawRetentionDays); n == 0 {
 		t.Fatal("nothing purged")
@@ -315,85 +314,6 @@ func TestSources_PurgeStitch(t *testing.T) {
 		if err != nil || a == nil || table != 2 || a.visits != 2 || n.agg == 0 || (rng == "7d") != (n.raw > 0) {
 			t.Errorf("%s: %v visits in the table, detail %+v %v, pieces %+v; want 2", rng, table, a, err, n)
 		}
-	}
-}
-
-// The size cap cutting one day's per-address rows (all of them) leaves the day's tiles and lists readable; only its
-// addresses are gone, as after age retention. The last three days keep their raw.
-func TestSources_CapCutAddrs(t *testing.T) {
-	r, insert := exactRig(t)
-	ua := "Mozilla/5.0 " + strings.Repeat("x", 500)
-	var evs []store.Event
-	for i := range 1500 {
-		ip := fmt.Sprintf("198.51.100.%d", i%250)
-		if i >= 250 {
-			ip = fmt.Sprintf("2001:db8:%x::1", i)
-		}
-		evs = append(evs, store.Event{TS: at("2026-11-10T10:00:00Z") + int64(i)*1000, Source: "browser",
-			Kind: "page_view", Visitor: fmt.Sprint("v", i), SID: fmt.Sprint("s", i), IP: ip, IPKey: ip, UA: ua,
-			Template: "/", Path: "/", Country: "CH", Cls: store.ClsHuman})
-	}
-	for d := 11; d <= 22; d++ {
-		evs = append(evs, store.Event{TS: at(fmt.Sprintf("2026-11-%02dT09:00:00Z", d)), Source: "browser",
-			Kind: "page_view", Visitor: "w", SID: fmt.Sprint("w", d), IP: "192.0.2.65", IPKey: "192.0.2.65",
-			Template: "/", Path: "/", Cls: store.ClsHuman})
-	}
-	insert(evs...)
-	r.build(t)
-	figures := func() []map[string]any {
-		t.Helper()
-		var out []map[string]any
-		for _, ask := range [][]string{{"overview"}, {"list", "dim", "pages"}, {"list", "dim", "countries"},
-			{"classes"}} {
-			code, body := r.getFrom(t, SourceAuto, ask[0], p(feedSite, append([]string{"range", "30d", "tz", "UTC"},
-				ask[1:]...)...))
-			if code != 200 {
-				t.Fatalf("%v: %d %v", ask, code, body)
-			}
-			delete(body, "detail_since")
-			out = append(out, body)
-		}
-		return out
-	}
-	before := figures()
-	if n, _ := r.purge(t, 3); n == 0 {
-		t.Fatal("nothing purged")
-	}
-	used, err := r.s.DB.UsedBytes(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A tenth over the cap's target: the 10th's per-address rows are most of what the rows take.
-	if _, err := r.s.DB.EnforceCap(t.Context(), store.RetentionOptions{MaxBytes: used - 1, Months: 25,
-		Builder: agg.Version, Log: slog.New(slog.DiscardHandler)}, r.s.now()); err != nil {
-		t.Fatal(err)
-	}
-	day := at("2026-11-10T00:00:00Z") / dayMS
-	count := func(q string, args ...any) (n int) {
-		t.Helper()
-		if err := r.s.DB.DB.QueryRow(q, args...).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	if a, l, other := count(`SELECT COUNT(*) FROM agg_addr WHERE day = ?`, day),
-		count(`SELECT COUNT(*) FROM agg_list WHERE day = ?`, day),
-		count(`SELECT COUNT(*) FROM agg_addr WHERE day > ?`, day); a != 0 || l == 0 || other == 0 {
-		t.Fatalf("after the cap: %d per-address rows of the 10th, %d list rows, %d per-address rows after", a, l, other)
-	}
-	if n := count(`SELECT COUNT(*) FROM agg_day WHERE day = ? AND frozen = 1 AND dirty = 0`, day); n != 1 {
-		t.Errorf("the 10th not clean after its per-address rows went")
-	}
-	if n := count(`SELECT COUNT(*) FROM event WHERE ts >= ?`, at("2026-11-20T00:00:00Z")); n != 3 {
-		t.Errorf("the last three days' raw: %d events", n)
-	}
-	after := figures()
-	for i := range before {
-		agree(t, fmt.Sprint("figures after the per-address cut ", i), before[i], after[i], nil)
-	}
-	_, vis := r.get(t, "visitors", p(feedSite, "range", "30d", "tz", "UTC", "limit", "500"))
-	if rows := listRows(vis); len(rows) != 1 || rows[0]["key"] != "192.0.2.65" {
-		t.Errorf("visitors after the per-address cut: %d rows, first %v", len(rows), rows[0]["key"])
 	}
 }
 

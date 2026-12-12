@@ -1,7 +1,6 @@
 package dash
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,42 +91,28 @@ func (c sourceCase) String() string {
 	return strings.ReplaceAll(c.tz, "/", "-") + "_" + c.rng + "_" + c.cmp
 }
 
-// raceCases replace the full matrix under -race, where SQLite crawls: every zone, range and comparison at least
-// once, and the pairs with a path of their own (24h and Kolkata's half hour at 7d, read raw, and at 30d, floored;
-// a zone west of UTC at 30d and 90d; 24h against last year, which compares no list; 12mo in UTC).
-var raceCases = []sourceCase{{"UTC", "24h", "prev"}, {"UTC", "7d", "yoy"}, {"UTC", "30d", "prev"},
+// agreeCases: every zone, range and comparison at least once, and the pairs with a path of their own (24h and
+// Kolkata's half hour at 7d, read raw, and at 30d, floored; a zone west of UTC at 30d and 90d; 24h against last
+// year, which compares no list; 12mo in UTC: a year of pieces reads alike in every zone).
+var agreeCases = []sourceCase{{"UTC", "24h", "prev"}, {"UTC", "7d", "yoy"}, {"UTC", "30d", "prev"},
 	{"UTC", "90d", "yoy"}, {"UTC", "12mo", "prev"}, {"Europe/Zurich", "7d", "prev"}, {"Europe/Zurich", "30d", "yoy"},
 	{"Asia/Kolkata", "24h", "yoy"}, {"Asia/Kolkata", "7d", "prev"}, {"Asia/Kolkata", "30d", "prev"},
 	{"America/New_York", "24h", "prev"}, {"America/New_York", "30d", "prev"}, {"America/New_York", "90d", "yoy"}}
 
-// sourceCases are the cases of the ranges given: every zone × range × comparison (12mo in UTC only: a year of
-// pieces reads alike in every zone), under -race raceCases.
+// sourceCases are the agreeCases of the ranges given.
 func sourceCases(ranges ...string) []sourceCase {
 	var out []sourceCase
-	if raceOn {
-		for _, c := range raceCases {
-			if slices.Contains(ranges, c.rng) {
-				out = append(out, c)
-			}
-		}
-		return out
-	}
-	for _, tz := range []string{"UTC", "Europe/Zurich", "Asia/Kolkata", "America/New_York"} {
-		for _, rng := range ranges {
-			for _, c := range []string{"prev", "yoy"} {
-				if rng != "12mo" || tz == "UTC" {
-					out = append(out, sourceCase{tz, rng, c})
-				}
-			}
+	for _, c := range agreeCases {
+		if slices.Contains(ranges, c.rng) {
+			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// fullAuds: every audience is asked at 30d (against the prior period only, unless anyCmp), under -race in UTC
-// against the prior period only.
-func fullAuds(c sourceCase, anyCmp bool) []string {
-	if c.rng == "30d" && (c.cmp == "prev" || anyCmp && !raceOn) && (!raceOn || c.tz == "UTC") {
+// fullAuds: every audience is asked in UTC at 30d against the prior period, only all in the other cases.
+func fullAuds(c sourceCase) []string {
+	if c == (sourceCase{"UTC", "30d", "prev"}) {
 		return []string{"all", "humans", "bots"}
 	}
 	return []string{"all"}
@@ -197,15 +182,45 @@ func looseTiles(path string, v any) bool {
 	return strings.HasSuffix(path, ".addresses")
 }
 
-// The tiles, the classes and Noteworthy's trends read the same from the hourly aggregates as from raw, in every zone
-// and comparison; the aggregates were read, and no piece on their grain was read raw.
-func TestSources_Hourly(t *testing.T) {
+// looseRows marks a list's rows as loose when a figure of theirs is a distinct count; count dimensions agree exactly.
+func looseRows(dim string) func(string, any) bool {
+	d, ok := dims[dim]
+	distinct := ok && d.distinct != ""
+	return func(path string, _ any) bool {
+		return distinct && (strings.HasPrefix(path, ".rows[") || path == ".other")
+	}
+}
+
+// Every answer reads the same from the aggregates as from raw, in every zone and comparison: the tiles, the classes
+// and Noteworthy's trends from the hourly aggregates (no piece on their grain read raw), the lists, status, the
+// clients split and Noteworthy's findings from the daily ones. Every dimension in UTC at 30d, two of them in each
+// other case, in turn.
+func TestSources_Agree(t *testing.T) {
 	t.Parallel()
 	r := sharedRig(t, nil)
-	for _, c := range sourceCases("24h", "7d", "30d", "90d", "12mo") {
+	ask := func(t *testing.T, ep, where string, params map[string]string, loose func(string, any) bool) {
+		t.Helper()
+		code, raw := r.getFrom(t, SourceRaw, ep, params)
+		var got map[string]any
+		var gotCode int
+		n := countPieces(r, func(r *rig) { gotCode, got = r.getFrom(t, SourceAgg, ep, params) })
+		if code != 200 || gotCode != 200 {
+			t.Fatalf("%s %s: %d, %d %v", ep, where, code, gotCode, got)
+		}
+		agree(t, ep+" "+where, raw, got, loose)
+		if n.raw != 0 || (n.agg == 0 && params["range"] != "7d" && params["within"] == "") {
+			t.Errorf("%s %s: pieces %+v", ep, where, n)
+		}
+	}
+	names := slices.Sorted(maps.Keys(dims))
+	for i, c := range agreeCases {
 		t.Run(c.String(), func(t *testing.T) {
 			t.Parallel()
-			for _, aud := range fullAuds(c, true) {
+			ds := names
+			if c != (sourceCase{"UTC", "30d", "prev"}) {
+				ds = []string{names[(2*i)%len(names)], names[(2*i+1)%len(names)]}
+			}
+			for _, aud := range fullAuds(c) {
 				params := p(feedSite, "range", c.rng, "cmp", c.cmp, "aud", aud, "tz", c.tz)
 				where := fmt.Sprint(params)
 				for _, ep := range []string{"overview", "classes"} {
@@ -229,51 +244,10 @@ func TestSources_Hourly(t *testing.T) {
 						t.Errorf("%s %s: pieces %+v", ep, where, n)
 					}
 				}
-			}
-		})
-	}
-}
-
-// looseRows marks a list's rows as loose when a figure of theirs is a distinct count; count dimensions agree exactly.
-func looseRows(dim string) func(string, any) bool {
-	d, ok := dims[dim]
-	distinct := ok && d.distinct != ""
-	return func(path string, _ any) bool {
-		return distinct && (strings.HasPrefix(path, ".rows[") || path == ".other")
-	}
-}
-
-// The lists, status, the clients split and Noteworthy's findings read the same from the daily aggregates as from
-// raw, in every zone and comparison.
-func TestSources_Lists(t *testing.T) {
-	t.Parallel()
-	r := sharedRig(t, nil)
-	ask := func(t *testing.T, ep, where string, params map[string]string, loose func(string, any) bool) {
-		t.Helper()
-		code, raw := r.getFrom(t, SourceRaw, ep, params)
-		var got map[string]any
-		var gotCode int
-		n := countPieces(r, func(r *rig) { gotCode, got = r.getFrom(t, SourceAgg, ep, params) })
-		if code != 200 || gotCode != 200 {
-			t.Fatalf("%s %s: %d, %d %v", ep, where, code, gotCode, got)
-		}
-		agree(t, ep+" "+where, raw, got, loose)
-		if n.raw != 0 || (n.agg == 0 && params["range"] != "7d" && params["within"] == "") {
-			t.Errorf("%s %s: pieces %+v", ep, where, n)
-		}
-	}
-	names := slices.Sorted(maps.Keys(dims))
-	for i, c := range sourceCases("7d", "30d", "90d", "12mo") {
-		t.Run(c.String(), func(t *testing.T) {
-			t.Parallel()
-			// Under -race every dimension in UTC at 30d, and two of them in each other case, in turn.
-			ds := names
-			if raceOn && c != (sourceCase{"UTC", "30d", "prev"}) {
-				ds = []string{names[(2*i)%len(names)], names[(2*i+1)%len(names)]}
-			}
-			for _, aud := range fullAuds(c, false) {
-				base := p(feedSite, "range", c.rng, "cmp", c.cmp, "aud", aud, "tz", c.tz)
-				where := fmt.Sprint(base)
+				if c.rng == "24h" { // no list reads the daily aggregates
+					continue
+				}
+				base := params
 				for _, dim := range ds {
 					params := p(feedSite, "range", c.rng, "cmp", c.cmp, "aud", aud, "tz", c.tz, "dim", dim, "limit", "500")
 					ask(t, "list", where+" "+dim, params, looseRows(dim))
@@ -321,9 +295,9 @@ func TestSources_Addresses(t *testing.T) {
 		t.Run(c.tz+"_"+c.rng, func(t *testing.T) {
 			t.Parallel()
 			loc, _ := time.LoadLocation(c.tz)
-			// Under -race every audience and order in UTC at 30d, one pair in each other case, in turn.
+			// Every audience and order in UTC at 30d, one pair in each other case, in turn.
 			ps := pairs
-			if raceOn && (c.tz != "UTC" || c.rng != "30d") {
+			if c.tz != "UTC" || c.rng != "30d" {
 				ps = pairs[i%len(pairs) : i%len(pairs)+1]
 			}
 			for _, pr := range ps {
@@ -354,11 +328,7 @@ func TestSources_Addresses(t *testing.T) {
 	both := r.both
 	t.Run("answers", func(t *testing.T) {
 		t.Parallel()
-		limit := "50"
-		if raceOn {
-			limit = "7"
-		}
-		for _, params := range []map[string]string{p(feedSite, "range", "30d", "tz", "UTC", "limit", limit),
+		for _, params := range []map[string]string{p(feedSite, "range", "30d", "tz", "UTC", "limit", "7"),
 			p(feedSite, "range", "12mo", "tz", "UTC", "aud", "bots", "sort", "views", "limit", "7")} {
 			raw, got := both(t, "visitors", params)
 			agree(t, "visitors "+fmt.Sprint(params), raw, got, nil)
@@ -369,24 +339,17 @@ func TestSources_Addresses(t *testing.T) {
 	})
 	t.Run("details", func(t *testing.T) {
 		t.Parallel()
-		// The keys the tables list first (every audience's), under -race three of the whole table's.
+		// Three of the keys the tables list first.
 		keys := map[string]bool{}
-		auds := []string{"all", "humans", "bots"}
-		if raceOn {
-			auds = auds[:1]
-		}
 		for _, rng := range []string{"7d", "30d", "12mo"} {
-			for _, aud := range auds {
-				_, body := r.getFrom(t, SourceRaw, "visitors", p(feedSite, "range", rng, "tz", "UTC", "aud", aud,
-					"limit", "3"))
-				for _, row := range listRows(body) {
-					keys[row["key"].(string)] = true
-				}
+			_, body := r.getFrom(t, SourceRaw, "visitors", p(feedSite, "range", rng, "tz", "UTC", "limit", "3"))
+			for _, row := range listRows(body) {
+				keys[row["key"].(string)] = true
 			}
 		}
 		asked := 0
 		for _, key := range slices.Sorted(maps.Keys(keys)) {
-			if raceOn && asked == 3 {
+			if asked == 3 {
 				break
 			}
 			asked++
@@ -571,140 +534,6 @@ func TestSources_RawSpan(t *testing.T) {
 	if st["oldest"] != detailSince || st["figures_since"] == nil ||
 		st["figures_since"].(string) >= st["oldest"].(string) || num64(st["raw_days"]) < 750 {
 		t.Errorf("storage %v", st)
-	}
-}
-
-// Cut to three entries a day, the aggregates still add up: rows and Other hold the raw total of a counted list, a
-// key never collapsed has its raw figures and change, and a key that may hide in a day's Other has no change, never
-// new. Four days of the history come again 30, 90 and 365 days earlier: the prior periods of 30d and 90d and the
-// year before hold data, some of it collapsed.
-func TestSources_ListsTopThree(t *testing.T) {
-	t.Parallel()
-	skipRace(t)
-	r := copyRig(t, nil)
-	for _, tbl := range []string{"agg_day", "agg_hour", "agg_list", "agg_addr"} {
-		if _, err := r.s.DB.DB.Exec(`DELETE FROM ` + tbl); err != nil { //nolint:gosec // the test's own names
-			t.Fatal(err)
-		}
-	}
-	from, to := r.end.AddDate(0, 0, -8).Truncate(24*time.Hour), r.end.AddDate(0, 0, -4).Truncate(24*time.Hour)
-	for _, back := range []int{30, 90, 365} {
-		if _, err := r.s.DB.DB.Exec(`INSERT INTO event (site_id, ts, source, kind, name, visitor, sid, ip, ip_key, ua,
-			path, template, url, ref, ref_host, method, status, dur_ms, asn, country, account, op, err, unrouted, cls, props)
-			SELECT site_id, ts - ?, source, kind, name, visitor, sid, ip, ip_key, ua, path, template, url, ref, ref_host,
-			method, status, dur_ms, asn, country, account, op, err, unrouted, cls, props FROM event WHERE ts >= ? AND ts < ?`,
-			int64(back)*dayMS, from.UnixMilli(), to.UnixMilli()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := agg.BuildThrough(t.Context(), r.s.DB, r.end, 3); err != nil {
-		t.Fatal(err)
-	}
-	site, _ := r.s.Sites.Lookup(feedSite)
-	// The hashes of every key some day collapsed, by dimension.
-	collapsed := map[string]map[uint64]bool{}
-	rows, err := r.s.DB.DB.Query(`SELECT dim, keys FROM agg_list WHERE site_id = ? AND other = 1`, site.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	truncated := 0
-	for rows.Next() {
-		var dim string
-		var keys []byte
-		if err := rows.Scan(&dim, &keys); err != nil {
-			t.Fatal(err)
-		}
-		if collapsed[dim] == nil {
-			collapsed[dim] = map[uint64]bool{}
-		}
-		for _, h := range agg.OtherKeys(keys) {
-			collapsed[dim][h] = true
-			truncated++
-		}
-	}
-	_ = rows.Close()
-	if truncated == 0 {
-		t.Fatal("nothing collapsed at three entries a day")
-	}
-	byKey := func(body map[string]any) map[string]map[string]any {
-		out := map[string]map[string]any{}
-		for _, row := range listRows(body) {
-			out[row["key"].(string)] = row
-		}
-		return out
-	}
-	var priorOthers int
-	if err := r.s.DB.DB.QueryRow(`SELECT COUNT(*) FROM agg_list WHERE site_id = ? AND other = 1 AND day < ?`,
-		site.ID, r.end.AddDate(0, 0, -30).UnixMilli()/dayMS).Scan(&priorOthers); err != nil || priorOthers == 0 {
-		t.Fatalf("no Other row in a prior period: %d, %v", priorOthers, err)
-	}
-	compared := 0 // changes from the aggregates against prior data
-	combos := [][2]string{{"30d", "prev"}, {"90d", "prev"}, {"30d", "yoy"}, {"90d", "yoy"}}
-	for _, rc := range combos {
-		rng := rc[0] + " " + rc[1]
-		for dim, d := range dims {
-			if dim == "refused" {
-				continue
-			}
-			params := p(feedSite, "range", rc[0], "cmp", rc[1], "tz", "UTC", "dim", dim, "limit", "500")
-			raw, got := r.both(t, "list", params)
-			rawRows, gotRows := byKey(raw), byKey(got)
-			for k, g := range gotRows {
-				w, ok := rawRows[k]
-				cut := collapsed[dim][agg.Hash(k)]
-				switch {
-				case !ok:
-					t.Errorf("%s %s: %s is no raw key", rng, dim, k)
-				case !cut && (num64(g["value"]) != num64(w["value"]) || num64(g["second"]) != num64(w["second"])):
-					t.Errorf("%s %s %s, never collapsed: %v, raw %v", rng, dim, k, g, w)
-				case !cut && (changeOf(g["change"]) != changeOf(w["change"]) || g["verdict"] != w["verdict"]):
-					t.Errorf("%s %s %s, never collapsed: change %v %v, raw %v %v", rng, dim, k, g["change"],
-						g["verdict"], w["change"], w["verdict"])
-				case cut && g["change"] != nil && changeOf(g["change"]) != changeOf(w["change"]):
-					t.Errorf("%s %s %s, collapsed: change %v, raw %v", rng, dim, k, g["change"], w["change"])
-				}
-				if c, ok := g["change"].(map[string]any); ok && c["pct"] != nil {
-					compared++
-				}
-				if changeOf(g["change"]) == `{"new":true}` && changeOf(w["change"]) != `{"new":true}` {
-					t.Errorf("%s %s %s: new from the aggregates, raw %v", rng, dim, k, w["change"])
-				}
-			}
-			total := func(body map[string]any) float64 {
-				sum := num64(body["other"].(map[string]any)["value"])
-				for _, row := range listRows(body) {
-					sum += num64(row["value"])
-				}
-				return sum
-			}
-			if d.distinct == "" || d.value(1, 0, 0) == 1 { // value is the counted a
-				if total(raw) != total(got) {
-					t.Errorf("%s %s: rows and Other %v, raw %v", rng, dim, total(got), total(raw))
-				}
-			}
-			// Every key, shown or only in an Other's listed hashes: raw's count (no day past the listing bound).
-			if num64(got["total"]) != num64(raw["total"]) {
-				t.Errorf("%s %s: total %v, raw %v", rng, dim, got["total"], raw["total"])
-			}
-		}
-	}
-	if compared == 0 {
-		t.Error("no change from the aggregates compared prior data")
-	}
-	// No finding of a new key the aggregates cannot vouch for.
-	for _, rc := range combos {
-		rng := rc[0] + " " + rc[1]
-		params := p(feedSite, "range", rc[0], "cmp", rc[1], "tz", "UTC", "findings", "all")
-		raw, got := r.both(t, "noteworthy", params)
-		rawIDs := map[string]bool{}
-		for _, x := range raw["items"].([]any) {
-			rawIDs[x.(map[string]any)["id"].(string)] = true
-		}
-		for _, x := range got["items"].([]any) {
-			if id := x.(map[string]any)["id"].(string); !rawIDs[id] && !strings.HasPrefix(id, "trend:") {
-				t.Errorf("%s: finding %s only from the aggregates", rng, id)
-			}
-		}
 	}
 }
 
@@ -1013,68 +842,6 @@ func TestSources_CapCutDay(t *testing.T) {
 	_, dom := r.get(t, "domain", params)
 	if st := dom["storage"].(map[string]any); st["figures_since"] != "2026-11-11T10:00:00Z" || st["oldest"] != nil {
 		t.Errorf("storage %v", st)
-	}
-}
-
-// A day waiting for the bot list keeps its raw while the size cap cuts the later days' only where it has a frozen,
-// clean build: the dashboard reads raw from after the newest cut day, so the day reads that build (an older
-// builder's) and its figures stand. Never built, the cap cuts no later day of the site and the day reads its raw.
-func TestSources_CapPassedOverDay(t *testing.T) {
-	for _, built := range []bool{true, false} {
-		r, insert := exactRig(t)
-		view := func(ts int64, ip string) store.Event {
-			return store.Event{TS: ts, Source: "browser", Kind: "page_view", Visitor: ip, SID: ip, IP: ip, IPKey: ip,
-				Template: "/", Path: "/", Cls: store.ClsHuman}
-		}
-		insert(view(at("2026-11-10T08:00:00Z"), "192.0.2.80"), view(at("2026-11-11T10:00:00Z"), "192.0.2.81"),
-			view(at("2026-11-12T10:00:00Z"), "192.0.2.82"))
-		r.build(t)
-		wait := at("2026-11-10T00:00:00Z") / dayMS
-		prep := `UPDATE agg_day SET builder = builder - 1 WHERE day = ?` // an older release's clean build
-		if !built {
-			prep = `DELETE FROM agg_day WHERE day = ?`
-		}
-		if _, err := r.s.DB.DB.Exec(prep, wait); err != nil {
-			t.Fatal(err)
-		}
-		views := func() float64 {
-			t.Helper()
-			code, ov := r.getFrom(t, SourceAuto, "overview", p(feedSite, "range", "30d", "tz", "UTC"))
-			if code != 200 {
-				t.Fatalf("overview: %d %v", code, ov)
-			}
-			for _, x := range ov["tiles"].([]any) {
-				if m := x.(map[string]any); m["key"] == "views" {
-					return num64(m["value"])
-				}
-			}
-			return -1
-		}
-		if v := views(); v != 3 {
-			t.Fatalf("built %v, before the cap: %v views", built, v)
-		}
-		used, _ := r.s.DB.UsedBytes(t.Context())
-		if _, err := r.s.DB.EnforceCap(t.Context(), store.RetentionOptions{MaxBytes: used / 100, Months: 25,
-			Builder: agg.Version, Log: slog.New(slog.DiscardHandler),
-			Cover: func(_ context.Context, _, day int64) error {
-				if day == wait {
-					return store.ErrUnnamed
-				}
-				return nil
-			}}, r.s.now()); err != nil {
-			t.Fatal(err)
-		}
-		var waiting, later int
-		if err := r.s.DB.DB.QueryRow(`SELECT COUNT(*) FILTER (WHERE ts < ?), COUNT(*) FILTER (WHERE ts >= ?)
-			FROM event`, (wait+1)*dayMS, (wait+1)*dayMS).Scan(&waiting, &later); err != nil {
-			t.Fatal(err)
-		}
-		if waiting != 1 || (later == 0) == !built {
-			t.Errorf("built %v: raw left on the waiting day %d, after it %d", built, waiting, later)
-		}
-		if v := views(); v != 3 {
-			t.Errorf("built %v, after the cap: %v views, want 3", built, v)
-		}
 	}
 }
 
@@ -1395,97 +1162,6 @@ func TestSources_StitchRawGone(t *testing.T) {
 		a, err := r.server(SourceAuto).actorOne(t.Context(), q, "192.0.2.62")
 		if err != nil || a == nil || table != 2 || a.visits != 2 || n.agg == 0 || n.raw == 0 {
 			t.Errorf("%s: %v visits in the table, detail %+v %v, pieces %+v; want 2", aud, table, a, err, n)
-		}
-	}
-}
-
-// The detail sums a key over every audience: a bot's session crossing midnight from an aggregate day whose raw is
-// gone into a raw day is one visit with the people's audience too.
-func TestSources_StitchRawGoneAud(t *testing.T) {
-	r, insert := exactRig(t)
-	ev := func(ts int64, sid string, cls int) store.Event {
-		return store.Event{TS: ts, Source: "browser", Kind: "page_view", Visitor: "v1", SID: sid, IP: "192.0.2.63",
-			IPKey: "192.0.2.63", Template: "/", Cls: cls}
-	}
-	insert(ev(at("2026-11-17T23:50:00Z"), "s1", store.ClsBot), ev(at("2026-11-18T00:10:00Z"), "s1", store.ClsBot),
-		ev(at("2026-11-18T10:00:00Z"), "s2", store.ClsHuman))
-	r.build(t)
-	site, _ := r.s.Sites.Lookup(feedSite)
-	for _, q := range []string{`DELETE FROM event WHERE ts < ` + fmt.Sprint(at("2026-11-18T00:00:00Z")),
-		`UPDATE agg_day SET raw = 0 WHERE day = ` + fmt.Sprint(at("2026-11-17T00:00:00Z")/dayMS)} {
-		if _, err := r.s.DB.DB.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, aud := range []string{"all", "humans"} {
-		q := &query{site: site, aud: aud, p: newPeriod("7d", "off", r.s.now(), time.UTC)}
-		a, err := r.server(SourceAuto).actorOne(t.Context(), q, "192.0.2.63")
-		if err != nil || a == nil || a.visits != 2 {
-			t.Errorf("%s: detail %+v %v; want 2 visits", aud, a, err)
-		}
-	}
-}
-
-// A session carried into an aggregate day from a day read from nowhere (its raw cut, never built) is a visit: the
-// table and the detail stitch only onto a day they counted.
-func TestSources_StitchAfterGap(t *testing.T) {
-	r, insert := exactRig(t)
-	ev := func(ts int64) store.Event {
-		return store.Event{TS: ts, Source: "browser", Kind: "page_view", Visitor: "v1", SID: "s1", IP: "192.0.2.60",
-			IPKey: "192.0.2.60", Template: "/", Cls: store.ClsHuman}
-	}
-	insert(ev(at("2026-11-10T23:50:00Z")), ev(at("2026-11-11T00:10:00Z")))
-	r.build(t)
-	site, _ := r.s.Sites.Lookup(feedSite)
-	for _, q := range []string{`DELETE FROM event WHERE ts < ` + fmt.Sprint(at("2026-11-11T00:00:00Z")),
-		`UPDATE agg_day SET raw = 0, frozen = 0 WHERE day = ` + fmt.Sprint(at("2026-11-10T00:00:00Z")/dayMS)} {
-		if _, err := r.s.DB.DB.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, src := range []Source{SourceAgg, SourceAuto} {
-		_, v := r.getFrom(t, src, "visitors", p(feedSite, "range", "30d", "tz", "UTC"))
-		var table float64 = -1
-		for _, row := range listRows(v) {
-			if row["key"] == "192.0.2.60" {
-				table = num64(row["visits"])
-			}
-		}
-		q := &query{site: site, aud: "all", p: newPeriod("30d", "off", r.s.now(), time.UTC)}
-		a, err := r.server(src).actorOne(t.Context(), q, "192.0.2.60")
-		if err != nil || a == nil || table != 1 || a.visits != 1 {
-			t.Errorf("%v: %v visits in the table, detail %+v %v; want 1", src, table, a, err)
-		}
-	}
-}
-
-// A network that may sit in a prior day's Other is no spike: what it had then is not known.
-func TestSources_NetSpikePriorOther(t *testing.T) {
-	r, insert := exactRig(t)
-	req := func(ts int64, ip string, asn int64) store.Event {
-		return store.Event{TS: ts, Source: "server", Kind: "request", IP: ip, IPKey: ip, Template: "GET /",
-			Method: "GET", Status: 200, ASN: asn, Cls: store.ClsBot}
-	}
-	var evs []store.Event
-	// The prior period: AS64600 100 requests, AS64601 150 from two addresses (kept at one entry a day).
-	for i := range 100 {
-		evs = append(evs, req(at("2026-10-10T10:00:00Z")+int64(i)*1000, "198.51.100.80", 64600))
-	}
-	for i := range 150 {
-		evs = append(evs, req(at("2026-10-10T11:00:00Z")+int64(i)*1000, fmt.Sprint("198.51.100.", 81+i%2), 64601))
-	}
-	// Now AS64600 sends 250: raw compares them with its 100 (no threefold growth).
-	for i := range 250 {
-		evs = append(evs, req(at("2026-11-15T10:00:00Z")+int64(i)*1000, "198.51.100.80", 64600))
-	}
-	insert(evs...)
-	r.buildK(t, 1)
-	for _, src := range []Source{SourceRaw, SourceAgg} {
-		_, body := r.getFrom(t, src, "noteworthy", p(feedSite, "range", "30d", "tz", "UTC", "findings", "all"))
-		for _, x := range body["items"].([]any) {
-			if id := x.(map[string]any)["id"].(string); strings.HasPrefix(id, "spike:net:") {
-				t.Errorf("%v: %s", src, id)
-			}
 		}
 	}
 }

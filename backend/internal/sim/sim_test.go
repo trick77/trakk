@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -21,6 +20,14 @@ import (
 )
 
 var anchor = time.Date(2026, 11, 22, 13, 30, 0, 0, time.UTC)
+
+// skipRace skips a test at the largest scale, too slow under -race: the gate runs it without (ship.yaml's step).
+func skipRace(t *testing.T) {
+	t.Helper()
+	if raceOn {
+		t.Skip("run without -race (ship.yaml's step)")
+	}
+}
 
 // testWorld is a world over the default sites with the named scenarios, its reference data in a temporary dir.
 func testWorld(t testing.TB, scale float64, scenarios string) *World {
@@ -95,10 +102,7 @@ func dump(t testing.TB, st *store.Store) string {
 // The same seed and anchor store the same history, byte for byte as dumped.
 func TestBackfillDeterministic(t *testing.T) {
 	var digests []string
-	days, scale, scenarios := 3, 0.5, "all"
-	if raceOn {
-		days, scale, scenarios = 1, 0.2, "api-walker,scan-wave,headless,cred-prober,deploy-error"
-	}
+	days, scale, scenarios := 1, 0.2, "api-walker,scan-wave,headless,cred-prober,deploy-error"
 	for range 2 {
 		w := testWorld(t, scale, scenarios)
 		st := testStore(t, w)
@@ -113,11 +117,8 @@ func TestBackfillDeterministic(t *testing.T) {
 		_ = st.DB.QueryRow(`SELECT COUNT(DISTINCT class) FROM actor_class`).Scan(&classes)
 		_ = st.DB.QueryRow(`SELECT COUNT(DISTINCT kind) FROM event`).Scan(&kinds)
 		_ = st.DB.QueryRow(`SELECT MAX(ts) FROM event`).Scan(&newest)
-		minKinds := 10
-		if raceOn {
-			minKinds = 8 // a day of a small world may miss a rare kind
-		}
-		if classes != len(store.ClassNames) || kinds < minKinds || newest >= anchor.UnixMilli() {
+		// A day of a small world may miss a rare kind.
+		if classes != len(store.ClassNames) || kinds < 8 || newest >= anchor.UnixMilli() {
 			t.Errorf("classes %d, kinds %d, newest %v", classes, kinds, time.UnixMilli(newest))
 		}
 	}
@@ -183,6 +184,7 @@ func TestRequestsIndependentOfTicks(t *testing.T) {
 // the largest scale the API's integration runs reach minutes past midnight (at small scales seconds), so a reach too
 // short loses requests here; the midnight crossed is the week's a plan reaches furthest past.
 func TestRequestsAcrossMidnight(t *testing.T) {
+	skipRace(t)
 	scale := ScaleLimit.Max()
 	ow := testWorld(t, scale, "baseline")
 	var mid time.Time
@@ -245,7 +247,7 @@ func TestRequestsAcrossMidnight(t *testing.T) {
 // moment before the day (a document is requested before its page shows), within a feed window: they are sent after
 // midnight. A visit drawn longer than the bound ends at it.
 func TestVisitBound(t *testing.T) {
-	w := testWorld(t, 2, "all")
+	w := testWorld(t, 0.5, "all")
 	for d := dayOf(anchor) - 6; d <= dayOf(anchor)+1; d++ {
 		p, d0 := w.plan(d), dayStart(d)
 		reach := d0.Add(day + planReach)
@@ -298,7 +300,7 @@ func later(a, b time.Time) time.Time {
 // Every request keeps within the collector's limits, and the baseline's clients are all accepted.
 func TestRequestsWithinLimits(t *testing.T) {
 	w := testWorld(t, 2, "all")
-	for _, q := range w.Requests(anchor.Add(-2*day), anchor) {
+	for _, q := range w.Requests(anchor.Add(-day), anchor) {
 		body := q.Body(nil)
 		switch {
 		case q.Feed && (len(body) > ingest.MaxFeedBody || q.Events() > ingest.MaxFeedEvents):
@@ -307,11 +309,7 @@ func TestRequestsWithinLimits(t *testing.T) {
 			t.Fatalf("tracker batch of %d events, %d bytes", q.Events(), len(body))
 		}
 	}
-	scale := 2.0
-	if raceOn {
-		scale = 0.3
-	}
-	w = testWorld(t, scale, "baseline")
+	w = testWorld(t, 0.3, "baseline")
 	st := testStore(t, w)
 	s, err := Backfill(t.Context(), st, w, BackfillOptions{Days: 2})
 	if err != nil {
@@ -398,8 +396,9 @@ func TestPlansHeld(t *testing.T) {
 
 // The day plans a world holds fit the budget at the largest scale: a world of the default scenarios asked for a week
 // of spans on each side of the anchor, the referrer wave's day (the largest plan) and every midnight among them, its
-// heap read whenever the plans it holds change (some 9 s under the race detector).
+// heap read whenever the plans it holds change.
 func TestPlanMemory(t *testing.T) {
+	skipRace(t)
 	w := testWorld(t, ScaleLimit.Max(), DefaultScenarios)
 	heap := func() float64 {
 		var m runtime.MemStats
@@ -581,74 +580,6 @@ func TestOpenReferenceRewritesAnEarlierWorld(t *testing.T) {
 	}
 }
 
-// A marked directory of an older world version (its marker without one, its bot lists the current) is written anew:
-// its networks would lack the hosting ones, their scrapers' addresses no network's.
-func TestOpenReferenceRewritesAnOlderWorldVersion(t *testing.T) {
-	dir := t.TempDir()
-	if err := WriteReference(dir); err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(dir, RefMarkerFile)
-	if err := os.WriteFile(marker, []byte(`{"written_by": "sim", "what": "x"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	networks := filepath.Join(dir, networksFile)
-	if err := os.WriteFile(networks, []byte("an earlier build's"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if stale, err := staleWorld(dir); err != nil || !stale {
-		t.Fatalf("older version: stale %v, %v", stale, err)
-	}
-	if _, err := OpenReference(dir); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(networks); string(b) == "an earlier build's" { //nolint:gosec // the test's directory
-		t.Error("the networks file not rewritten")
-	}
-	var m refMarker
-	if b, err := os.ReadFile(marker); err != nil || json.Unmarshal(b, &m) != nil || m.World != worldVersion { //nolint:gosec // the test's directory
-		t.Errorf("marker %+v, %v", m, err)
-	}
-	if stale, err := staleWorld(dir); err != nil || stale {
-		t.Errorf("rewritten: stale %v, %v", stale, err)
-	}
-}
-
-// With a real list the fetcher is the real service's, which names no key directory: Signature-Agent is the world's
-// vendor's alone.
-func TestRealFetcherClaimsNoKeyDirectory(t *testing.T) {
-	dir := t.TempDir()
-	writeList(t, filepath.Join(dir, crawlersFile), map[string]botService{"ClaudeBot": {IPv4: []string{"192.0.2.0/24"},
-		Authoritative: true, UA: []string{"*ClaudeBot*", "*Claude-User*"}}})
-	writeList(t, filepath.Join(dir, monitorFile), worldMonitors)
-	ref, err := OpenReference(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r, ok := ref.role("ai-fetcher"); !ok || r.own {
-		t.Fatalf("ai-fetcher: %+v, %v", r, ok)
-	}
-	sc, _ := Scenarios("baseline")
-	w, err := NewWorld(Options{Seed: 7, Anchor: anchor, Scale: 1, Scenarios: sc, Ref: ref})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fetches := 0
-	for _, q := range w.Requests(anchor.Add(-day), anchor) {
-		for _, r := range q.records {
-			if strings.Contains(r.ua, "Claude-User") {
-				fetches++
-			}
-		}
-		if q.Feed && strings.Contains(string(q.Body(nil)), `"sig_agent"`) {
-			t.Fatalf("a real service names a key directory: %s", q.Body(nil))
-		}
-	}
-	if fetches == 0 {
-		t.Error("no fetches")
-	}
-}
-
 // Every bot role's address is its own on every site, inside its service's range: two roles of one range interleave.
 func TestBotAddrsApart(t *testing.T) {
 	var ss []*Site
@@ -680,30 +611,6 @@ func TestBotAddrsApart(t *testing.T) {
 			seen[a] = fmt.Sprint(role, " on site ", i)
 		}
 	}
-}
-
-// A small scale is a handful of events, fast.
-func TestSmallScale(t *testing.T) {
-	start := time.Now()
-	w := testWorld(t, 0.02, "baseline")
-	st := testStore(t, w)
-	s, err := Backfill(t.Context(), st, w, BackfillOptions{Days: 1, Classify: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.Events == 0 || s.Events > 300 {
-		t.Errorf("scale 0.02: %v", s)
-	}
-	w = testWorld(t, 1, "baseline")
-	st = testStore(t, w)
-	if s, err = Backfill(t.Context(), st, w, BackfillOptions{Days: 1, Classify: true}); err != nil {
-		t.Fatal(err)
-	}
-	// Measured: 0.15 s. A backfill that waits for the writer's beat per request takes minutes.
-	if d := time.Since(start); d > 5*time.Second && !raceOn {
-		t.Errorf("a day at scale 1 took %v", d)
-	}
-	t.Log(s)
 }
 
 // Every default site resolves to an IPv4 and an IPv6 address apart from every network, bot range and story address

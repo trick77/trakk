@@ -93,13 +93,20 @@ func TestLargeTable(t *testing.T) {
 	if testing.Short() {
 		t.Skip("large table")
 	}
-	days, people, want := 395, 4, int64(50_000)
+	// Just past spanDays: a run of built days is read in more than one statement.
+	days, people, want := spanDays+9, 4, int64(4_000)
 	r := newRig(t, 0, 0, &fakeModel{})
 	site, _ := r.s.Sites.Lookup(feedSite)
 	other, _ := r.s.Sites.Lookup(plainSite)
 	// No classifier pass: one transaction per actor-day is what makes a history slow; the reads do not need it.
 	if _, _, err := sim.History(t.Context(), r.s.DB, sim.HistoryOptions{Seed: 3, Anchor: r.end, Days: days,
 		Scale: float64(people) / 25, Scenarios: "api-walker,scan-wave"}); err != nil {
+		t.Fatal(err)
+	}
+	// The error the calls ask about, should the short history hold none.
+	hidden := jsError(r.end.Add(-48*time.Hour).UnixMilli(), "Script error.", "v1")
+	hidden.SiteID, hidden.Props = site.ID, "{}"
+	if err := r.s.DB.InsertEvents(t.Context(), []store.Event{hidden}); err != nil {
 		t.Fatal(err)
 	}
 	var n int64

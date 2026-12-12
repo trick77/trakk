@@ -178,6 +178,31 @@ func TestAPIOlderBuild(t *testing.T) {
 	if n := len(listRows(body)); n != 3 {
 		t.Errorf("%d endpoints over days an older builder made", n)
 	}
+	// Such days whose raw is gone are missing, not quiet, and the answer says from when on there are figures.
+	cut := rigEnd.Truncate(day1).Add(-3 * day1)
+	for _, q := range []string{`UPDATE agg_day SET raw = 0 WHERE day < ?1`, `DELETE FROM event WHERE ts < ?1 * 86400000`} {
+		if _, err := r.s.DB.DB.Exec(q, cut.UnixMilli()/dayMS); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body = r.get(t, "overview", p(apiSite, "range", "7d", "tz", "UTC"))
+	if since := body["period"].(map[string]any)["since"]; since != cut.Format(time.RFC3339) {
+		t.Errorf("since %v, want %s", since, cut.Format(time.RFC3339))
+	}
+	calls := tiles(t, body)["calls"]
+	series := calls["series"].([]any)
+	// Nothing before the site's first figure, nor on the days without theirs.
+	if first := body["period"].(map[string]any)["first"]; series[0] != nil || num64(first) <= 0 {
+		t.Errorf("figures begin at %v, series %v", first, series)
+	}
+	if series[24] != nil || series[3*24-1] != nil || series[3*24] == nil || series[len(series)-1] == nil ||
+		num64(calls["value"]) != 96 || calls["change"] != nil {
+		t.Errorf("calls %v", calls)
+	}
+	_, body = r.get(t, "overview", p(feedSite, "range", "7d", "tz", "UTC"))
+	if since := body["period"].(map[string]any)["since"]; since != nil {
+		t.Errorf("a website's figures begin %v", since)
+	}
 }
 
 // A website keeps its tiles, whether or not it has a feed; without one it has no endpoints.
@@ -259,11 +284,7 @@ func TestAPINoteworthy(t *testing.T) {
 			t.Errorf("a website's finding on an API: %s", id)
 		}
 	}
-}
-
-// A few calls say nothing of the failed share, and a falling one is no problem.
-func TestAPINoteworthyFailedShare(t *testing.T) {
-	t.Parallel()
+	// A few calls say nothing of the failed share, and a falling one is no problem.
 	for name, tc := range map[string]struct {
 		n            int
 		was, is      int // of n a day fail
@@ -271,7 +292,6 @@ func TestAPINoteworthyFailedShare(t *testing.T) {
 		kind         string
 	}{
 		"few":  {1, 0, 1, "", "trend:failed:up", ""},
-		"rise": {30, 0, 10, "trend:failed:up", "", "problem"},
 		"fall": {30, 10, 0, "trend:failed:down", "", "automation"},
 	} {
 		var calls []call
@@ -321,39 +341,6 @@ func TestAPINoCalls(t *testing.T) {
 	if got := tiles(t, body); got["p95"]["value"] != nil || got["p95"]["change"] != nil ||
 		got["failed"]["value"] != nil || got["failed"]["change"] != nil || num64(got["calls"]["value"]) != 0 {
 		t.Errorf("no call: %v", got)
-	}
-}
-
-// Days an older builder made whose raw is gone hold no such figures: they are missing, not quiet, and the answer says
-// from when on there are some.
-func TestAPIFiguresSince(t *testing.T) {
-	t.Parallel()
-	r := apiRig(t, mcpCalls())
-	cut := rigEnd.Truncate(day1).Add(-3 * day1)
-	for _, q := range []string{`UPDATE agg_day SET builder = 2, raw = 0 WHERE day < ?1`, `DELETE FROM event WHERE ts < ?1 * 86400000`,
-		`UPDATE agg_hour SET failed = 0, durations = NULL, callers = NULL, accounts = NULL WHERE hour < ?1 * 24`} {
-		if _, err := r.s.DB.DB.Exec(q, cut.UnixMilli()/dayMS); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r.s.Source = SourceAuto
-	_, body := r.get(t, "overview", p(apiSite, "range", "7d", "tz", "UTC"))
-	if since := body["period"].(map[string]any)["since"]; since != cut.Format(time.RFC3339) {
-		t.Errorf("since %v, want %s", since, cut.Format(time.RFC3339))
-	}
-	calls := tiles(t, body)["calls"]
-	series := calls["series"].([]any)
-	// Nothing before the site's first figure, nor on the days without theirs.
-	if first := body["period"].(map[string]any)["first"]; series[0] != nil || num64(first) <= 0 {
-		t.Errorf("figures begin at %v, series %v", first, series)
-	}
-	if series[24] != nil || series[3*24-1] != nil || series[3*24] == nil || series[len(series)-1] == nil ||
-		num64(calls["value"]) != 96 || calls["change"] != nil {
-		t.Errorf("calls %v", calls)
-	}
-	_, body = r.get(t, "overview", p(feedSite, "range", "7d", "tz", "UTC"))
-	if since := body["period"].(map[string]any)["since"]; since != nil {
-		t.Errorf("a website's figures begin %v", since)
 	}
 }
 

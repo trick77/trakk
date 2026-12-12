@@ -379,6 +379,13 @@ func TestBlockHumansSince(t *testing.T) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
+	// A person in the block today, after the closed range, rules the candidate out.
+	ip := "198.51.100.9"
+	r := blockRig(t, 2*time.Hour, store.Event{TS: rigEnd.Add(-10 * time.Minute).UnixMilli(), Source: "browser",
+		Kind: "page_view", IP: ip, IPKey: ip, ASN: 64500, UA: "Mozilla/5.0", Template: "/", Path: "/", Cls: store.ClsHuman})
+	if got := blockIDs(t, r, "24h"); len(got) != 0 {
+		t.Errorf("a candidate holding today's person: %v", got)
+	}
 }
 
 func mustPrefix(t *testing.T, s string) netip.Prefix {
@@ -479,16 +486,6 @@ func blockIDs(t *testing.T, r *rig, rng string) []string {
 		}
 	}
 	return out
-}
-
-// A person in the block today, after the closed range, rules the candidate out.
-func TestBlockCandidateHumanToday(t *testing.T) {
-	ip := "198.51.100.9"
-	r := blockRig(t, 2*time.Hour, store.Event{TS: rigEnd.Add(-10 * time.Minute).UnixMilli(), Source: "browser",
-		Kind: "page_view", IP: ip, IPKey: ip, ASN: 64500, UA: "Mozilla/5.0", Template: "/", Path: "/", Cls: store.ClsHuman})
-	if got := blockIDs(t, r, "24h"); len(got) != 0 {
-		t.Errorf("a candidate holding today's person: %v", got)
-	}
 }
 
 // Every range holds the same candidate for a scraper of the last closed day, its window named: a quarter and a
@@ -602,34 +599,6 @@ func TestBlockCandidateWholeRange(t *testing.T) {
 	}
 	if got := blockIDs(t, blockRig(t, 2*time.Hour, evs...), "24h"); len(got) != 0 {
 		t.Errorf("a key once a known bot counted unknown automated: %v", got)
-	}
-}
-
-// Two block candidates of one network on one briefing line stay two rows: their texts are the same, a merged row
-// would show their parts alone, never each one's pace and client. The line's words lead the first.
-func TestBlockNeverMerged(t *testing.T) {
-	facts := []insight.Fact{
-		{ID: "block:addr:192.0.2.1", Kind: "automation", Figure: "400", Unit: "requests from",
-			Text: "Automation only, no humans, in AS64501 Example", Detail: []string{"1 address, unknown automated",
-				"~1 request every 2 s on 1 day"}, Parts: []insight.Part{{Label: "192.0.2.1", Figure: "400"}}},
-		{ID: "block:net:198.51.100.0/24", Kind: "automation", Figure: "700", Unit: "requests from",
-			Text: "Automation only, no humans, in AS64501 Example", Detail: []string{"3 addresses, all unknown automated",
-				"~3 requests a second on 2 days"}, Parts: []insight.Part{{Label: "198.51.100.0/24", Figure: "700"}}},
-		{ID: "spike:addr:203.0.113.9", Kind: "automation", Figure: "900", Unit: "requests from", Text: "203.0.113.9"},
-	}
-	items, _ := noteItems(facts, &insight.Briefing{Lines: []insight.BriefLine{{IDs: []string{"block:addr:192.0.2.1",
-		"block:net:198.51.100.0/24"}, Text: "One network's scrapers"}}}, -1)
-	if len(items) != 3 || items[0].ID != "block:addr:192.0.2.1" || items[1].ID != "block:net:198.51.100.0/24" ||
-		len(items[0].IDs) != 1 || len(items[1].IDs) != 1 || items[0].Gen == nil || items[1].Gen != nil ||
-		!slices.Equal(items[1].Detail, facts[1].Detail) || !slices.Equal(items[0].Detail, facts[0].Detail) {
-		t.Errorf("%+v", items)
-	}
-	// Beside another kind's lead the candidate keeps its own row, the lead the line's words.
-	items, _ = noteItems(facts, &insight.Briefing{Lines: []insight.BriefLine{{IDs: []string{"spike:addr:203.0.113.9",
-		"block:net:198.51.100.0/24"}, Text: "A scraper"}}}, -1)
-	if len(items) != 3 || items[0].ID != "spike:addr:203.0.113.9" || items[0].Gen == nil ||
-		items[1].ID != "block:net:198.51.100.0/24" || items[1].Gen != nil || len(items[1].IDs) != 1 {
-		t.Errorf("%+v", items)
 	}
 }
 

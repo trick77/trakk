@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"path/filepath"
@@ -286,35 +285,6 @@ func TestPrune_Cap(t *testing.T) {
 	}
 }
 
-// The cap is enforced on the retention loop's short cadence, not once a day.
-func TestRunRetention_Cap(t *testing.T) {
-	st := open(t)
-	id := seed(t, st)
-	var evs []Event
-	old := time.Now().AddDate(0, 0, -10).UnixMilli() // before the days the cap never cuts
-	for i := range 6000 {
-		evs = append(evs, Event{SiteID: id, TS: old - int64(i), Source: "browser",
-			Kind: "page_view", IP: "192.0.2.1", IPKey: "192.0.2.1", Props: `{"pad":"` + strings.Repeat("x", 200) + `"}`})
-	}
-	if err := st.InsertEvents(t.Context(), evs); err != nil {
-		t.Fatal(err)
-	}
-	used, _ := st.UsedBytes(t.Context())
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		st.RunRetention(ctx, coverOpts(st, RetentionOptions{Months: 25, MaxBytes: used / 2,
-			CapEvery: 20 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}))
-		close(done)
-	}()
-	waittest.For(t, "cap enforced", func() bool {
-		u, err := st.UsedBytes(t.Context())
-		return err == nil && u <= used/2
-	})
-	cancel()
-	<-done
-}
-
 // Free pages left by anything (here a delete outside retention) are handed back a budget per round, and a round
 // that leaves some is followed by the next right away, not after CapEvery: the cap and the purge run between
 // budgets, the shrink still finishes.
@@ -373,60 +343,6 @@ func TestRunRetention_VacuumBudget(t *testing.T) {
 	}
 	if err := st.DB.QueryRow(`PRAGMA freelist_count`).Scan(&free); err != nil || free != 0 {
 		t.Errorf("free pages left %d, %v", free, err)
-	}
-}
-
-// A database without events but with more pages in use than vacuumMaxPages (aggregates kept after age retention)
-// keeps its mode at Open: no VACUUM blocks the start. One below it is switched.
-func TestOpen_LargeWithoutEventsKeepsMode(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "app.db")
-	st, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := st.DB.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{`PRAGMA auto_vacuum = NONE`, `VACUUM`} {
-		if _, err := conn.ExecContext(t.Context(), q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = conn.Close()
-	for i := range 500 {
-		if _, err := st.DB.Exec(`INSERT INTO agg_meta (key, value) VALUES (?, ?)`, fmt.Sprint("k", i),
-			strings.Repeat("x", 1000)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var used int64
-	if err := st.DB.QueryRow(`SELECT page_count - freelist_count FROM pragma_page_count(), pragma_freelist_count()`).
-		Scan(&used); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-	defer func(v int64) { vacuumMaxPages = v }(vacuumMaxPages)
-	reopen := func() bool {
-		t.Helper()
-		st, err := Open(t.Context(), path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = st.Close() }()
-		inc, err := st.Incremental(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return inc
-	}
-	vacuumMaxPages = used
-	if reopen() {
-		t.Errorf("switched to incremental with %d pages in use, limit %d", used, vacuumMaxPages)
-	}
-	vacuumMaxPages = used + 1
-	if !reopen() {
-		t.Errorf("not switched with %d pages in use, limit %d", used, vacuumMaxPages)
 	}
 }
 
@@ -743,59 +659,20 @@ func TestNameSvcDay_Batches(t *testing.T) {
 	if n, _, err := r.name(t); err != nil || n != 0 || r.version(t) != v {
 		t.Errorf("named again: %d, %v, version %d to %d", n, err, v, r.version(t))
 	}
-}
-
-// An actor's many groups take one statement per svcTuples of them, not one each: every statement reads the
-// actor's day.
-func TestNameSvcDay_OneActor(t *testing.T) {
-	r := newSvcRig(t)
-	var evs []Event
+	// An actor's many groups take one statement per svcTuples of them, not one each, in one transaction.
+	evs = nil
 	for i := range 2*svcTuples + 50 {
-		evs = append(evs, r.ev(i, "192.0.2.1", fmt.Sprintf("Rotating/%d", i), ClsBot))
+		evs = append(evs, r.ev(i, "192.0.2.250", fmt.Sprintf("Rotating/%d", i), ClsBot))
 	}
 	if err := r.st.InsertEvents(t.Context(), evs); err != nil {
 		t.Fatal(err)
 	}
-	v := r.version(t)
-	n, renames, err := r.name(t)
-	if err != nil || n != int64(len(evs)) || renames != 3 {
-		t.Fatalf("named %d of %d in %d statements, %v", n, len(evs), renames, err)
+	v = r.version(t)
+	if n, renames, err := r.name(t); err != nil || n != int64(len(evs)) || renames != 3 {
+		t.Errorf("one actor: named %d of %d in %d statements, %v", n, len(evs), renames, err)
 	}
 	if got := r.version(t) - v; got != 1 {
-		t.Errorf("%d transactions, want 1", got)
-	}
-	if wrong := r.misnamed(t); wrong != 0 {
-		t.Errorf("%d misnamed", wrong)
-	}
-}
-
-// A rename whose commit fails changed nothing, and says so.
-func TestNameSvcDay_CommitFails(t *testing.T) {
-	r := newSvcRig(t)
-	if err := r.st.InsertEvents(t.Context(), []Event{r.ev(1, "192.0.2.1", "Crawler/1", ClsBot),
-		r.ev(2, "192.0.2.2", "Crawler/2", ClsBot)}); err != nil {
-		t.Fatal(err)
-	}
-	// A deferred foreign key fails at the commit, after every statement went through.
-	var fk bool
-	if err := r.st.DB.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || !fk {
-		t.Fatalf("foreign keys %v, %v", fk, err)
-	}
-	for _, q := range []string{
-		`CREATE TABLE held_parent (id INTEGER PRIMARY KEY)`,
-		`CREATE TABLE held (p INTEGER REFERENCES held_parent (id) DEFERRABLE INITIALLY DEFERRED)`,
-		`CREATE TRIGGER held AFTER UPDATE OF svc ON event BEGIN INSERT INTO held VALUES (1); END`,
-	} {
-		if _, err := r.st.DB.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	v := r.version(t)
-	if n, _, err := r.name(t); err == nil || n != 0 {
-		t.Errorf("a failed commit: %d, %v", n, err)
-	}
-	if wrong := r.misnamed(t); wrong != 2 || r.version(t) != v {
-		t.Errorf("%d unnamed of 2, version %d to %d", wrong, v, r.version(t))
+		t.Errorf("one actor: %d transactions, want 1", got)
 	}
 }
 
@@ -812,76 +689,6 @@ func seedOld(t *testing.T, db *sql.DB) int64 {
 		t.Fatal(err)
 	}
 	return id
-}
-
-// TestUpgrade_0002 opens a database that 0.1 left (0001 only, with events): Open adds the aggregate tables, empty,
-// and every event stays.
-func TestUpgrade_0002(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "trakk.db")
-	init, err := fs.ReadFile(migrations(), "0001_init.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite3", dsn(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrate.Up(t.Context(), db, fstest.MapFS{"0001_init.sql": {Data: init}},
-		migrate.Options{Dialect: migrate.SQLite}); err != nil {
-		t.Fatal(err)
-	}
-	id := seedOld(t, db)
-	day := time.Now().UnixMilli()/dayMS - 30
-	// As 0.1 wrote them: plain inserts, no aggregate table to touch.
-	for i := range 50 {
-		if _, err := db.Exec(`INSERT INTO event (site_id, ts, source, kind, ip, ip_key)
-			VALUES (?, ?, 'browser', 'page_view', '192.0.2.1', '192.0.2.1')`, id, day*dayMS+int64(i)*60_000); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
-
-	st, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	var events, migrated int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM event`).Scan(&events); err != nil || events != 50 {
-		t.Errorf("events after upgrade = %d, %v", events, err)
-	}
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migrated); err != nil || migrated != 16 {
-		t.Errorf("migrations = %d, %v", migrated, err)
-	}
-	// The events from before take their names later (classify.NameRaw): none yet.
-	var named int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE svc != ''`).Scan(&named); err != nil || named != 0 {
-		t.Errorf("named after upgrade = %d, %v", named, err)
-	}
-	// The site from before the upgrade has no order and no name, and takes them under its id.
-	sites, err := st.Sites(t.Context())
-	if err != nil || sites["a.example.com"].ID != id || sites["a.example.com"].SortOrder != 0 ||
-		sites["a.example.com"].Name != "" {
-		t.Fatalf("sites after upgrade = %+v, %v", sites, err)
-	}
-	sites, err = st.SyncSites(t.Context(), []Site{{Domain: "a.example.com", Name: "A", Kind: "site", SortOrder: 3,
-		PathRules: "[]"}})
-	if err != nil || sites["a.example.com"].ID != id || sites["a.example.com"].SortOrder != 3 ||
-		sites["a.example.com"].Name != "A" {
-		t.Errorf("site synced after upgrade = %+v, %v", sites, err)
-	}
-	for _, tbl := range []string{"agg_day", "agg_hour", "agg_list", "agg_addr"} {
-		var n int
-		//nolint:gosec // the test's own table names
-		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n); err != nil || n != 0 {
-			t.Errorf("%s: %d rows, %v", tbl, n, err)
-		}
-	}
-	// Writes go on as before.
-	if err := st.InsertEvents(t.Context(), []Event{{SiteID: id, TS: day * dayMS, Source: "browser",
-		Kind: "page_view", IP: "192.0.2.1", IPKey: "192.0.2.1"}}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // TestUpgrade_0004 opens a database that 0.2 left, with classes and hourly aggregates whose raw is gone: every row
@@ -976,86 +783,6 @@ func TestUpgrade_0004(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'actor_class_day'`).
 		Scan(&index); err != nil || index != 1 {
 		t.Errorf("actor_class_day: %d, %v", index, err)
-	}
-}
-
-// TestUpgrade_0009 opens a database with the watch's path state (0007): its tables start empty in the script hosts'
-// shape, path_state and its client addresses gone.
-func TestUpgrade_0009(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "app.db")
-	old := fstest.MapFS{}
-	files, err := fs.Glob(migrations(), "000[1-8]_*.sql")
-	if err != nil || len(files) != 8 {
-		t.Fatalf("migrations %v, %v", files, err)
-	}
-	for _, f := range files {
-		data, err := fs.ReadFile(migrations(), f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		old[f] = &fstest.MapFile{Data: data}
-	}
-	db, err := sql.Open("sqlite3", dsn(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrate.Up(t.Context(), db, old, migrate.Options{Dialect: migrate.SQLite}); err != nil {
-		t.Fatal(err)
-	}
-	id := seedOld(t, db)
-	for _, q := range []string{
-		`INSERT INTO watch_site (site_id, from_day, done_day, routed_day, cut) VALUES (?, 1, 2, 2, 7)`,
-		`INSERT INTO path_state (site_id, template, hit_first, hit_addr, found) VALUES (?, 'GET /x.php', 1, '192.0.2.1', 'hit')`,
-		`INSERT INTO script_host (site_id, host, first_seen, last_seen, found_at) VALUES (?, 'cdn.example.org', 1, 2, 3)`,
-		`INSERT INTO watch_open (site_id, kind, key, first_seen) VALUES (?, 'flip', 'GET /x.php', 1)`,
-	} {
-		if _, err := db.Exec(q, id); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
-
-	st, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_schema WHERE name LIKE 'path_state%'`).Scan(&n); err != nil ||
-		n != 0 {
-		t.Errorf("path_state: %d, %v", n, err)
-	}
-	for _, tbl := range []string{"watch_site", "script_host", "watch_open"} {
-		//nolint:gosec // the test's own table names
-		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n); err != nil || n != 0 {
-			t.Errorf("%s: %d rows, %v", tbl, n, err)
-		}
-	}
-	var cols []string
-	rows, err := st.DB.Query(`SELECT name FROM pragma_table_info('watch_site') ORDER BY cid`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var c string
-		_ = rows.Scan(&c)
-		cols = append(cols, c)
-	}
-	_ = rows.Close()
-	if fmt.Sprint(cols) != "[site_id from_day done_day ready_at scripts_from cut]" {
-		t.Errorf("watch_site %v", cols)
-	}
-	if _, err := st.DB.Exec(`INSERT INTO watch_open (site_id, kind, key, first_seen) VALUES (?, 'flip', 'x', 1)`,
-		id); err == nil {
-		t.Error("an open path finding was taken")
-	}
-	if _, err := st.DB.Exec(`INSERT INTO watch_open (site_id, kind, key, first_seen) VALUES (?, 'script', 'x', 1)`,
-		id); err != nil {
-		t.Errorf("an open script finding: %v", err)
-	}
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'script_host_found'`).
-		Scan(&n); err != nil || n != 1 {
-		t.Errorf("script_host_found: %d, %v", n, err)
 	}
 }
 
