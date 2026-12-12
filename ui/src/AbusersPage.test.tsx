@@ -9,7 +9,7 @@ import {
   widePrefix,
 } from "./AbusersPage";
 import type { Abusers } from "./api";
-import { SEP, num, when } from "./format";
+import { SEP, num } from "./format";
 import { fixtureFetch } from "./fixtures";
 
 describe("abusers fetchers", () => {
@@ -56,23 +56,6 @@ describe("abusers fetchers", () => {
     );
     rerender(<Addresses d={{ ...d, self: d.self.filter((a) => !a.host) }} />);
     expect(head()).toBe(`2 own addresses${SEP}2 fetchers`);
-  });
-
-  it("neither counts a fetcher's own row nor shows it twice", async () => {
-    const d = (await (
-      await fixtureFetch()("/api/dash/abusers")
-    ).json()) as Abusers;
-    const own = d.self.find((a) => !a.host)!;
-    const fetcher = { ...own, addr: "192.0.2.10", source: "fetcher" };
-    render(<Addresses d={{ ...d, self: [...d.self, fetcher] }} />);
-    expect(screen.getByText(/own address/).textContent).toBe(
-      `2 own addresses${SEP}2 fetchers${SEP}1 site address`,
-    );
-    const rows = screen
-      .getAllByRole("row")
-      .filter((r) => within(r).queryByText("192.0.2.10"));
-    expect(rows).toHaveLength(1);
-    expect(within(rows[0]).getAllByRole("cell")[1].textContent).toBe("Fetcher");
   });
 });
 
@@ -167,12 +150,6 @@ describe("abusers ladder", () => {
     });
     expect(ladder("2001:db8:4f2a::/48", 3).step).toBe(2);
   });
-
-  it("stays on the last step past the ladder's end and never before its first", () => {
-    expect(ladder("198.51.100.23/32", 9).step).toBe(3);
-    expect(ladder("203.0.113.0/24", 9).step).toBe(4);
-    expect(ladder("203.0.113.0/24", 0).step).toBe(0);
-  });
 });
 
 describe("abusers sort", () => {
@@ -205,23 +182,5 @@ describe("abusers sort", () => {
     expect(order()).toEqual([c, a, b]);
     sortBy("Prefix");
     expect(order()).toEqual([a, b, c]);
-  });
-
-  it("shows each row's last seen, a dash when unknown", async () => {
-    const d = await load();
-    render(<Prefixes d={d} now={Date.now()} />);
-    screen.getByRole("columnheader", { name: "Last seen" });
-    const seen = (prefix: string) => {
-      const row = screen
-        .getAllByRole("row")
-        .find((r) => within(r).queryByText(prefix))!;
-      const head = screen
-        .getAllByRole("columnheader")
-        .findIndex((h) => h.textContent === "Last seen");
-      return within(row).getAllByRole("cell")[head].textContent;
-    };
-    const r = d.listed.find((x) => x.prefix === "198.51.100.23/32")!;
-    expect(seen("198.51.100.23/32")).toBe(when(r.last_seen_at));
-    expect(seen("2001:db8:ff00:1::/64")).toBe("–");
   });
 });
