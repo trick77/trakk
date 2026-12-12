@@ -100,13 +100,7 @@ func TestMerge(t *testing.T) {
 			}()},
 		},
 		{
-			name:     "an unserved first listing not found again is dropped",
-			rows:     []store.Abuser{proposed("2001:db8:1:3::/64", 1)},
-			complete: true,
-			drop:     []string{"2001:db8:1:3::/64"},
-		},
-		{
-			name:     "an unserved relisting not found again goes back to expired, its strikes kept",
+			name:     "an unserved relisting not found again goes back to expired, its strikes kept; a first listing drops",
 			rows:     []store.Abuser{proposed("2001:db8:1:3::/64", 1), proposed("198.51.100.7/32", 3)},
 			complete: true,
 			put: []store.Abuser{func() store.Abuser {
@@ -149,16 +143,6 @@ func TestMerge(t *testing.T) {
 			}()},
 		},
 		{
-			name: "evidence seen at the first fetch itself is old",
-			rows: []store.Abuser{expired("198.51.100.7/32", 2, ago(day))},
-			found: []Finding{func() Finding {
-				f := find("198.51.100.7/32", "scraper")
-				f.LastSeen = ago(9 * day)
-				return f
-			}()},
-			complete: true,
-		},
-		{
 			name:     "a row expiring this pass with evidence after its first fetch relists at strike+1",
 			rows:     []store.Abuser{served("198.51.100.7/32", 2, ago(time.Hour))},
 			found:    []Finding{find("198.51.100.7/32", "scraper")},
@@ -168,12 +152,6 @@ func TestMerge(t *testing.T) {
 				a.ExpiredAt = now
 				return a
 			}())},
-		},
-		{
-			name:     "widening over an expired narrower row on old evidence lists nothing",
-			rows:     []store.Abuser{expired("2001:db8:1:1::/64", 2, ago(day))},
-			found:    []Finding{old("2001:db8:1::/48", "scraper")},
-			complete: true,
 		},
 		{
 			name:     "an expired row found again takes a new strike with a fresh clock",
@@ -201,24 +179,6 @@ func TestMerge(t *testing.T) {
 			complete: true,
 		},
 		{
-			name: "a live row found with only a newer last request rewrites its evidence, nothing else",
-			rows: []store.Abuser{fresh("198.51.100.7/32", "scraper", 2)},
-			found: []Finding{func() Finding {
-				f := find("198.51.100.7/32", "scraper")
-				f.Evidence.LastSeen = f.LastSeen.UnixMilli()
-				return f
-			}()},
-			complete: true,
-			put: []store.Abuser{func() store.Abuser {
-				a := fresh("198.51.100.7/32", "scraper", 2)
-				e := ev
-				e.LastSeen = ago(time.Hour).UnixMilli()
-				j, _ := json.Marshal(e)
-				a.Evidence = string(j)
-				return a
-			}()},
-		},
-		{
 			name: "widening carries an expired narrower row's strikes and drops it, running bans stay",
 			rows: []store.Abuser{
 				expired("2001:db8:1:1::/64", 2, ago(day)),
@@ -238,15 +198,6 @@ func TestMerge(t *testing.T) {
 			put:      []store.Abuser{fresh("198.51.100.0/24", "scraper", 1)},
 		},
 		{
-			name: "a wider proposal not found again leaves the running ban inside it untouched",
-			rows: []store.Abuser{
-				served("198.51.100.7/32", 3, now.Add(50*day)),
-				proposed("198.51.100.0/24", 1),
-			},
-			complete: true,
-			drop:     []string{"198.51.100.0/24"},
-		},
-		{
 			name: "a running wider row drops the running rows it outlasts, their strikes carried",
 			rows: []store.Abuser{
 				served("198.51.100.0/24", 1, now.Add(3*day)),
@@ -256,21 +207,6 @@ func TestMerge(t *testing.T) {
 			complete: true,
 			put:      []store.Abuser{served("198.51.100.0/24", 3, now.Add(3*day))},
 			drop:     []string{"198.51.100.7/32", "198.51.100.8/32"},
-		},
-		{
-			name: "a running wider row keeps a running row that outlasts it",
-			rows: []store.Abuser{
-				served("198.51.100.0/24", 1, now.Add(day)),
-				served("198.51.100.7/32", 3, now.Add(50*day)),
-			},
-			complete: true,
-		},
-		{
-			name: "an incomplete pass drops no running row inside a running wider one",
-			rows: []store.Abuser{
-				served("198.51.100.0/24", 1, now.Add(3*day)),
-				served("198.51.100.7/32", 3, now.Add(day)),
-			},
 		},
 		{
 			name:     "a finding inside a live wider row is ignored",

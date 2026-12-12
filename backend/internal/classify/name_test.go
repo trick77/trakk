@@ -104,7 +104,7 @@ var wantNames = map[string]string{
 // answers in.
 func namesRig(t *testing.T) *rig {
 	t.Helper()
-	r := newRig(t, true)
+	r := newRig(t)
 	b, err := refdata.ParseBots([]byte(anyCrawlers), []byte(anyMonitors))
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +142,7 @@ func namesRig(t *testing.T) *rig {
 // are named right when written, and a pass over the same events, nothing new among them, changes no row and leaves
 // the built day's version alone.
 func TestPass_ServiceNames(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	b, err := refdata.ParseBots([]byte(anyCrawlers), []byte(anyMonitors))
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func TestPass_ServiceNames(t *testing.T) {
 // The pass names the clients it does not weigh (past maxUAs) and each address under a key by the rule the write and
 // NameDay use: per event's address, client and class. Neither changes a row the pass named.
 func TestPass_NamesEveryClient(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	b, err := refdata.ParseBots([]byte(anyCrawlers), []byte(anyMonitors))
 	if err != nil {
 		t.Fatal(err)
@@ -368,7 +368,8 @@ func (s logSignal) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// A failed naming is reported and tried again until it gets through, which clears the report.
+// A failed naming is reported and tried again until it gets through, which clears the report: first a bot list that
+// does not load past the wait, then a database that refuses the renames.
 func TestRunNames_Retries(t *testing.T) {
 	r := namesRig(t)
 	want := rowNames(t, r.st)
@@ -378,48 +379,6 @@ func TestRunNames_Retries(t *testing.T) {
 	// A database that refuses the renames, as a busy one would.
 	if _, err := r.st.DB.Exec(`CREATE TRIGGER held BEFORE UPDATE OF svc ON event BEGIN
 		SELECT RAISE(ABORT, 'held'); END`); err != nil {
-		t.Fatal(err)
-	}
-	defer func(d time.Duration) { nameRetry = d }(nameRetry)
-	nameRetry = 10 * time.Millisecond
-	board := alert.NewBoard(nil)
-	r.c.Report = board
-	job := func() (alert.Condition, bool) {
-		for _, c := range board.Conditions() {
-			if c.Kind == alert.KindJobFailed && c.Key == alert.JobNames {
-				return c, true
-			}
-		}
-		return alert.Condition{}, false
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() { defer close(done); r.c.RunNames(ctx) }()
-	defer func() { cancel(); <-done }() // before the restore above: RunNames reads those
-	waittest.For(t, "failure reported", func() bool {
-		c, ok := job()
-		return ok && c.Open
-	})
-	if _, err := r.st.DB.Exec(`DROP TRIGGER held`); err != nil {
-		t.Fatal(err)
-	}
-	waittest.Done(t, "through after the database took writes again", done)
-	if c, ok := job(); !ok || c.Open {
-		t.Errorf("report after the retry: %+v", c)
-	}
-	if got := rowNames(t, r.st); !slices.Equal(got, want) {
-		t.Errorf("named\n%v\nwant\n%v", got, want)
-	}
-	if marked, err := r.st.SvcNamed(t.Context()); err != nil || !marked {
-		t.Errorf("not marked: %v, %v", marked, err)
-	}
-}
-
-// A bot list that does not load is reported past the wait, and the events named once it does.
-func TestRunNames_NoBotList(t *testing.T) {
-	r := namesRig(t)
-	want := rowNames(t, r.st)
-	if _, err := r.st.DB.Exec(`UPDATE event SET svc = ''`); err != nil {
 		t.Fatal(err)
 	}
 	defer func(poll, wait, retry time.Duration) {
@@ -443,17 +402,27 @@ func TestRunNames_NoBotList(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); r.c.RunNames(ctx) }()
 	defer func() { cancel(); <-done }() // before the restore above: RunNames reads those
-	waittest.For(t, "failure reported", func() bool {
+	waittest.For(t, "no bot list reported", func() bool {
 		c, ok := job()
-		return ok && c.Open
+		return ok && c.Open && strings.Contains(c.Text, ErrNoBotList.Error())
 	})
 	empty.SetBots(list)
-	waittest.Done(t, "through once the list loaded", done)
+	waittest.For(t, "refused renames reported", func() bool {
+		c, ok := job()
+		return ok && c.Open && strings.Contains(c.Text, "held")
+	})
+	if _, err := r.st.DB.Exec(`DROP TRIGGER held`); err != nil {
+		t.Fatal(err)
+	}
+	waittest.Done(t, "through after the database took writes again", done)
 	if c, ok := job(); !ok || c.Open {
-		t.Errorf("report once the list loaded: %+v", c)
+		t.Errorf("report after the retry: %+v", c)
 	}
 	if got := rowNames(t, r.st); !slices.Equal(got, want) {
 		t.Errorf("named\n%v\nwant\n%v", got, want)
+	}
+	if marked, err := r.st.SvcNamed(t.Context()); err != nil || !marked {
+		t.Errorf("not marked: %v, %v", marked, err)
 	}
 }
 

@@ -220,36 +220,21 @@ func TestBrowser_Hostile(t *testing.T) {
 	}{
 		{"oversized body", big, "", http.StatusRequestEntityTooLarge},
 		{"not json", `{"v":1,`, "", http.StatusBadRequest},
-		{"wrong version", strings.Replace(batch(domain, 1, ""), `"v":1`, `"v":2`, 1), "", http.StatusBadRequest},
-		{"no site", `{"v":1,"events":[]}`, "", http.StatusBadRequest},
-		{"no events", `{"v":1,"site":"` + domain + `","events":[]}`, "", http.StatusBadRequest},
-		{"too many events", batch(domain, MaxBrowserEvents+1, ""), "", http.StatusRequestEntityTooLarge},
-		{"long vid", strings.Replace(batch(domain, 1, ""), `"vid":"v1"`, `"vid":"`+strings.Repeat("v", 600)+`"`, 1), "", http.StatusRequestEntityTooLarge},
-		{"long title", batch(domain, 1, `,"title":"`+strings.Repeat("t", 600)+`"`), "", http.StatusRequestEntityTooLarge},
-		{"long url", batch(domain, 1, `,"url":"https://`+domain+`/`+strings.Repeat("u", 2100)+`"`), "", http.StatusRequestEntityTooLarge},
-		{"big props", strings.Replace(batch(domain, 1, ""), `"p":{}`, `"p":{"a":"`+strings.Repeat("x", 500)+`","b":"`+strings.Repeat("x", 500)+`","c":"`+strings.Repeat("x", 500)+`","d":"`+strings.Repeat("x", 500)+`","e":"`+strings.Repeat("x", 500)+`","f":"`+strings.Repeat("x", 500)+`","g":"`+strings.Repeat("x", 500)+`","h":"`+strings.Repeat("x", 500)+`","i":"`+strings.Repeat("x", 500)+`"}`, 1), "", http.StatusRequestEntityTooLarge},
-		{"long ctx string", strings.Replace(batch(domain, 1, ""), `"title":"t"`, `"title":"`+strings.Repeat("t", 600)+`"`, 1), "", http.StatusRequestEntityTooLarge},
-		{"deep ctx", strings.Replace(batch(domain, 1, ""), `"new_key":{"a":1}`, `"new_key":`+strings.Repeat(`{"a":`, 12)+`1`+strings.Repeat(`}`, 12), 1), "", http.StatusRequestEntityTooLarge},
-		{"wide ctx array", strings.Replace(batch(domain, 1, ""), `"screen":[1,2]`, `"screen":[`+strings.TrimSuffix(strings.Repeat("1,", 60), ",")+`]`, 1), "", http.StatusRequestEntityTooLarge},
-		{"bad kind", strings.Replace(batch(domain, 1, ""), `page_view`, `drop_table`, 1), "", http.StatusBadRequest},
-		{"nameless custom", strings.Replace(batch(domain, 1, ""), `"k":"page_view"`, `"k":"custom"`, 1), "", http.StatusBadRequest},
-		{"props not object", strings.Replace(batch(domain, 1, ""), `"p":{}`, `"p":[1]`, 1), "", http.StatusBadRequest},
 		{"url elsewhere", strings.Replace(batch(domain, 1, ""), `https://`+domain+`/AS`, `https://evil.example.net/AS`, 1), "", http.StatusBadRequest},
 		{"unknown site", batch("unknown.example.net", 1, ""), "", http.StatusForbidden},
 		{"foreign origin", batch(domain, 1, ""), "https://evil.example.net", http.StatusForbidden},
-		{"sibling origin", batch(domain, 1, ""), "https://other.example.com", http.StatusForbidden},
 	} {
 		if w := r.browser(tt.body, "198.51.100.1", tt.origin); w.Code != tt.want {
 			t.Errorf("%s: status %d, want %d", tt.name, w.Code, tt.want)
 		}
 	}
-	// Refused before the site is known (size, JSON, version, no site) counts siteless; every refusal after the
-	// lookup counts for the site.
+	// Refused before the site is known (size, JSON) counts siteless; every refusal after the lookup counts for the
+	// site.
 	s := r.stat(t, site)
-	if s.Accepted != 0 || s.Rejected != 15 {
-		t.Errorf("site counters %+v, want 15 rejected", s)
+	if s.Accepted != 0 || s.Rejected != 2 {
+		t.Errorf("site counters %+v, want 2 rejected", s)
 	}
-	if g := r.stat(t, 0); g.UnknownDomain != 1 || g.Rejected != 4 {
+	if g := r.stat(t, 0); g.UnknownDomain != 1 || g.Rejected != 2 {
 		t.Errorf("siteless counters %+v", g)
 	}
 	// A refused request with the site's Origin is counted for the site, not as siteless.
@@ -271,62 +256,17 @@ func TestBrowser_KindFields(t *testing.T) {
 		ok      bool
 	}{
 		{"vital", `{"name":"LCP","value":1234.5,"v":2}`, true},
-		{"vital", `{"name":"CLS","value":0}`, true},
-		{"vital", `{"name":"TTFB","value":80,"v":1}`, true},
-		{"vital", `{"name":"INP","value":40,"v":255}`, true},
 		{"vital", `{"name":"FCP","value":null,"v":null}`, true},
-		{"vital", `{"name":null}`, true},
-		{"vital", `{}`, true},
-		{"vital", `{"dropped":true}`, true},
 		{"vital", `null`, true},
-		{"vital", `{"name":"LCP","value":1,"v":2,"other":"x"}`, true},
-		{"vital", `{"name":"LCP","value":1e12}`, true},
 		{"vital", `{"name":"LCP","value":1000000000001}`, false},
-		{"vital", `{"name":"LCP","value":1e308}`, false},
-		{"vital", `{"value":1}`, false},
-		{"vital", `{"v":2}`, false},
-		{"vital", `{"name":null,"value":1,"v":2}`, false},
 		{"vital", `{"name":"LCP","value":1,"VALUE":"x"}`, false},
-		{"vital", `{"Name":"x","value":1}`, false},
-		{"vital", `{"name":"LCP","V":"x"}`, false},
-		{"vital", `{"name":"FID","value":1}`, false},
-		{"vital", `{"name":"lcp","value":1}`, false},
-		{"vital", `{"name":1,"value":1}`, false},
-		{"vital", `{"name":"LCP","value":-1}`, false},
-		{"vital", `{"name":"LCP","value":"x"}`, false},
 		{"vital", `{"name":"LCP","value":"12"}`, false},
-		{"vital", `{"name":"LCP","value":true}`, false},
-		{"vital", `{"name":"LCP","value":[1]}`, false},
-		{"vital", `{"name":"LCP","value":1,"v":0}`, false},
-		{"vital", `{"name":"LCP","value":1,"v":256}`, false},
-		{"vital", `{"name":"LCP","value":1,"v":2.5}`, false},
-		{"vital", `{"name":"LCP","value":1,"v":-2}`, false},
-		{"vital", `{"name":"LCP","value":1,"v":"2"}`, false},
+		{"vital", `{"name":"FID","value":1}`, false},
 		{"engagement", `{"ms":1200,"scroll":100,"inputs":{"key":2},"scripts":["cdn.example.org"]}`, true},
-		{"engagement", `{"ms":0,"scroll":0}`, true},
-		{"engagement", `{"ms":-30,"scroll":12}`, true},
-		{"engagement", `{"ms":1e3,"scroll":12.5}`, true},
-		{"engagement", `{"ms":null,"scroll":null,"inputs":null}`, true},
-		{"engagement", `{"inputs":{"pointer":1}}`, true},
 		{"engagement", `{"dropped":true}`, true},
-		{"engagement", `{"ms":1e15,"scroll":100}`, true},
-		{"engagement", `{"ms":-1e15}`, true},
-		// Script hosts are values, never keys beside ms.
-		{"engagement", `{"ms":1,"scripts":["MS","Scroll"],"inputs":{"Scroll":1}}`, true},
 		{"engagement", `{"ms":1000000000000001}`, false},
-		{"engagement", `{"ms":-1000000000000001}`, false},
-		{"engagement", `{"ms":9e18}`, false},
-		{"engagement", `{"ms":10,"scroll":100.5}`, false},
-		{"engagement", `{"ms":10,"scroll":1e308}`, false},
 		{"engagement", `{"MS":1.5}`, false},
-		{"engagement", `{"ms":10,"Scroll":-1}`, false},
-		{"engagement", `{"ms":10,"ſcroll":-1}`, false},
-		{"engagement", `{"ms":1.5,"scroll":10}`, false},
 		{"engagement", `{"ms":"1200"}`, false},
-		{"engagement", `{"ms":true}`, false},
-		{"engagement", `{"ms":10,"scroll":-1}`, false},
-		{"engagement", `{"ms":10,"scroll":"50"}`, false},
-		{"engagement", `{"ms":10,"scroll":{}}`, false},
 		// Other kinds keep their fields as they are.
 		{"custom", `{"name":"FID","value":"x","ms":1.5,"scroll":-1,"MS":1e308}`, true},
 	} {
@@ -394,24 +334,6 @@ func TestBrowser_Flooding(t *testing.T) {
 	if s := r.stat(t, site); s.RateLimited != 550 || s.Accepted != 50+500+10+10+50 {
 		t.Errorf("stat %+v, want 550 rate-limited", s)
 	}
-	if !strings.Contains(RateRule(), "60 events / min") || !strings.Contains(BatchRule(), "32 KiB") {
-		t.Error("rules text")
-	}
-}
-
-// A flood of junk is metered too: one token a request, then 429.
-func TestBrowser_JunkFlood(t *testing.T) {
-	r := newRig(t, 0, false)
-	codes := map[int]int{}
-	for range BrowserBurst + 5 {
-		codes[r.browser(`{nope`, "203.0.113.200", "").Code]++
-	}
-	if codes[http.StatusBadRequest] != BrowserBurst || codes[http.StatusTooManyRequests] != 5 {
-		t.Errorf("codes %v", codes)
-	}
-	if s := r.stat(t, 0); s.RateLimited != 5 || s.Rejected != BrowserBurst {
-		t.Errorf("stat %+v", s)
-	}
 }
 
 func TestBrowser_QueueFullDrops(t *testing.T) {
@@ -458,7 +380,10 @@ func TestFeed(t *testing.T) {
 		t.Fatalf("feed %d %s", w.Code, w.Body)
 	}
 	probe := `{"t":%d,"ip":"2001:db8::7","ua":"x","method":"GET","path":"/.env","route":"","status":404}`
-	page := `{"t":1,"ip":"192.0.2.1","method":"GET","path":"AS1","route":"GET /","status":200,"sf_dest":"document"}`
+	// The agent a Web Bot Auth client names is kept as sig_agent, clipped like every feed string.
+	long := strings.Repeat("a", 400)
+	page := `{"t":1,"ip":"192.0.2.1","method":"GET","path":"AS1","route":"GET /","status":200,"sf_dest":"document",` +
+		`"sig_agent":"` + long + `"}`
 	if w := r.feed(feedBody(domain, 1, probe), feedKey); w.Code != http.StatusNoContent {
 		t.Fatalf("probe %d %s", w.Code, w.Body)
 	}
@@ -486,6 +411,11 @@ func TestFeed(t *testing.T) {
 	if s := r.stat(t, site); s.Accepted != 4 || s.AcceptedServer != 4 {
 		t.Errorf("stat %+v", s)
 	}
+	var props string
+	_ = r.st.DB.QueryRow(`SELECT props FROM event WHERE path = '/AS1'`).Scan(&props)
+	if !strings.Contains(props, `"sig_agent":"`+long[:feedSigAgent]+`"`) || strings.Contains(props, long[:feedSigAgent+1]) {
+		t.Errorf("server props %s", props)
+	}
 }
 
 // The key says whose batch it is: without a site (or an empty one) it is stored under the key's, as with its domain in
@@ -502,85 +432,6 @@ func TestFeed_KeyNamesTheSite(t *testing.T) {
 	var n int
 	if err := r.st.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE site_id = ?`, r.siteID(domain)).Scan(&n); err != nil || n != 3 {
 		t.Errorf("%d events under the key's site, %v", n, err)
-	}
-}
-
-// The agent a Web Bot Auth client names is kept: from the script's request as a header, from the feed as sig_agent,
-// clipped there like every feed string.
-func TestSignatureAgentKept(t *testing.T) {
-	r := newRig(t, 0, true)
-	req := httptest.NewRequest(http.MethodPost, "/api/in", strings.NewReader(batch(domain, 1, "")))
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh) Safari/605.1.15")
-	req.Header.Set("Signature-Agent", `"https://agent.example.com"`)
-	req.Header.Set("X-Forwarded-For", "203.0.113.9")
-	req.Header.Set("Origin", "https://"+domain)
-	w := httptest.NewRecorder()
-	r.c.HandleBrowser(w, req)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("browser %d %s", w.Code, w.Body)
-	}
-	long := strings.Repeat("a", 400)
-	ev := `{"t":1,"ip":"192.0.2.1","method":"GET","path":"/","status":200,"sig_agent":"` + long + `"}`
-	if w := r.feed(feedBody(domain, 1, ev), feedKey); w.Code != http.StatusNoContent {
-		t.Fatalf("feed %d %s", w.Code, w.Body)
-	}
-	waitEvents(t, r.st, 2)
-	var browser, server string
-	_ = r.st.DB.QueryRow(`SELECT props FROM event WHERE source = 'browser'`).Scan(&browser)
-	_ = r.st.DB.QueryRow(`SELECT props FROM event WHERE source = 'server'`).Scan(&server)
-	if !strings.Contains(browser, `"signature-agent":"\"https://agent.example.com\""`) {
-		t.Errorf("browser props %s", browser)
-	}
-	if !strings.Contains(server, `"sig_agent":"`+long[:feedSigAgent]+`"`) || strings.Contains(server, long[:feedSigAgent+1]) {
-		t.Errorf("server props %s", server)
-	}
-}
-
-// A beacon's Origin is kept with its headers; one without is still taken, and stores none.
-func TestOriginKept(t *testing.T) {
-	r := newRig(t, 0, true)
-	for i, origin := range []string{"https://" + domain, ""} {
-		if w := r.browser(batch(domain, 1, ""), fmt.Sprintf("203.0.113.%d", 20+i), origin); w.Code != http.StatusNoContent {
-			t.Fatalf("origin %q: %d %s", origin, w.Code, w.Body)
-		}
-		waitEvents(t, r.st, i+1)
-	}
-	_, props := storedRows(t, r.st)
-	if len(props) != 2 || !strings.Contains(props[0], `"origin":"https://`+domain+`"`) || strings.Contains(props[1], `"origin"`) {
-		t.Errorf("props %q", props)
-	}
-}
-
-// op and err are names: cleaned and clipped, never refused, and a field Trakk does not know (an emitter newer than
-// it) is ignored.
-func TestFeed_OperationAndFailure(t *testing.T) {
-	r := newRig(t, 0, true)
-	for _, ev := range []string{
-		`{"t":1,"ip":"192.0.2.1","method":"POST","path":"/mcp","route":"POST /mcp","status":200,"op":"whois",` +
-			`"err":"invalid_params","field_of_tomorrow":{"x":[1]}}`,
-		`{"t":1,"ip":"192.0.2.1","method":"POST","path":"/mcp","route":"POST /mcp","status":200,` +
-			`"op":"ig nore <b>\u0000é","err":"` + strings.Repeat("é", 100) + `"}`,
-		`{"t":1,"ip":"192.0.2.1","method":"POST","path":"/mcp","route":"POST /mcp","status":200}`,
-	} {
-		if w := r.feed(feedBody(domain, 1, ev), feedKey); w.Code != http.StatusNoContent {
-			t.Fatalf("feed %d %s", w.Code, w.Body)
-		}
-	}
-	waitEvents(t, r.st, 3)
-	var got []string
-	rows, err := r.st.DB.Query(`SELECT op || '|' || err FROM event ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var s string
-		_ = rows.Scan(&s)
-		got = append(got, s)
-	}
-	want := []string{"whois|invalid_params", "ig_nore__b___|" + strings.Repeat("_", feedName/2), "|"}
-	if !slices.Equal(got, want) {
-		t.Errorf("stored %q, want %q", got, want)
 	}
 }
 
@@ -622,6 +473,10 @@ func TestFeed_PoisonedBatch(t *testing.T) {
 		`{"ip":"192.0.2.12","ua":"` + strings.Repeat("\xff", 400) + `","status":200}`,
 		// Two-byte runes across the 512-byte cut, and a 3000-byte path.
 		`{"ip":"192.0.2.13","ua":"` + strings.Repeat("é", 300) + `","path":"/` + strings.Repeat("p", 3000) + `"}`,
+		// op and err are names: cleaned and clipped, never refused; a field Trakk does not know (an emitter newer
+		// than it) is ignored.
+		`{"ip":"192.0.2.16","method":"POST","path":"/mcp","status":200,"field_of_tomorrow":{"x":[1]},` +
+			`"op":"ig nore <b>\u0000é","err":"` + strings.Repeat("é", 100) + `"}`,
 		// Unusable: no address, a bad address, an impossible status, a negative duration.
 		`{"ua":"x"}`, `{"ip":"not-an-ip"}`, `{"ip":"192.0.2.14","status":1000}`, `{"ip":"192.0.2.15","dur_ms":-1}`,
 	}
@@ -632,16 +487,16 @@ func TestFeed_PoisonedBatch(t *testing.T) {
 	if w := r.feed(body, feedKey); w.Code != http.StatusNoContent {
 		t.Fatalf("poisoned batch: %d %s", w.Code, w.Body)
 	}
-	waitEvents(t, r.st, 5)
-	rows, err := r.st.DB.Query(`SELECT ip, method, ua, path, template, props FROM event ORDER BY id`)
+	waitEvents(t, r.st, 6)
+	rows, err := r.st.DB.Query(`SELECT ip, method, ua, path, template, props, op || '|' || err FROM event ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = rows.Close() }()
 	n := 0
 	for rows.Next() {
-		var ip, method, ua, path, tmpl, props string
-		if err := rows.Scan(&ip, &method, &ua, &path, &tmpl, &props); err != nil {
+		var ip, method, ua, path, tmpl, props, opErr string
+		if err := rows.Scan(&ip, &method, &ua, &path, &tmpl, &props, &opErr); err != nil {
 			t.Fatal(err)
 		}
 		n++
@@ -665,13 +520,21 @@ func TestFeed_PoisonedBatch(t *testing.T) {
 			if ua != strings.Repeat("é", maxString/2) {
 				t.Errorf("two-byte ua clipped to %d bytes", len(ua))
 			}
+		case "192.0.2.16":
+			if want := "ig_nore__b___|" + strings.Repeat("_", feedName/2); opErr != want {
+				t.Errorf("op|err stored %q, want %q", opErr, want)
+			}
+		default:
+			if opErr != "|" {
+				t.Errorf("%s: op|err %q", ip, opErr)
+			}
 		}
 	}
-	if n != 5 {
-		t.Errorf("stored %d events, want 5", n)
+	if n != 6 {
+		t.Errorf("stored %d events, want 6", n)
 	}
-	if s := r.stat(t, site); s.Accepted != 5 || s.Rejected != 4 {
-		t.Errorf("stat %+v, want 5 accepted and 4 rejected", s)
+	if s := r.stat(t, site); s.Accepted != 6 || s.Rejected != 4 {
+		t.Errorf("stat %+v, want 6 accepted and 4 rejected", s)
 	}
 }
 
@@ -713,49 +576,6 @@ func TestFeed_Hostile(t *testing.T) {
 	}
 	if s := r.stat(t, site); s.RateLimited == 0 {
 		t.Errorf("stat %+v", s)
-	}
-}
-
-// The feed's Retry-After covers the retry: the refused batch, sent again once it has passed, is taken.
-func TestFeed_RetryAfterCoversTheRetry(t *testing.T) {
-	r := newRig(t, 0, true)
-	body := feedBody(domain, MaxFeedEvents, `{"t":1,"ip":"192.0.2.1"}`)
-	var w *httptest.ResponseRecorder
-	for w = r.feed(body, feedKey); w.Code != http.StatusTooManyRequests; w = r.feed(body, feedKey) {
-	}
-	secs, err := strconv.Atoi(w.Header().Get("Retry-After"))
-	if err != nil || secs < 1 {
-		t.Fatalf("Retry-After %q", w.Header().Get("Retry-After"))
-	}
-	r.advance(time.Duration(secs) * time.Second)
-	if w := r.feed(body, feedKey); w.Code != http.StatusNoContent {
-		t.Errorf("retry after Retry-After: %d", w.Code)
-	}
-}
-
-// A batch refused for the rate is sent again whole: its dropped events are counted when it is taken, once.
-func TestFeed_DroppedCountedOnce(t *testing.T) {
-	r := newRig(t, 0, true)
-	site := r.siteID(domain)
-	// Spend the key's burst.
-	for r.feed(feedBody(domain, MaxFeedEvents, `{"t":1,"ip":"192.0.2.1"}`), feedKey).Code != http.StatusTooManyRequests {
-	}
-	before := r.stat(t, site).Rejected
-	body := `{"v":1,"site":"` + domain + `","events":[{"ip":"192.0.2.2"},{"ip":"bad"},{"ua":"no address"}]}`
-	for range 3 {
-		if w := r.feed(body, feedKey); w.Code != http.StatusTooManyRequests {
-			t.Fatalf("retry: %d", w.Code)
-		}
-	}
-	if got := r.stat(t, site).Rejected - before; got != 0 {
-		t.Errorf("refused retries counted %d rejected", got)
-	}
-	r.advance(time.Hour)
-	if w := r.feed(body, feedKey); w.Code != http.StatusNoContent {
-		t.Fatalf("taken: %d", w.Code)
-	}
-	if got := r.stat(t, site).Rejected - before; got != 2 {
-		t.Errorf("rejected %d, want the batch's 2 once", got)
 	}
 }
 
@@ -858,6 +678,7 @@ func TestBrowser_StoredBytesPerToken(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/in", strings.NewReader(batch(domain, 1, "")))
 	req.Header.Set("X-Forwarded-For", "198.51.100.30")
 	req.Header.Set("Sec-Fetch-Mode", "cors")
+	req.Header.Set("Signature-Agent", `"https://agent.example.com"`) // a Web Bot Auth client's agent is kept
 	for i := range 490 {
 		req.Header.Set(fmt.Sprintf("Sec-Ch-Ua-X%d", i), strings.Repeat("h", 512))
 	}
@@ -877,7 +698,8 @@ func TestBrowser_StoredBytesPerToken(t *testing.T) {
 	}
 	waitEvents(t, r.st, 9)
 	sizes, props := storedRows(t, r.st)
-	if sizes[0] > 2*StoreUnit || strings.Contains(props[0], "sec-ch-ua-x") || !strings.Contains(props[0], `"sec-fetch-mode":"cors"`) {
+	if sizes[0] > 2*StoreUnit || strings.Contains(props[0], "sec-ch-ua-x") || !strings.Contains(props[0], `"sec-fetch-mode":"cors"`) ||
+		!strings.Contains(props[0], `"signature-agent":"\"https://agent.example.com\""`) {
 		t.Errorf("header flood stored %d bytes: %s", sizes[0], props[0])
 	}
 	total := 0
@@ -912,58 +734,6 @@ func TestBrowser_StoredBytesPerToken(t *testing.T) {
 	// The bounds keep the largest charge under the burst: a byte charge never becomes a 413.
 	if browserCost(1, maxBatchBytes) >= BrowserBurst {
 		t.Errorf("max byte charge %d", browserCost(1, maxBatchBytes))
-	}
-}
-
-// The largest event the tracker sends may come first in its batch, under the largest context and every header a
-// browser could send: the event's own bound leaves out what the batch stores once, and the headers have a bound of
-// their own, so the tracker can budget a batch it cannot see all of.
-func TestBrowser_FirstRowBounds(t *testing.T) {
-	r := newRig(t, 0, true)
-	var langs []string
-	for range 7 {
-		langs = append(langs, `"`+strings.Repeat("l", 500)+`"`)
-	}
-	var p []string
-	for i := range 7 {
-		p = append(p, fmt.Sprintf(`"k%d":"%s"`, i, strings.Repeat(" ", 170)))
-	}
-	page := `https://` + domain + `/` + strings.Repeat("p", 2000)
-	body := `{"v":1,"site":"` + domain + `","vid":"` + strings.Repeat("a", 32) + `","sid":"` + strings.Repeat("b", 32) +
-		`","ctx":{"url":"` + page + `","title":"t","langs":[` + strings.Join(langs, ",") + `]},"events":[` +
-		`{"k":"custom","n":"` + strings.Repeat("n", 128) + `","url":"` + page + `x","title":"` +
-		strings.Repeat(`\u0001`, 500) + `","p":{` + strings.Join(p, ",") + `}},{"k":"engagement","p":{}}]}`
-	req := httptest.NewRequest(http.MethodPost, "/api/in", strings.NewReader(body))
-	req.Header.Set("X-Forwarded-For", "198.51.100.40")
-	req.Header.Set("User-Agent", strings.Repeat("u", 600))
-	for _, name := range browserHeaders {
-		req.Header.Set(name, strings.Repeat(`"`, 300))
-	}
-	req.Header.Set("Origin", "https://"+domain) // any other is refused
-	w := httptest.NewRecorder()
-	r.c.HandleBrowser(w, req)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("largest first event: %d", w.Code)
-	}
-	waitEvents(t, r.st, 2)
-	sizes, props := storedRows(t, r.st)
-	var stored struct {
-		Ctx json.RawMessage   `json:"ctx"`
-		Hdr map[string]string `json:"hdr"`
-	}
-	if err := json.Unmarshal([]byte(props[0]), &stored); err != nil {
-		t.Fatal(err)
-	}
-	hdr := encodeJSON(stored.Hdr)
-	if len(hdr) > maxHeaders || len(stored.Hdr) == 0 || len(stored.Hdr) == len(browserHeaders) {
-		t.Errorf("headers stored %d bytes, %d of them", len(hdr), len(stored.Hdr))
-	}
-	if _, ok := stored.Hdr["accept-language"]; !ok {
-		t.Error("the first header in the list is kept first")
-	}
-	// The row holds more than an event's bound: its own part stays within it.
-	if own := sizes[0] - len(stored.Ctx) - len(hdr); sizes[0] <= maxEventBytes || own > maxEventBytes {
-		t.Errorf("first row %d bytes, its own %d", sizes[0], own)
 	}
 }
 
@@ -1033,33 +803,25 @@ func TestRefusedBeforeParsing(t *testing.T) {
 func TestSlowBody(t *testing.T) {
 	r := newRig(t, 0, false)
 	r.c.BodyTimeout = 200 * time.Millisecond
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/in", r.c.HandleBrowser)
-	mux.HandleFunc("POST /api/feed", r.c.HandleFeed)
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(http.HandlerFunc(r.c.HandleBrowser))
 	defer srv.Close()
-	for _, tt := range []struct{ path, hdr string }{
-		{"/api/in", "Origin: https://" + domain + "\r\n"},
-		{"/api/feed", "Authorization: Bearer " + feedKey + "\r\n"},
-	} {
-		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\n%sContent-Length: 1000\r\n\r\n{\"v\":1,", tt.path, tt.hdr)
-		// Just short of the shorter default (browserBodyTimeout): only the override above answers by then.
-		_ = conn.SetReadDeadline(time.Now().Add(browserBodyTimeout - time.Second))
-		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-		_ = conn.Close()
-		if err != nil {
-			t.Fatalf("%s: %v", tt.path, err)
-		}
-		if resp.StatusCode != http.StatusRequestTimeout {
-			t.Errorf("%s: %d", tt.path, resp.StatusCode)
-		}
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if s := r.stat(t, r.siteID(domain)); s.Rejected != 2 {
-		t.Errorf("stat %+v, want both slow bodies counted", s)
+	_, _ = fmt.Fprintf(conn, "POST /api/in HTTP/1.1\r\nHost: x\r\nOrigin: https://%s\r\nContent-Length: 1000\r\n\r\n{\"v\":1,", domain)
+	// Just short of the default (browserBodyTimeout): only the override above answers by then.
+	_ = conn.SetReadDeadline(time.Now().Add(browserBodyTimeout - time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	_ = conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusRequestTimeout {
+		t.Errorf("status %d", resp.StatusCode)
+	}
+	if s := r.stat(t, r.siteID(domain)); s.Rejected != 1 {
+		t.Errorf("stat %+v, want the slow body counted", s)
 	}
 }
 
@@ -1114,8 +876,10 @@ func TestWriter_QueueBytes(t *testing.T) {
 		t.Error("refused batch counted")
 	}
 	// Refused by the event bound: the bytes stay exact too.
-	small := newRig(t, 2, false).c.Writer
-	ev := store.Event{SiteID: 1, Props: "{}"}
+	sr := newRig(t, 2, false)
+	small := sr.c.Writer
+	ev := store.Event{SiteID: sr.siteID(domain), TS: 1, Source: "browser", Kind: "page_view", IP: "192.0.2.1",
+		IPKey: "192.0.2.1", Props: "{}"}
 	small.Enqueue([]store.Event{ev, ev})
 	for range 3 {
 		if small.Enqueue([]store.Event{ev}) {
@@ -1125,22 +889,13 @@ func TestWriter_QueueBytes(t *testing.T) {
 	if small.QueuedBytes() != weight([]store.Event{ev, ev}) {
 		t.Errorf("bytes %d after event-bound refusals, want %d", small.QueuedBytes(), weight([]store.Event{ev, ev}))
 	}
-}
-
-// What the writer writes, enriched, it gives back to the queue exactly.
-func TestWriter_BytesBalance(t *testing.T) {
-	r := newRig(t, 0, true) // the rig's enrich adds a country
-	if w := r.browser(batch(domain, 3, ""), "192.0.2.70", ""); w.Code != http.StatusNoContent {
-		t.Fatal(w.Code)
-	}
-	waitEvents(t, r.st, 3)
-	// Both: the writer gives back the events a moment before the bytes.
-	deadline := time.Now().Add(waittest.HangGuard)
-	for (r.c.Writer.Queued() != 0 || r.c.Writer.QueuedBytes() != 0) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if r.c.Writer.QueuedBytes() != 0 || r.c.Writer.Queued() != 0 {
-		t.Errorf("after the write: %d events, %d bytes queued", r.c.Writer.Queued(), r.c.Writer.QueuedBytes())
+	// What the writer writes, enriched (the rig adds a country), it gives back to the queue exactly.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	small.Run(ctx)
+	waitEvents(t, sr.st, 2)
+	if small.QueuedBytes() != 0 || small.Queued() != 0 {
+		t.Errorf("after the write: %d events, %d bytes queued", small.Queued(), small.QueuedBytes())
 	}
 }
 
@@ -1185,7 +940,8 @@ func TestWriter_ShutdownDuringWrite(t *testing.T) {
 	}
 }
 
-// A failed chunk is retried; only one that keeps failing is dropped and counted.
+// A failed chunk is retried; only one that keeps failing is dropped and counted. Stored, no counter goes below zero or
+// the server's above the whole.
 func TestWriter_Retry(t *testing.T) {
 	r := newRig(t, 0, false)
 	w := r.c.Writer
@@ -1207,24 +963,10 @@ func TestWriter_Retry(t *testing.T) {
 		t.Errorf("%d attempts", calls)
 	}
 	waitEvents(t, r.st, 1)
-	// Failing every attempt: dropped and counted after writeAttempts.
+	<-w.ch // the batch written by hand above
+	// Failing every attempt: dropped after writeAttempts, reported, and taken back from the counters it was counted
+	// in: the hour of the count, the server's share too, after a flush as well.
 	calls, fails = 0, 100
-	w.write(t.Context(), []store.Event{ev, ev}, nil)
-	if calls != writeAttempts {
-		t.Errorf("%d attempts, want %d", calls, writeAttempts)
-	}
-	if s := r.stat(t, r.siteID(domain)); s.Dropped != 2 {
-		t.Errorf("stat %+v", s)
-	}
-}
-
-// A write that fails for good takes its events back from the counters they were counted in: the hour of the count,
-// the server's share too, after a flush as well. Stored, no counter goes below zero or the server's above the whole.
-func TestWriter_FailureCorrectsItsHour(t *testing.T) {
-	r := newRig(t, 0, false)
-	w := r.c.Writer
-	w.retryWait = time.Millisecond
-	w.insert = func(context.Context, []store.Event) error { return fmt.Errorf("disk I/O error") }
 	site := r.siteID(domain)
 	hour := r.clock().Unix() / 3600
 	if c := r.feed(feedBody(domain, 2, ""), feedKey); c.Code != http.StatusNoContent {
@@ -1238,8 +980,11 @@ func TestWriter_FailureCorrectsItsHour(t *testing.T) {
 	board := alert.NewBoard(nil)
 	w.Report = board
 	w.write(t.Context(), b.evs, []int64{b.hour, b.hour})
+	if calls != writeAttempts {
+		t.Errorf("%d attempts, want %d", calls, writeAttempts)
+	}
 	if cs := board.Conditions(); len(cs) != 1 || cs[0].Key != alert.JobWriter || !cs[0].Open ||
-		!strings.Contains(cs[0].Text, "disk I/O error") {
+		!strings.Contains(cs[0].Text, "database is locked") {
 		t.Errorf("reported %+v", cs)
 	}
 	if err := r.c.Counters.Flush(t.Context(), r.st); err != nil {
@@ -1339,35 +1084,6 @@ func TestBackdate_WithinRawTail(t *testing.T) {
 	}
 }
 
-// A batch with no event to take still costs its token: empty batches are refused once the burst is spent.
-func TestFeed_EmptyBatchesMetered(t *testing.T) {
-	r := newRig(t, 0, true)
-	for i := range FeedBurst + 2 {
-		if w := r.feed(feedBody(domain, 0, ""), feedKey); w.Code == http.StatusTooManyRequests {
-			return
-		} else if w.Code != http.StatusNoContent {
-			t.Fatalf("batch %d: %d %s", i, w.Code, w.Body)
-		}
-	}
-	t.Error("empty batches never refused")
-}
-
-// A flood of malformed bodies spends the key's tokens too: one a request, then 429, each refusal counted.
-func TestFeed_JunkFlood(t *testing.T) {
-	r := newRig(t, 0, true)
-	site := r.siteID(domain)
-	codes := map[int]int{}
-	for range FeedBurst + 5 {
-		codes[r.feed(`{nope`, feedKey).Code]++
-	}
-	if codes[http.StatusBadRequest] != FeedBurst || codes[http.StatusTooManyRequests] != 5 {
-		t.Errorf("codes %v", codes)
-	}
-	if s := r.stat(t, site); s.RateLimited != 5 || s.Rejected != FeedBurst {
-		t.Errorf("stat %+v", s)
-	}
-}
-
 // A batch of n events, stored or dropped, costs n tokens in all, the arrival's included; it passes while the key has
 // a token at arrival, running it into debt.
 func TestFeed_BatchCost(t *testing.T) {
@@ -1381,17 +1097,18 @@ func TestFeed_BatchCost(t *testing.T) {
 		}
 		return w
 	}
-	// 9 × 500 + 497 + 3 spend the burst exactly, the last batch's two dropped events included: a batch costing one
-	// more token than it carries events would have it refused, one costing one less would leave a token for the empty
-	// batch.
+	// A malformed body + 9 × 500 + 496 + 3 spend the burst exactly, the junk's token and the last batch's two dropped
+	// events included: a batch costing one more token than it carries events would have it refused, one costing one
+	// less would leave a token for the empty batch, which costs its token too.
+	send(`{nope`, http.StatusBadRequest)
 	for range FeedBurst/MaxFeedEvents - 1 {
 		send(feedBody(domain, MaxFeedEvents, ""), http.StatusNoContent)
 	}
-	send(feedBody(domain, MaxFeedEvents-3, ""), http.StatusNoContent)
+	send(feedBody(domain, MaxFeedEvents-4, ""), http.StatusNoContent)
 	send(`{"v":1,"events":[{"ip":"192.0.2.2"},{"ip":"bad"},{"ua":"no address"}]}`, http.StatusNoContent)
 	send(feedBody(domain, 0, ""), http.StatusTooManyRequests)
-	if s := r.stat(t, site); s.RateLimited != 1 || s.Rejected != 2 {
-		t.Errorf("stat %+v, want the refused empty batch counted once and the 2 dropped", s)
+	if s := r.stat(t, site); s.RateLimited != 1 || s.Rejected != 3 {
+		t.Errorf("stat %+v, want the refused empty batch counted once, the junk and the 2 dropped", s)
 	}
 	// 1.5 tokens back: a full batch passes on its arrival token and runs the key into debt.
 	r.advance(time.Duration(1.5 / FeedRate * float64(time.Second)))

@@ -37,6 +37,25 @@ func TestParseOwn(t *testing.T) {
 	if _, ok := nilBots.Own(netip.MustParseAddr("198.51.100.50"), "Uptime-Kuma/2.5.3"); ok {
 		t.Error("nil list has a probe")
 	}
+	// The file's shape.
+	for _, c := range []struct{ file, want string }{
+		{`{"services":{"A":{"ipv4":["198.51.100.1"],"user_agent_patterns":["x/*"]}}}{"services":{}}`,
+			"more than one JSON value"},
+		{`{"services":{"A":{"ipv4":["198.51.100.1"],"user_agent_patterns":["x/*"]},
+		  "A":{"ipv4":["198.51.100.2"],"user_agent_patterns":["x/*"]}}}`, `probe "A" listed twice`},
+		// encoding/json matches the key in any case and merges both objects.
+		{`{"services":{"A":{"ipv4":["198.51.100.1"],"user_agent_patterns":["x/*"]}},
+		  "Services":{"A":{"ipv4":["198.51.100.2"],"user_agent_patterns":["x/*"]}}}`, `probe "A" listed twice`},
+		{`{"services":{"A":{"ipv6":["::ffff:198.51.100.1"],"user_agent_patterns":["x/*"]}}}`, "write it as IPv4"},
+		{`{"services":{"A":{"ipv6":["fe80::1%en0"],"user_agent_patterns":["x/*"]}}}`, "is no address or range"},
+	} {
+		if _, err := ParseOwn([]byte(c.file)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.file, err, c.want)
+		}
+	}
+	if own, err := ParseOwn([]byte(`{"services":null}`)); err != nil || len(own) != 0 {
+		t.Errorf("null services: %v %v", own, err)
+	}
 }
 
 func TestParseOwn_Faults(t *testing.T) {
@@ -132,26 +151,5 @@ func TestOwn_NoListAndNames(t *testing.T) {
 	}
 	if len(b.clashed) != 1 || b.clashed[0] != "GPTBot" {
 		t.Errorf("clashed = %v", b.clashed)
-	}
-}
-
-func TestParseOwn_Shape(t *testing.T) {
-	for _, c := range []struct{ file, want string }{
-		{`{"services":{"A":{"ipv4":["198.51.100.1"],"user_agent_patterns":["x/*"]}}}{"services":{}}`,
-			"more than one JSON value"},
-		{`{"services":{"A":{"ipv4":["198.51.100.1"],"user_agent_patterns":["x/*"]},
-		  "A":{"ipv4":["198.51.100.2"],"user_agent_patterns":["x/*"]}}}`, `probe "A" listed twice`},
-		// encoding/json matches the key in any case and merges both objects.
-		{`{"services":{"A":{"ipv4":["198.51.100.1"],"user_agent_patterns":["x/*"]}},
-		  "Services":{"A":{"ipv4":["198.51.100.2"],"user_agent_patterns":["x/*"]}}}`, `probe "A" listed twice`},
-		{`{"services":{"A":{"ipv6":["::ffff:198.51.100.1"],"user_agent_patterns":["x/*"]}}}`, "write it as IPv4"},
-		{`{"services":{"A":{"ipv6":["fe80::1%en0"],"user_agent_patterns":["x/*"]}}}`, "is no address or range"},
-	} {
-		if _, err := ParseOwn([]byte(c.file)); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want %q", c.file, err, c.want)
-		}
-	}
-	if own, err := ParseOwn([]byte(`{"services":null}`)); err != nil || len(own) != 0 {
-		t.Errorf("null services: %v %v", own, err)
 	}
 }

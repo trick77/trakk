@@ -41,6 +41,14 @@ func TestServe(t *testing.T) {
 		!strings.Contains(body, `href="/dashboard/assets/index-def.css"`) {
 		t.Errorf("shell not rewritten: %s", body)
 	}
+	// The embed: a built dist answers 200, the unbuilt .gitkeep-only one kit's 503 placeholder.
+	emb, err := Handler("/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := get(emb, "/"); w.Code != http.StatusOK && w.Code != http.StatusServiceUnavailable {
+		t.Errorf("embed: status=%d", w.Code)
+	}
 }
 
 func TestServe_Unbuilt(t *testing.T) {
@@ -92,16 +100,5 @@ func TestHandler_ServesTheBuild(t *testing.T) {
 	if js == "" || strings.Contains(js, "sourceMappingURL") || strings.Contains(js, "/*") ||
 		strings.Count(js, "\n") > 2 {
 		t.Errorf("trakk.js is not the minified build (%d bytes, %d lines)", len(js), strings.Count(js, "\n"))
-	}
-}
-
-func TestHandler_ServesTheEmbed(t *testing.T) {
-	h, err := Handler("/dashboard")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A built dist answers 200, the unbuilt .gitkeep-only one kit's 503 placeholder.
-	if w := get(h, "/"); w.Code != http.StatusOK && w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status=%d", w.Code)
 	}
 }

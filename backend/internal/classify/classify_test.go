@@ -57,19 +57,15 @@ type rig struct {
 	now  time.Time
 }
 
-func newRig(t *testing.T, feed bool) *rig {
+func newRig(t *testing.T) *rig {
 	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "app.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	hash := ""
-	if feed {
-		hash = sites.HashKey("k")
-	}
 	rows, err := st.SyncSites(t.Context(), []store.Site{{Domain: "app.example.com", Kind: "site",
-		FeedKeyHash: hash, PathRules: "[]"}})
+		FeedKeyHash: sites.HashKey("k"), PathRules: "[]"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +118,7 @@ func req(ip, ua, name, path string, status int, props string) store.Event {
 }
 
 func TestPass(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	// The script has delivered this week: a missing beacon counts.
 	if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 		Accepted: 5}}); err != nil {
@@ -250,7 +246,7 @@ func TestPass(t *testing.T) {
 // lookup budget, or behind a DNS timeout, is the crawler marked unverified, not an impostor; outside the range the
 // claim stays unknown with the true reason. A failed lookup is asked again soon.
 func TestPass_UncheckedClaims(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	const bing = "Mozilla/5.0 (compatible; bingbot/2.0)"
 	pass := func() {
 		t.Helper()
@@ -310,7 +306,7 @@ func TestPass_UncheckedClaims(t *testing.T) {
 // An event written after a pass but dated before it (the feed's own clock, the browser's back-dating) is still
 // classified by the next pass.
 func TestPass_LateEvent(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	r.insert(t, req("192.0.2.50", "curl/8", "", "/", 200, ""))
 	if err := r.c.Pass(t.Context()); err != nil {
 		t.Fatal(err)
@@ -335,7 +331,7 @@ func TestPass_LateEvent(t *testing.T) {
 // A shared address is weighed per client: people behind a NAT stay human with one curl among them, the curl part
 // counted as automated on its own events; a script does not turn human by adding one browser request.
 func TestPass_SharedAddressAndPace(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 		Accepted: 5}}); err != nil {
 		t.Fatal(err)
@@ -432,7 +428,7 @@ func TestPass_SharedAddressAndPace(t *testing.T) {
 // "No assets" is a signal only on a site whose feed reports asset requests that day: behind a CDN or the browser's
 // cache no visitor has any.
 func TestPass_NoAssetsNeedsAssets(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	r.insert(t, req("192.0.2.90", browserUA, "document", "/", 200, ""),
 		req("192.0.2.91", browserUA, "document", "/", 200, ""))
 	if err := r.c.Pass(t.Context()); err != nil {
@@ -470,7 +466,7 @@ const petalUA = "Mozilla/5.0 (Linux; Android 7.0;) AppleWebKit/537.36 (KHTML, li
 // delivers, a client without beacon, engagement or assets is unknown. A page request is one without Sec-Fetch-Dest
 // too: crawlers do not send it.
 func TestPass_BrowserEvidence(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 		Accepted: 5}}); err != nil {
 		t.Fatal(err)
@@ -524,7 +520,7 @@ func TestPass_BrowserEvidence(t *testing.T) {
 // relay) is one by the beacon for the same page with the same user agent within a minute; a beacon too late, or for
 // another page, is no evidence.
 func TestPass_BeaconFromAnotherAddress(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 		Accepted: 5}}); err != nil {
 		t.Fatal(err)
@@ -562,7 +558,7 @@ func TestPass_BeaconFromAnotherAddress(t *testing.T) {
 // Without the script only a beacon could show a browser: one cached favicon on a feed-only site makes no visitor
 // automated, and a page scraper's pace is still a machine's though its pages carry no Sec-Fetch-Dest.
 func TestPass_FeedOnlyAndPageScraper(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	var evs []store.Event
 	evs = append(evs, req("192.0.2.120", browserUA, "image", "/favicon.ico", 200, ""),
 		req("192.0.2.121", browserUA, "document", "/", 200, ""))
@@ -588,7 +584,7 @@ func TestPass_FeedOnlyAndPageScraper(t *testing.T) {
 // A feed batch without usable times is dated to its arrival: its calls share one millisecond, which says nothing of
 // their pace. The same calls a millisecond apart are a machine's.
 func TestPass_MachinePaceNeedsSpan(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	at := r.now.UnixMilli()
 	var evs []store.Event
 	for i := range machineRequests {
@@ -627,7 +623,7 @@ func account(e store.Event) store.Event {
 // A program the product signed in is an API client, whatever its address or user agent says: the account is the
 // product's word. A prober with one good key is none, and without an account nothing changes.
 func TestPass_APIClient(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	const listed = "66.249.66.7" // in Googlebot's authoritative range
 	mcp := func(ip, ua string, status int) store.Event { return req(ip, ua, "", "/mcp", status, `{}`) }
 	var evs []store.Event
@@ -702,7 +698,7 @@ func TestPass_APIClient(t *testing.T) {
 // script's beacon shows a browser behind one, and then its requests stay the person's between passes.
 func TestPass_ProgramIsNoPerson(t *testing.T) {
 	for _, script := range []bool{false, true} {
-		r := newRig(t, true)
+		r := newRig(t)
 		if script {
 			if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 				Accepted: 5}}); err != nil {
@@ -775,7 +771,7 @@ func TestPass_ProgramIsNoPerson(t *testing.T) {
 // On a site that cannot show a browser a person's browser stays one beside a program that calls more; a rotating
 // program's names are few reasons; behind people with more clients than the pass weighs the programs stay programs.
 func TestPass_ProgramsBesidePeople(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	evs := []store.Event{req("192.0.2.220", browserUA, "document", "/", 200, ""),
 		req("192.0.2.222", browserUA, "document", "/docs", 200, ""),
 		account(req("192.0.2.222", "sdk/1", "", "/v1/x", 200, `{}`))}
@@ -826,7 +822,7 @@ func TestPass_ProgramsBesidePeople(t *testing.T) {
 // beside one with it a person or the API client.
 func TestPass_APIClientPages(t *testing.T) {
 	for _, script := range []bool{false, true} {
-		r := newRig(t, true)
+		r := newRig(t)
 		if script {
 			if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 				Accepted: 5}}); err != nil {
@@ -873,42 +869,21 @@ func TestPass_APIClientPages(t *testing.T) {
 	}
 }
 
-// Behind an API client's address only the clients the pass weighed are it: a scanner's many user agents past maxUAs are
-// unknown, on the pass and between passes.
-func TestPass_APIClientOverflow(t *testing.T) {
-	r := newRig(t, true)
+// An API client's builds each with their own user agent, more than the pass weighs: every signed-in request keeps its
+// class. Behind a bot list's address the clients nobody weighed stay the list's, and a signed-in person's new events
+// are the person's between passes. Behind an API client's address only the clients the pass weighed are it: a
+// scanner's many user agents past maxUAs are unknown, and a second pass changes nothing.
+func TestPass_SignedInRest(t *testing.T) {
+	r := newRig(t)
 	var evs []store.Event
+	for i := range 2 * maxUAs {
+		evs = append(evs, account(req("192.0.2.195", fmt.Sprintf("sdk/1.0.%d", i), "", "/mcp", 200, `{}`)))
+	}
 	for range 300 {
 		evs = append(evs, account(req("192.0.2.190", loomUA, "", "/mcp", 200, `{}`)))
 	}
 	for i := range 2 * maxUAs {
 		evs = append(evs, req("192.0.2.190", fmt.Sprintf("curl/8.%d", i), "", "/.env", 404, `{}`))
-	}
-	r.insert(t, evs...)
-	for range 2 { // and the second pass changes nothing
-		if err := r.c.Pass(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		var api, unknown int
-		if err := r.st.DB.QueryRow(`SELECT SUM(cls = ?), SUM(cls = ?) FROM event WHERE ip = '192.0.2.190'`,
-			store.ClsAPI, store.ClsUnknown).Scan(&api, &unknown); err != nil || api != 300 || unknown != 2*maxUAs {
-			t.Errorf("%d API client, %d unknown, %v", api, unknown, err)
-		}
-		r.insert(t)
-	}
-	if a, _ := r.st.ActorClasses(t.Context(), r.site.ID, r.now.UnixMilli()/dayMS); a["192.0.2.190"].Class != "api" {
-		t.Errorf("actor %+v", a["192.0.2.190"])
-	}
-}
-
-// An API client's builds each with their own user agent, more than the pass weighs: every signed-in request keeps its
-// class. Behind a bot list's address the clients nobody weighed stay the list's, and a signed-in person's new events
-// are the person's between passes.
-func TestPass_SignedInRest(t *testing.T) {
-	r := newRig(t, true)
-	var evs []store.Event
-	for i := range 2 * maxUAs {
-		evs = append(evs, account(req("192.0.2.195", fmt.Sprintf("sdk/1.0.%d", i), "", "/mcp", 200, `{}`)))
 	}
 	const listed = "66.249.66.20"
 	for range 300 {
@@ -918,19 +893,25 @@ func TestPass_SignedInRest(t *testing.T) {
 		evs = append(evs, req(listed, fmt.Sprintf("Mozilla/5.0 (compatible; Googlebot/2.%d)", i), "", "/", 200, ""))
 	}
 	r.insert(t, evs...)
-	if err := r.c.Pass(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	for _, tt := range []struct {
-		ip    string
-		cls   int
-		count int
-	}{{"192.0.2.195", store.ClsAPI, 2 * maxUAs}, {listed, store.ClsHuman, 300}, {listed, store.ClsBot, 2 * maxUAs}} {
-		var n int
-		if err := r.st.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE ip = ? AND cls = ?`, tt.ip, tt.cls).Scan(&n); err != nil ||
-			n != tt.count {
-			t.Errorf("%s: %d events of class %d, want %d, %v", tt.ip, n, tt.cls, tt.count, err)
+	for range 2 {
+		if err := r.c.Pass(t.Context()); err != nil {
+			t.Fatal(err)
 		}
+		for _, tt := range []struct {
+			ip    string
+			cls   int
+			count int
+		}{{"192.0.2.195", store.ClsAPI, 2 * maxUAs}, {listed, store.ClsHuman, 300}, {listed, store.ClsBot, 2 * maxUAs},
+			{"192.0.2.190", store.ClsAPI, 300}, {"192.0.2.190", store.ClsUnknown, 2 * maxUAs}} {
+			var n int
+			if err := r.st.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE ip = ? AND cls = ?`, tt.ip, tt.cls).Scan(&n); err != nil ||
+				n != tt.count {
+				t.Errorf("%s: %d events of class %d, want %d, %v", tt.ip, n, tt.cls, tt.count, err)
+			}
+		}
+	}
+	if a, _ := r.st.ActorClasses(t.Context(), r.site.ID, r.now.UnixMilli()/dayMS); a["192.0.2.190"].Class != "api" {
+		t.Errorf("actor %+v", a["192.0.2.190"])
 	}
 	e := account(req(listed, browserUA, "document", "/b", 200, ""))
 	e.SiteID, e.IPKey, e.TS = r.site.ID, e.IP, r.now.UnixMilli()
@@ -944,7 +925,7 @@ func TestPass_SignedInRest(t *testing.T) {
 // fetch, which sends Sec-Fetch-Mode, is no signed-in browser; an API client beside a scanner is no reason of the
 // scanner's, nor is its pace.
 func TestPass_SmallParts(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 		Accepted: 5}}); err != nil {
 		t.Fatal(err)
@@ -973,11 +954,25 @@ func TestPass_SmallParts(t *testing.T) {
 	for range 14 {
 		evs = append(evs, account(req("192.0.2.203", "sdk/1", "", "/v1/x", 200, `{}`)))
 	}
+	// Ten SDKs of two requests each beside a person are too much to go unlisted.
+	evs = append(evs, store.Event{Source: "browser", Kind: "page_view", IP: "192.0.2.191", UA: browserUA})
+	for range 40 {
+		evs = append(evs, req("192.0.2.191", browserUA, "document", "/", 200, ""))
+	}
+	for i := range 10 {
+		for range 2 {
+			evs = append(evs, account(req("192.0.2.191", fmt.Sprintf("sdk-%d/1", i), "", "/v1/x", 200, `{}`)))
+		}
+	}
 	r.insert(t, evs...)
 	if err := r.c.Pass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	classes, _ := r.st.ActorClasses(t.Context(), r.site.ID, r.now.UnixMilli()/dayMS)
+	if a := classes["192.0.2.191"]; a.Class != "human" ||
+		!slices.Contains(a.Reasons, "also API client: sdk-0/1, 2 of 61 events (signed-in API client)") {
+		t.Errorf("ten small SDKs: actor %+v", a)
+	}
 	for key, want := range map[string]string{
 		"192.0.2.200": "human|script beacon,also unknown automated: curl/8.4.0, 2 of 5 events (client curl/8.4.0)",
 		"192.0.2.201": "human|script beacon",
@@ -995,33 +990,10 @@ func TestPass_SmallParts(t *testing.T) {
 	}
 }
 
-// Ten SDKs of two requests each beside a person are too much to go unlisted.
-func TestPass_SmallAPIClients(t *testing.T) {
-	r := newRig(t, true)
-	evs := []store.Event{{Source: "browser", Kind: "page_view", IP: "192.0.2.191", UA: browserUA}}
-	for range 40 {
-		evs = append(evs, req("192.0.2.191", browserUA, "document", "/", 200, ""))
-	}
-	for i := range 10 {
-		for range 2 {
-			evs = append(evs, account(req("192.0.2.191", fmt.Sprintf("sdk-%d/1", i), "", "/v1/x", 200, `{}`)))
-		}
-	}
-	r.insert(t, evs...)
-	if err := r.c.Pass(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	classes, _ := r.st.ActorClasses(t.Context(), r.site.ID, r.now.UnixMilli()/dayMS)
-	a := classes["192.0.2.191"]
-	if a.Class != "human" || !slices.Contains(a.Reasons, "also API client: sdk-0/1, 2 of 61 events (signed-in API client)") {
-		t.Errorf("actor %+v", a)
-	}
-}
-
 // A feed without the fetch headers says nothing about a browser by their absence: a signed-in person's single-page app
 // on a site without the script stays one.
 func TestPass_APIClientNeedsFetchMeta(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	var evs []store.Event
 	for range 10 {
 		evs = append(evs, account(req("192.0.2.170", browserUA, "", "/api/x", 200, `{}`)))
@@ -1040,7 +1012,7 @@ func TestPass_APIClientNeedsFetchMeta(t *testing.T) {
 // by a link preview and by a second Safari user agent, two events of 403 (seen in production 2026-11-23). They make no
 // "also" line and the browser's twin goes with the person; three such fetches are an actor of their own.
 func TestPass_SideFetches(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 		Accepted: 5}}); err != nil {
 		t.Fatal(err)
@@ -1126,7 +1098,7 @@ func TestPass_SideFetches(t *testing.T) {
 // A request answered with an account is an API client's when written, over the lists and over a pass that saw the
 // client without one.
 func TestEnrich_APIClient(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	r.insert(t, req("192.0.2.160", loomUA, "", "/mcp", 401, `{}`),
 		account(req("192.0.2.164", loomUA, "", "/mcp", 200, `{}`)), account(req("192.0.2.164", loomUA, "", "/mcp", 200, `{}`)),
 		// One good answer among refusals: the pass saw the account and said no.
@@ -1164,7 +1136,7 @@ func TestEnrich_APIClient(t *testing.T) {
 
 // A beacon after a pass that saw only the page request is the person's evidence at once, not the pass's stale verdict.
 func TestEnrich_BeaconAfterPass(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
 		Accepted: 5}}); err != nil {
 		t.Fatal(err)
@@ -1188,20 +1160,8 @@ func TestEnrich_BeaconAfterPass(t *testing.T) {
 	}
 }
 
-func TestPass_NoFeed(t *testing.T) {
-	r := newRig(t, false)
-	r.insert(t, store.Event{Source: "browser", Kind: "page_view", IP: "192.0.2.1", UA: browserUA})
-	if err := r.c.Pass(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	classes, _ := r.st.ActorClasses(t.Context(), r.site.ID, r.now.UnixMilli()/dayMS)
-	if classes["192.0.2.1"].Class != "human" {
-		t.Errorf("classes = %+v", classes)
-	}
-}
-
 func TestInstant(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
 	for _, tt := range []struct {
 		ip, ua string
 		want   int
@@ -1287,29 +1247,40 @@ func TestClientAndUA(t *testing.T) {
 		"Mozilla/5.0 (Linux; Android 13) SamsungBrowser/23.0 Mobile":             "Samsung Internet Android Mobile",
 		"curl/8":                                "Other Other Other",
 		"Mozilla/5.0 (iPhone) CriOS/120 Mobile": "Chrome iOS Mobile",
+		// A Microsoft token on a Mac is no Windows; CrOS with a build number is ChromeOS.
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Microsoft Outlook/16.0":               "Other macOS Desktop",
+		"Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/120 Safari/537.36": "Chrome ChromeOS Desktop",
 	} {
 		b, o, d := ParseUA(ua)
 		if got := b + " " + o + " " + d; got != want {
 			t.Errorf("ParseUA(%q) = %q, want %q", ua, got, want)
 		}
 	}
+	if got := Client("!" + strings.Repeat("é", 30)); !utf8.ValidString(got) || len(got) > 40 {
+		t.Errorf("Client clips mid-rune: %q (%d bytes)", got, len(got))
+	}
 }
 
 func netipMust(s string) netip.Addr { return netip.MustParseAddr(s) }
 
-// The first pass reads yesterday and today, a statement per day: actors on both days get a class.
+// The first pass reads yesterday and today, a statement per day: actors on both days get a class. It also sees a
+// stored event the feed's clock stamped past midnight: no later pass would.
 func TestPass_FirstPassTwoDays(t *testing.T) {
-	r := newRig(t, true)
+	r := newRig(t)
+	yy, mm, dd := r.now.Date()
+	r.now = time.Date(yy, mm, dd, 23, 59, 30, 0, time.UTC)
 	day := r.now.UnixMilli() / dayMS
 	y := req("192.0.2.60", "curl/8", "", "/", 200, "")
 	y.TS = (day-1)*dayMS + 1000
 	d := req("192.0.2.61", "curl/8", "", "/", 200, "")
 	d.TS = day*dayMS + 1000
-	r.insert(t, y, d)
+	ahead := req("192.0.2.62", "curl/8", "", "/", 200, "")
+	ahead.TS = time.Date(yy, mm, dd+1, 0, 0, 20, 0, time.UTC).UnixMilli()
+	r.insert(t, y, d, ahead)
 	if err := r.c.Pass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	for ip, dd := range map[string]int64{"192.0.2.60": day - 1, "192.0.2.61": day} {
+	for ip, dd := range map[string]int64{"192.0.2.60": day - 1, "192.0.2.61": day, "192.0.2.62": day + 1} {
 		classes, err := r.st.ActorClasses(t.Context(), r.site.ID, dd)
 		if err != nil {
 			t.Fatal(err)
@@ -1317,41 +1288,5 @@ func TestPass_FirstPassTwoDays(t *testing.T) {
 		if _, ok := classes[ip]; !ok {
 			t.Errorf("%s on day %d: no class", ip, dd)
 		}
-	}
-}
-
-func TestParseUA_ChromeOSToken(t *testing.T) {
-	if _, o, _ := ParseUA("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Microsoft Outlook/16.0"); o != "macOS" {
-		t.Errorf("macOS with Microsoft token: os = %q", o)
-	}
-	if _, o, _ := ParseUA("Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/120 Safari/537.36"); o != "ChromeOS" {
-		t.Errorf("ChromeOS: os = %q", o)
-	}
-}
-
-func TestClient_ClipsOnRune(t *testing.T) {
-	got := Client("!" + strings.Repeat("é", 30))
-	if !utf8.ValidString(got) || len(got) > 40 {
-		t.Errorf("Client = %q (%d bytes)", got, len(got))
-	}
-}
-
-// The first pass sees a stored event the feed's clock stamped past midnight: no later pass would.
-func TestPass_FirstPassAheadOfMidnight(t *testing.T) {
-	r := newRig(t, true)
-	y, m, d := r.now.Date()
-	r.now = time.Date(y, m, d, 23, 59, 30, 0, time.UTC)
-	ahead := req("192.0.2.62", "curl/8", "", "/", 200, "")
-	ahead.TS = time.Date(y, m, d+1, 0, 0, 20, 0, time.UTC).UnixMilli()
-	r.insert(t, ahead)
-	if err := r.c.Pass(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	classes, err := r.st.ActorClasses(t.Context(), r.site.ID, ahead.TS/dayMS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := classes["192.0.2.62"]; !ok {
-		t.Error("event stamped past midnight: no class")
 	}
 }

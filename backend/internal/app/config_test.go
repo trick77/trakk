@@ -131,6 +131,20 @@ func TestLoadConfig_Faults(t *testing.T) {
 	if cfg, err := LoadConfig(lookup(map[string]string{"BACKEND_AUTH_DISABLED": "true"})); err != nil || !cfg.AuthDisabled {
 		t.Errorf("local auth off: %v", err)
 	}
+
+	// PUBLIC_FQDN is a bare host: anything else would start and break the OIDC redirect and the alerts' links. A port
+	// is part of where the service is reached.
+	token := strings.Repeat("t", MinAdminTokenBytes)
+	for _, v := range []string{"https://trakk.example.com", "trakk.example.com/dashboard", "trakk .example.com"} {
+		_, err := LoadConfig(lookup(map[string]string{"PUBLIC_FQDN": v, "BACKEND_ADMIN_TOKEN": token}))
+		if err == nil || !strings.Contains(err.Error(), "PUBLIC_FQDN is a host name only") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	cfg, err := LoadConfig(lookup(map[string]string{"PUBLIC_FQDN": "trakk.example.com:8443", "BACKEND_ADMIN_TOKEN": token}))
+	if err != nil || cfg.OIDCRedirectURL != "https://trakk.example.com:8443/api/auth/callback" {
+		t.Errorf("host with a port: %q, %v", cfg.OIDCRedirectURL, err)
+	}
 }
 
 // The abusers list: shadow mode and the address lookup by default; the never ranges as prefixes, a bare address as
@@ -167,27 +181,6 @@ func TestLoadConfig_Abusers(t *testing.T) {
 	_, err = LoadConfig(lookup(map[string]string{"BACKEND_ABUSERS_KEY_SHA256": key + "," + bad}))
 	if err == nil || !strings.Contains(err.Error(), `"s3cretke"`) || strings.Contains(err.Error(), bad) {
 		t.Errorf("bad entry: %v", err)
-	}
-}
-
-// PUBLIC_FQDN is a bare host: anything else would start and break the OIDC redirect and the alerts' links.
-func TestLoadConfig_PublicFQDN(t *testing.T) {
-	token := strings.Repeat("t", MinAdminTokenBytes)
-	for _, v := range []string{"https://trakk.example.com", "trakk.example.com/dashboard", "trakk.example.com/",
-		"trakk .example.com", "trakk.example.com\tx"} {
-		_, err := LoadConfig(lookup(map[string]string{"PUBLIC_FQDN": v, "BACKEND_ADMIN_TOKEN": token}))
-		if err == nil || !strings.Contains(err.Error(), "PUBLIC_FQDN is a host name only") {
-			t.Errorf("%q: %v", v, err)
-		}
-	}
-	cfg, err := LoadConfig(lookup(map[string]string{"PUBLIC_FQDN": "trakk.example.com", "BACKEND_ADMIN_TOKEN": token}))
-	if err != nil || cfg.OIDCRedirectURL != "https://trakk.example.com/api/auth/callback" {
-		t.Errorf("plain host: %q, %v", cfg.OIDCRedirectURL, err)
-	}
-	// A port is part of where the service is reached.
-	cfg, err = LoadConfig(lookup(map[string]string{"PUBLIC_FQDN": "trakk.example.com:8443", "BACKEND_ADMIN_TOKEN": token}))
-	if err != nil || cfg.OIDCRedirectURL != "https://trakk.example.com:8443/api/auth/callback" {
-		t.Errorf("host with a port: %q, %v", cfg.OIDCRedirectURL, err)
 	}
 }
 

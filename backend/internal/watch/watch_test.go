@@ -272,35 +272,28 @@ func (r *rig) history() {
 func netKey(i int) string { return fmt.Sprintf("2001:db8:%x::/64", 0x100+i) }
 
 // A pass merges each closed day once; a second changes nothing, and walking every closed day again (the cursor set
-// back) leaves the same state: every value is a first, a last, a most or set once.
+// back) leaves the same state: every value is a first, a last, a most or set once. A pass cut short mid-backfill goes
+// on where it stopped: the state is what one uninterrupted pass makes.
 func TestIdempotent(t *testing.T) {
-	r := newRig(t)
-	r.history()
-	now := at(d0+14, 3)
-	r.pass(now)
-	want(t, r.findings(d0), "script:pay.example.net")
-	once := snapshot(t, r.st, false)
-	r.pass(now)
-	if again := snapshot(t, r.st, false); again != once {
-		t.Errorf("second pass:\n%s\nfirst:\n%s", again, once)
-	}
-	// The cut counts what a walk of a day left out: a day walked twice counts it twice, the rest stays.
-	once = snapshot(t, r.st, true)
-	if _, err := r.st.DB.ExecContext(t.Context(), `UPDATE watch_site SET done_day = from_day - 1`); err != nil {
-		t.Fatal(err)
-	}
-	r.pass(now)
-	if again := snapshot(t, r.st, true); again != once {
-		t.Errorf("walked again:\n%s\nfirst:\n%s", again, once)
-	}
-}
-
-// A pass cut short mid-backfill goes on where it stopped: the state is what one uninterrupted pass makes.
-func TestRestartMidBackfill(t *testing.T) {
 	whole := newRig(t)
 	whole.history()
 	now := at(d0+14, 3)
 	whole.pass(now)
+	want(t, whole.findings(d0), "script:pay.example.net")
+	once := snapshot(t, whole.st, false)
+	whole.pass(now)
+	if again := snapshot(t, whole.st, false); again != once {
+		t.Errorf("second pass:\n%s\nfirst:\n%s", again, once)
+	}
+	// The cut counts what a walk of a day left out: a day walked twice counts it twice, the rest stays.
+	cut := snapshot(t, whole.st, true)
+	if _, err := whole.st.DB.ExecContext(t.Context(), `UPDATE watch_site SET done_day = from_day - 1`); err != nil {
+		t.Fatal(err)
+	}
+	whole.pass(now)
+	if again := snapshot(t, whole.st, true); again != cut {
+		t.Errorf("walked again:\n%s\nfirst:\n%s", again, cut)
+	}
 
 	r := newRig(t)
 	r.history()
@@ -326,8 +319,8 @@ func TestRestartMidBackfill(t *testing.T) {
 		t.Fatalf("cut at %+v", s)
 	}
 	r.pass(now)
-	if got, want := snapshot(t, r.st, false), snapshot(t, whole.st, false); got != want {
-		t.Errorf("restarted:\n%s\nwhole:\n%s", got, want)
+	if got := snapshot(t, r.st, false); got != once {
+		t.Errorf("restarted:\n%s\nwhole:\n%s", got, once)
 	}
 }
 
@@ -391,10 +384,8 @@ func TestScriptHosts(t *testing.T) {
 	}
 	want(t, r.findings(d0), "script:[2001:db8::1]", "script:a_b.example.net", "script:"+clipped,
 		"script:cdn.example.net")
-}
 
-// The script's forms, as the job keeps them: a name past 100 bytes loses its first labels until it fits.
-func TestScriptHost(t *testing.T) {
+	// The script's forms, as the job keeps them: a name past 100 bytes loses its first labels until it fits.
 	long, label := strings.Repeat("x", 50)+"."+strings.Repeat("y", 50)+".example", strings.Repeat("x", 100)
 	for raw, want := range map[string]string{
 		`"a.example.org."`:   "a.example.org",

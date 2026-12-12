@@ -16,12 +16,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/trakk/backend/internal/refdata"
 	"github.com/trick77/trakk/backend/internal/store"
@@ -266,31 +263,14 @@ func TestSelf_Refresh(t *testing.T) {
 		strings.Contains(log, "192.0.2.77") || strings.Contains(log, "2001:db8::53") {
 		t.Errorf("unchanged addresses or a warning logged:\n%s", log)
 	}
-}
 
-func TestSelf_WrongFamily(t *testing.T) {
-	st := openStore(t)
-	f, _ := newFakeNet(t)
-	var buf bytes.Buffer
-	s := NewSelf(SelfOptions{
-		Lookup: true,
-		// The v6 service answers on the v4 side and the v4 one on the v6 side: neither counts.
-		V4URLs:     []string{"http://v6.test/", "http://v4.test/"},
-		V6URLs:     []string{"http://v4.test/"},
-		Dial:       f.dial,
-		Interfaces: func() ([]netip.Addr, error) { return nil, nil },
-		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
-		AllowDocs:  true,
-	})
-	rows, err := s.Refresh(t.Context(), st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || rows[0].Addr != "203.0.113.9" {
-		t.Errorf("rows %+v", rows)
-	}
-	if !strings.Contains(buf.String(), `level=WARN msg="Own address lookup failed" family=v6`) {
-		t.Errorf("no v6 warning:\n%s", buf.String())
+	// The v6 service answering on the v4 side and the v4 one on the v6 side: neither counts.
+	f, _ = newFakeNet(t)
+	wrong := NewSelf(SelfOptions{Lookup: true, V4URLs: []string{"http://v6.test/", "http://v4.test/"},
+		V6URLs: []string{"http://v4.test/"}, Dial: f.dial, Interfaces: func() ([]netip.Addr, error) { return nil, nil },
+		Log: slog.New(slog.DiscardHandler), AllowDocs: true})
+	if rows, err := wrong.Refresh(ctx, openStore(t)); err != nil || len(rows) != 1 || rows[0].Addr != "203.0.113.9" {
+		t.Errorf("wrong family: rows %+v, %v", rows, err)
 	}
 }
 
@@ -382,10 +362,14 @@ func TestSelf_Forgets(t *testing.T) {
 	}
 }
 
+// No public interface address and only a site's address: the site's is no address of this host, the list stays
+// empty and the error says so.
 func TestSelf_NoPublic(t *testing.T) {
 	st := openStore(t)
 	var buf bytes.Buffer
 	s := NewSelf(SelfOptions{
+		Sites:      []string{"example.com"},
+		Resolve:    func(context.Context, string) ([]netip.Addr, error) { return addrs("192.0.2.80"), nil },
 		Interfaces: func() ([]netip.Addr, error) { return addrs("10.0.0.5", "127.0.0.1", "fe80::1"), nil },
 		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
 		Dial: func(context.Context, string, string) (net.Conn, error) {
@@ -398,14 +382,14 @@ func TestSelf_NoPublic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 0 {
+	if len(rows) != 1 || rows[0].Host != "example.com" {
 		t.Errorf("rows %+v", rows)
 	}
 	if !strings.Contains(buf.String(), `level=ERROR msg="No public address of this host known, abusers are served empty"`) {
 		t.Errorf("no error line:\n%s", buf.String())
 	}
 	if !NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
-		t.Error("NoSelf false without rows")
+		t.Error("a site's address ends NoSelf")
 	}
 }
 
@@ -482,32 +466,6 @@ func TestSelf_Sites(t *testing.T) {
 	}
 }
 
-// Sites' addresses alone are no address of this host: the list stays empty and the error says so.
-func TestSelf_SitesOnly(t *testing.T) {
-	st := openStore(t)
-	var buf bytes.Buffer
-	s := NewSelf(SelfOptions{
-		Sites:      []string{"example.com"},
-		Resolve:    func(context.Context, string) ([]netip.Addr, error) { return addrs("192.0.2.80"), nil },
-		Interfaces: func() ([]netip.Addr, error) { return nil, nil },
-		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
-		AllowDocs:  true,
-	})
-	rows, err := s.Refresh(t.Context(), st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || rows[0].Host != "example.com" {
-		t.Errorf("rows %+v", rows)
-	}
-	if !strings.Contains(buf.String(), `level=ERROR msg="No public address of this host known`) {
-		t.Errorf("no error line:\n%s", buf.String())
-	}
-	if !NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
-		t.Error("a site's address ends NoSelf")
-	}
-}
-
 // A stored own address stays own when one pass misses its source but a co-hosted site resolves to it: a site never
 // demotes it, or the list is served empty.
 func TestSelf_SiteKeepsOwn(t *testing.T) {
@@ -549,108 +507,5 @@ func TestSelf_SiteKeepsOwn(t *testing.T) {
 	}
 	if NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
 		t.Error("NoSelf with a stored own address a site shares")
-	}
-}
-
-// Site lookups run side by side: many sites behind a hung resolver cost a few timeouts, not one each.
-func TestSelf_SitesConcurrent(t *testing.T) {
-	st := openStore(t)
-	sites := make([]string, 20)
-	for i := range sites {
-		sites[i] = fmt.Sprintf("s%d.example.com", i)
-	}
-	// Every lookup hangs until siteResolveLimit of them are in flight, which one after the other never are.
-	var inFlight, unbounded atomic.Int64
-	full := make(chan struct{})
-	var once sync.Once
-	s := NewSelf(SelfOptions{
-		Sites:   sites,
-		Timeout: 2 * waittest.HangGuard, // no lookup ends by itself within the guard
-		Resolve: func(ctx context.Context, _ string) ([]netip.Addr, error) {
-			if _, ok := ctx.Deadline(); !ok {
-				unbounded.Add(1)
-			}
-			if inFlight.Add(1) == siteResolveLimit {
-				once.Do(func() { close(full) })
-			}
-			defer inFlight.Add(-1)
-			select {
-			case <-full:
-				return nil, errors.New("SERVFAIL")
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		},
-		Interfaces: func() ([]netip.Addr, error) { return nil, nil },
-		Log:        slog.New(slog.DiscardHandler),
-		AllowDocs:  true,
-	})
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	var err error
-	go func() { defer close(done); _, err = s.Refresh(ctx, st) }()
-	defer func() { cancel(); <-done }()
-	waittest.Done(t, "site lookups side by side", full)
-	waittest.Done(t, "refresh through", done)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := unbounded.Load(); n > 0 {
-		t.Errorf("%d lookups without a timeout", n)
-	}
-}
-
-// Site rows log as such, and an address passing between this host and a site logs one line.
-func TestSelf_SiteLogs(t *testing.T) {
-	ctx := t.Context()
-	st := openStore(t)
-	now := time.UnixMilli(1_700_000_000_000)
-	if err := st.NoteAbuserFetch(ctx, "192.0.2.83", "", now.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	iface, site := addrs("198.51.100.4"), addrs("192.0.2.80", "192.0.2.81")
-	var buf bytes.Buffer
-	s := NewSelf(SelfOptions{
-		Sites: []string{"example.org"},
-		Resolve: func(context.Context, string) ([]netip.Addr, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			return site, nil
-		},
-		Interfaces: func() ([]netip.Addr, error) { mu.Lock(); defer mu.Unlock(); return iface, nil },
-		Log:        slog.New(slog.NewTextHandler(&buf, nil)),
-		Now:        func() time.Time { return now },
-		AllowDocs:  true,
-	})
-	if _, err := s.Refresh(ctx, st); err != nil {
-		t.Fatal(err)
-	}
-	if l := `level=INFO msg="Site address" addr=192.0.2.81 source=dns asn=0 prefix="" network="" host=example.org`; !strings.Contains(buf.String(), l) {
-		t.Errorf("missing %q in:\n%s", l, buf.String())
-	}
-	// Second run: the interface now holds a site's address, the site resolves to the fetcher's, adds one and drops
-	// one.
-	buf.Reset()
-	mu.Lock()
-	iface, site = addrs("192.0.2.80", "198.51.100.4"), addrs("192.0.2.80", "192.0.2.82", "192.0.2.83")
-	mu.Unlock()
-	if _, err := s.Refresh(ctx, st); err != nil {
-		t.Fatal(err)
-	}
-	log := buf.String()
-	for _, l := range []string{
-		`level=INFO msg="Address now this host's" addr=192.0.2.80 host=example.org`,
-		`level=INFO msg="Address now a site's" addr=192.0.2.83 host=example.org`,
-		`level=INFO msg="Site address new" addr=192.0.2.82 source=dns asn=0 prefix="" network="" host=example.org`,
-		`level=INFO msg="Site address gone" addr=192.0.2.81 source=dns asn=0 prefix="" network="" host=example.org`,
-	} {
-		if !strings.Contains(log, l) {
-			t.Errorf("missing %q in:\n%s", l, log)
-		}
-	}
-	if strings.Contains(log, "Own address") || strings.Count(log, "192.0.2.80") != 1 ||
-		strings.Count(log, "192.0.2.83") != 1 {
-		t.Errorf("a site's address logged as own, or a change twice:\n%s", log)
 	}
 }

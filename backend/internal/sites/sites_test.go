@@ -90,18 +90,6 @@ func TestExample_LensTemplates(t *testing.T) {
 	}
 }
 
-func TestByKey(t *testing.T) {
-	reg := exampleRegistry(t, "s3cret-key")
-	if s, ok := reg.ByKey("s3cret-key"); !ok || s.Domain != "lens.example.com" || !s.HasFeed {
-		t.Fatalf("ByKey = %+v %v", s, ok)
-	}
-	for _, k := range []string{"", "wrong", "s3cret-key "} {
-		if _, ok := reg.ByKey(k); ok {
-			t.Errorf("ByKey(%q) matched", k)
-		}
-	}
-}
-
 func TestHeuristic(t *testing.T) {
 	for in, want := range map[string]string{
 		"/":                      "/",
@@ -235,6 +223,17 @@ func TestName(t *testing.T) {
 	}
 	if s, ok := reg.Lookup("f.example.com"); !ok || s.Name != "F" {
 		t.Errorf("lookup by domain = %+v %v", s, ok)
+	}
+
+	// A feed key names its site exactly.
+	keyed := exampleRegistry(t, "s3cret-key")
+	if s, ok := keyed.ByKey("s3cret-key"); !ok || s.Domain != "lens.example.com" || !s.HasFeed {
+		t.Fatalf("ByKey = %+v %v", s, ok)
+	}
+	for _, k := range []string{"", "wrong", "s3cret-key "} {
+		if _, ok := keyed.ByKey(k); ok {
+			t.Errorf("ByKey(%q) matched", k)
+		}
 	}
 }
 
