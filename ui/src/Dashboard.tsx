@@ -175,6 +175,7 @@ export default function Dashboard({ me }: { me: Me }) {
     scope ? `overview|${JSON.stringify(scope)}` : null,
     (s) => api.overview(scope!, s),
     scope?.site,
+    true,
   );
   // Who is asking and Traffic share one answer; it ignores the audience.
   const classes = useApi<Classes>(
@@ -183,6 +184,7 @@ export default function Dashboard({ me }: { me: Me }) {
       : null,
     (s) => api.classes(scope!, s),
     scope?.site,
+    true,
   );
   // Script hosts (Content, an API's section when its pages report them):
   // domain and range only.
@@ -190,6 +192,7 @@ export default function Dashboard({ me }: { me: Me }) {
     scope && view.page === "dash" ? `watch|${scope.site}|${scope.range}` : null,
     (s) => api.watch(scope!, s),
     scope?.site,
+    true,
   );
 
   const openLog = useCallback(

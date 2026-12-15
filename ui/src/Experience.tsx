@@ -75,6 +75,7 @@ export function ExperiencePanel() {
     `experience|${scope.site}|${scope.range}|${scope.cmp}`,
     (s) => api.experience(scope, s),
     scope.site,
+    true,
   );
   const d = e.data;
   // No change to show (no prior figures, a gap in the range): no column of
