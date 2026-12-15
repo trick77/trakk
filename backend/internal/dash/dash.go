@@ -47,7 +47,8 @@ type Server struct {
 	// AbusePass is the abusers job's last pass (abuse.Job.LastPass); nil: the endpoint leaves pass out.
 	AbusePass func() (at time.Time, complete bool, err string)
 
-	snaps snapshots // the visitor tables a cursor pages through
+	snaps  snapshots    // the visitor tables a cursor pages through
+	stored storedCounts // the footer's raw count of the closed days
 	// trace, when set (tests), sees the source of every piece a plan read: from the aggregates or not, and whether
 	// the piece was on the table's grain (one off it is raw under every source).
 	trace func(fromAgg, aligned bool)

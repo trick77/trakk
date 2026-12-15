@@ -1331,6 +1331,54 @@ func TestDomainAndSites(t *testing.T) {
 	}
 }
 
+// The footer's stored count is the table's on every load: the closed days' part counted once and kept, counted
+// anew once a raw change bumps one of their versions (a write to a built day, retention's cuts).
+func TestDomain_StoredEvents(t *testing.T) {
+	r := newRig(t, 12, 3, &fakeModel{})
+	r.build(t)
+	site, _ := r.s.Sites.Lookup(feedSite)
+	stored := func() (got, want float64) {
+		t.Helper()
+		_, body := r.get(t, "domain", p(feedSite, "range", "24h"))
+		_ = r.s.DB.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE site_id = ?`, site.ID).Scan(&want)
+		return body["storage"].(map[string]any)["events"].(float64), want
+	}
+	counts := 0 // the COUNT statements over event one load runs
+	traceSQL = func(q string, _ []any) {
+		if strings.HasPrefix(q, "SELECT COUNT(*) FROM event") {
+			counts++
+		}
+	}
+	t.Cleanup(func() { traceSQL = nil })
+	if got, want := stored(); got != want || want == 0 {
+		t.Fatalf("first load: %v stored, the table holds %v", got, want)
+	}
+	first := counts
+	counts = 0
+	if got, want := stored(); got != want {
+		t.Fatalf("second load: %v stored, the table holds %v", got, want)
+	}
+	if counts >= first || counts > storedOpenDays+1 { // the open days, a statement a day
+		t.Errorf("the second load ran %d counts (the first %d): the closed days' count is not kept", counts, first)
+	}
+	// A late write to a built day.
+	old := r.end.Add(-8 * 24 * time.Hour).UnixMilli()
+	if err := r.s.DB.InsertEvents(t.Context(), []store.Event{{SiteID: site.ID, TS: old, Source: "server",
+		Kind: "request", IP: "192.0.2.60", IPKey: "192.0.2.60", Path: "/", Method: "GET", Status: 200}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stored(); got != want {
+		t.Errorf("after a write to a built day: %v stored, the table holds %v", got, want)
+	}
+	// Retention cuts the oldest raw.
+	if n, _ := r.purge(t, 5); n == 0 {
+		t.Fatal("the purge deleted nothing")
+	}
+	if got, want := stored(); got != want {
+		t.Errorf("after the purge: %v stored, the table holds %v", got, want)
+	}
+}
+
 // The menu lists a product's ordered sites first (equal ones by what they are called), then the others by that;
 // products stay alphabetical whatever their sites' orders. A site is called its name, its domain without one.
 func TestSitesOrder(t *testing.T) {

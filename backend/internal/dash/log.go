@@ -200,9 +200,6 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request, q *query) {
 // scanWindow is the longest span one log or footer statement reads: a day of a busy site is short, a year is not.
 const scanWindow = 24 * time.Hour
 
-// countWindow is the span of one footer COUNT: an index-only count, so a week of a busy site is still short.
-const countWindow = 7 * 24 * time.Hour
-
 // windows cuts [from, to) (unix ms) into spans of at most step, newest first.
 func windows(from, to int64, step time.Duration) [][2]int64 {
 	var out [][2]int64
@@ -311,17 +308,13 @@ func (s *Server) handleDomain(w http.ResponseWriter, r *http.Request, q *query) 
 		s.fail(w, r, err)
 		return
 	}
-	// Counted a window at a time from the oldest event on: one COUNT over 25 months is a read seconds long.
 	if first > 0 {
-		for _, win := range windows(first, max(s.now().UnixMilli(), first)+1, countWindow) {
-			var n int64
-			if err := s.row(ctx, `SELECT COUNT(*) FROM event WHERE site_id = ? AND ts >= ? AND ts < ?`,
-				q.site.ID, win[0], win[1]).Scan(&n); err != nil {
-				s.fail(w, r, err)
-				return
-			}
-			events += n
+		if events, err = s.storedEvents(ctx, q.site.ID, first); err != nil {
+			s.fail(w, r, err)
+			return
 		}
+	} else {
+		s.stored.forget(q.site.ID)
 	}
 	used, err := s.DB.UsedBytes(ctx)
 	if err != nil {
