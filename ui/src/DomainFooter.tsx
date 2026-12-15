@@ -134,6 +134,7 @@ export function DomainFooter() {
     scopeKey("domain", { site: site.site, range }),
     (s) => api.domain(scope, s),
     site.site,
+    true,
   );
   const x = d.data;
   const counters: [string, number | undefined, boolean][] = x

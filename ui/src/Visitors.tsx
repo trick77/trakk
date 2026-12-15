@@ -85,6 +85,7 @@ export function Visitors({ aud }: { aud: Audience }) {
     key,
     (s) => api.visitors(scope, params, s),
     scope.site,
+    true,
   );
   const more = useMore<VisitorRow>(key);
   const rows = [...(page.data?.rows ?? []), ...more.items];

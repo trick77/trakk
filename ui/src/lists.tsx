@@ -144,6 +144,7 @@ export function useList(
     scopeKey("list", { scope: listScope(scope, dim), dim, sort, ...opts }),
     (s) => api.list(scope, { dim, sort, ...opts }, s),
     scope.site,
+    true,
   );
 }
 

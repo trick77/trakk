@@ -195,6 +195,7 @@ export function Noteworthy() {
     scopeKey("noteworthy", { site, range }),
     (s) => api.noteworthy(scope, s),
     site,
+    true,
   );
   return (
     <Panel

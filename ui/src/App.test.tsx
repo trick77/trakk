@@ -13,6 +13,7 @@ import App from "./App";
 import { MainChart, StackChart, scaleLines } from "./charts";
 import { type FixtureOptions, TRAIL_NEXT, fixtureFetch } from "./fixtures";
 import { SEP, joinSep, pct } from "./format";
+import { forgetKept } from "./hooks";
 import { VitalHint } from "./ui";
 
 let calls: string[] = [];
@@ -351,6 +352,39 @@ describe("dashboard on a domain with a server feed", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it("shows a range seen a moment ago at once, asking nothing", async () => {
+    const settled = () =>
+      waitFor(() =>
+        expect(document.querySelector('[aria-busy="true"]')).toBeNull(),
+      );
+    start();
+    await screen.findByText(`Unique visitors per hour`, asIs);
+    await settled();
+    fireEvent.click(screen.getByRole("button", { name: "30d" }));
+    await waitFor(() =>
+      expect(lastCall("/api/dash/overview").get("range")).toBe("30d"),
+    );
+    await settled();
+    const asked = calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "7d" }));
+    // Its answers are on the page in the same render: no panel waits but the
+    // visitor's detail, which reads up to the table's own moment.
+    expect(
+      screen.getByText(`Unique visitors per hour`, asIs),
+    ).toBeInTheDocument();
+    expect(
+      document.querySelector('[aria-busy="true"]:not(#visitor-detail)'),
+    ).toBeNull();
+    expect(
+      calls
+        .slice(asked)
+        .filter(
+          (c) =>
+            c.startsWith("/api/dash/") && !c.startsWith("/api/dash/visitor?"),
+        ),
+    ).toEqual([]);
+  });
+
   it("keeps range, audience and comparison in the URL", async () => {
     start();
     await screen.findByText(`Unique visitors per hour`, asIs);
@@ -419,9 +453,8 @@ describe("dashboard on a domain with a server feed", () => {
     expect(
       await screen.findAllByRole("button", { name: "By change" }),
     ).not.toHaveLength(0);
-    await waitFor(() =>
-      expect(lastCall("/api/dash/overview").get("cmp")).toBe("prev"),
-    );
+    // The view seen a moment ago is the kept answer: shown, not asked again.
+    expect(lastCall("/api/dash/overview").get("cmp")).toBe("off");
   });
 
   it("shows a finding's detail and where it leads without hover", async () => {
@@ -592,6 +625,8 @@ describe("dashboard on a domain with a server feed", () => {
     ).toBeInTheDocument();
     fireEvent.change(within(v).getByRole("textbox"), { target: { value: "" } });
     await within(v).findByText("198.51.100.7");
+    // An order not seen in the last minute: its answer is asked for.
+    forgetKept();
     fireEvent.click(within(v).getByRole("button", { name: "Most requests" }));
     // Paging waits for the new order's answer.
     expect(
@@ -2070,6 +2105,8 @@ describe("the watch", () => {
       ),
     ).toBeInTheDocument();
     first.unmount();
+    // Each start is another server's state under the same keys.
+    forgetKept();
     // Nothing reported yet.
     const second = startWatch("/dashboard/", {
       hosts: [],
@@ -2080,6 +2117,7 @@ describe("the watch", () => {
       await within(b).findByText(/No page has reported its script hosts yet/),
     ).toBeInTheDocument();
     second.unmount();
+    forgetKept();
     // Learned, nothing in the range.
     const third = startWatch("/dashboard/", { hosts: [], cut: 0 });
     const c = await screen.findByRole("region", { name: "Script hosts" });
@@ -2090,6 +2128,7 @@ describe("the watch", () => {
     ).toBeInTheDocument();
     expect(c).not.toHaveTextContent("left out");
     third.unmount();
+    forgetKept();
     // Learning the hosts: they show, none new yet.
     startWatch("/dashboard/", {
       hosts: [host("fonts.example.net")],

@@ -16,35 +16,91 @@ export type Loaded<T> = {
   loading: boolean;
 };
 
+// How long a kept answer is shown again without asking: a range switched
+// away from and back to within it costs no request.
+export const KEPT_MS = 60_000;
+const KEPT_MAX = 200;
+
+// The kept answers, by key, oldest first (a Map keeps insertion order).
+const keptAnswers = new Map<
+  string,
+  { owner: string | undefined; data: unknown; at: number; id: number }
+>();
+
+let clock = () => Date.now();
+// Names each kept answer: two answered on the same clock reading differ.
+let keptId = 0;
+
+function keptAnswer(key: string, owner: string | undefined) {
+  const k = keptAnswers.get(key);
+  if (!k || k.owner !== owner || clock() - k.at >= KEPT_MS) return null;
+  return k;
+}
+
+function keep(key: string, owner: string | undefined, data: unknown) {
+  const id = ++keptId;
+  keptAnswers.delete(key);
+  keptAnswers.set(key, { owner, data, at: clock(), id });
+  for (const old of keptAnswers.keys()) {
+    if (keptAnswers.size <= KEPT_MAX) break;
+    keptAnswers.delete(old);
+  }
+  return id;
+}
+
+// forgetKept drops every kept answer (tests); now, when given, is the clock
+// their age is read on from then on: a fixed one ages none while a test runs.
+export function forgetKept(now?: () => number) {
+  keptAnswers.clear();
+  if (now) clock = now;
+}
+
 // useApi loads once per key (null: nothing to load) and aborts the
 // previous request when the key changes, so a late answer never lands.
 // owner says whose data it is (the site): another owner's answer is never
-// handed out for this key, not even while this one loads.
+// handed out for this key, not even while this one loads. reuse: an answer
+// to the same key and owner younger than KEPT_MS is shown at once, unasked
+// (read-only panels; never one a page changes and reloads).
 export function useApi<T>(
   key: string | null,
   load: (signal: AbortSignal) => Promise<T>,
   owner?: string,
+  reuse = false,
 ): Loaded<T> {
   const [state, setState] = useState<{
     key: string | null;
     owner: string | undefined;
     data: T | null;
     error: Error | null;
-  }>({ key: null, owner: undefined, data: null, error: null });
+    // The kept answer data is; 0: none.
+    id: number;
+  }>({ key: null, owner: undefined, data: null, error: null, id: 0 });
   const run = useEffectEvent((signal: AbortSignal) => load(signal));
+  // A kept answer newer than what is shown is taken while rendering, so the
+  // panel never shows a loading state for it. Only what this state took from
+  // the kept answers saves a request: an older answer of its own is asked
+  // for again.
+  const k = reuse && key != null ? keptAnswer(key, owner) : null;
+  if (k && (state.key !== key || state.owner !== owner || state.id !== k.id)) {
+    setState({ key, owner, data: k.data as T, error: null, id: k.id });
+  }
   useEffect(() => {
     if (key == null) return;
+    if (reuse && keptAnswer(key, owner)) return;
     const ctl = new AbortController();
     run(ctl.signal).then(
       (data) => {
-        if (!ctl.signal.aborted) setState({ key, owner, data, error: null });
+        if (ctl.signal.aborted) return;
+        const id = reuse ? keep(key, owner, data) : 0;
+        setState({ key, owner, data, error: null, id });
       },
       (error: Error) => {
-        if (!ctl.signal.aborted) setState({ key, owner, data: null, error });
+        if (!ctl.signal.aborted)
+          setState({ key, owner, data: null, error, id: 0 });
       },
     );
     return () => ctl.abort();
-  }, [key, owner]);
+  }, [key, owner, reuse]);
   const mine = key != null && state.key === key;
   const kept = key != null && owner != null && state.owner === owner;
   return {

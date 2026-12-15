@@ -205,6 +205,7 @@ function TrafficPanels({ classes }: { classes: Loaded<Classes> }) {
     scopeKey("status", scope),
     (s) => api.status(scope, s),
     scope.site,
+    true,
   );
   const c = classes.data;
   return (

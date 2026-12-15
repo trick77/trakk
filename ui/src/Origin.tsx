@@ -59,9 +59,14 @@ export function Origin({ aud, api: isApi }: { aud: Audience; api: boolean }) {
 function OriginPanels({ aud, isApi }: { aud: Audience; isApi: boolean }) {
   const title = isApi ? "Where callers are" : MAP_TITLE[aud];
   const countries = useList("countries", "volume", { limit: MAP_LIMIT });
-  // The legend's top countries and how many more: the backend's, as asked.
-  const top = useList("countries", "volume", { limit: LEGEND_LIMIT });
   const rows = countries.data?.rows ?? [];
+  // The legend's top countries and how many more, from the map's answer: the
+  // rows past the legend plus what the backend left out of the map's (its
+  // count, the same as a request for the legend's limit would say).
+  const top = rows.slice(0, LEGEND_LIMIT);
+  const more =
+    Math.max(0, rows.length - LEGEND_LIMIT) +
+    (countries.data?.other.count ?? 0);
   const metric = aud === "bots" ? "Addresses" : "Visitors";
   return (
     <>
@@ -110,24 +115,20 @@ function OriginPanels({ aud, isApi }: { aud: Audience; isApi: boolean }) {
                   this range.
                 </Empty>
               ) : (
-                top.data && (
-                  <div className="legend mt-2.5">
-                    {top.data.rows.map((r) => (
-                      <span key={r.key}>
-                        {r.label && r.label !== r.key
-                          ? r.label
-                          : countryName(r.key)}{" "}
-                        <b>{num(r.value)}</b>{" "}
-                        {noun(r.value, metric.toLowerCase())}
-                      </span>
-                    ))}
-                    {top.data.other.count > 0 && (
-                      <span className="text-muted">
-                        + {num(top.data.other.count)} more
-                      </span>
-                    )}
-                  </div>
-                )
+                <div className="legend mt-2.5">
+                  {top.map((r) => (
+                    <span key={r.key}>
+                      {r.label && r.label !== r.key
+                        ? r.label
+                        : countryName(r.key)}{" "}
+                      <b>{num(r.value)}</b>{" "}
+                      {noun(r.value, metric.toLowerCase())}
+                    </span>
+                  ))}
+                  {more > 0 && (
+                    <span className="text-muted">+ {num(more)} more</span>
+                  )}
+                </div>
               )}
             </>
           )}
@@ -163,6 +164,7 @@ function ClientsPanel() {
     scopeKey("clients", scope),
     (s) => api.clients(scope, s),
     scope.site,
+    true,
   );
   return (
     <Panel label="Clients" className="card" busy={cl.loading}>
