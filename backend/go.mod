@@ -3,8 +3,8 @@ module github.com/trick77/trakk/backend
 go 1.27.2
 
 require (
-	github.com/getkin/kin-openapi v0.153.0
-	github.com/ncruces/go-sqlite3 v0.38.2
+	github.com/getkin/kin-openapi v0.154.0
+	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/trick77/ship/kit v0.25.0
 	github.com/trick77/ship/kit/auth v0.4.7
 	github.com/trick77/toolkit v0.18.0
@@ -17,9 +17,9 @@ require (
 	github.com/go-openapi/jsonpointer v1.0.4 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/ncruces/go-sqlite3-wasm/v6 v6.7.35401 // indirect
+	github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500 // indirect
 	github.com/ncruces/julianday v1.0.0 // indirect
-	github.com/nicholas-fedor/shoutrrr v0.25.1 // indirect
+	github.com/nicholas-fedor/shoutrrr v0.26.0 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
