@@ -38,13 +38,15 @@ func (s *Store) UsedBytes(ctx context.Context) (int64, error) {
 	return (pages - free) * size, nil
 }
 
-// delAggAddrBefore deletes a chunk of a site's per-address rows older than a day (?1 site, ?2 day, ?3 chunk).
-const delAggAddrBefore = `DELETE FROM agg_addr WHERE site_id = ?1 AND (day, ip_key, part) IN
+// delAggAddrBefore deletes a chunk of a site's per-address rows older than a day (?1 site, ?2 day, ?3 chunk). The
+// outer day bound is for SQLite 3.55+: it no longer probes the key per row of an IN subquery and, given site_id
+// alone, walks every row of the site.
+const delAggAddrBefore = `DELETE FROM agg_addr WHERE site_id = ?1 AND day < ?2 AND (day, ip_key, part) IN
 	(SELECT day, ip_key, part FROM agg_addr WHERE site_id = ?1 AND day < ?2 LIMIT ?3)`
 
 // delCarriedBefore deletes a chunk of a site's saved carried sessions older than a day (?1 site, ?2 day, ?3 chunk):
 // they name addresses, and a copy a build left behind (cut short, or a day left mid-write) would outlive retention.
-const delCarriedBefore = `DELETE FROM agg_carried WHERE site_id = ?1 AND (day, ip_key, part) IN
+const delCarriedBefore = `DELETE FROM agg_carried WHERE site_id = ?1 AND day < ?2 AND (day, ip_key, part) IN
 	(SELECT day, ip_key, part FROM agg_carried WHERE site_id = ?1 AND day < ?2 LIMIT ?3)`
 
 // AgeFloor is the oldest UTC day the aggregate job builds at now: the day after the one holding the months cutoff,

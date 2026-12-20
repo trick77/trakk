@@ -378,19 +378,19 @@ func TestAggPlans(t *testing.T) {
 	}
 	// The statements that must have been among them.
 	for _, want := range []string{
-		"UPDATE agg_day SET version = version + 1, dirty = CASE",         // markAggDirty
-		"DELETE FROM event WHERE id IN",                                  // deleteEvents
-		"INSERT INTO agg_day (site_id, day, raw, version)",               // its mark
-		"INSERT INTO agg_day (site_id, day) VALUES",                      // BeginAggDay
-		"UPDATE agg_day SET dirty = 3",                                   // the write's mark
-		"UPDATE agg_day SET dirty = 0 WHERE site_id = 1 AND day >=",      // ClearAggDirtyBefore
-		"UPDATE event SET cls",                                           // SetActorClass
-		"ip_key = '192.0.2.1' AND (cls IN (2, 3) OR svc != '')",          // its names' read
-		"UPDATE event SET svc = 'A' WHERE site_id = 1 AND ip_key =",      // its names
-		"SELECT ip_key, ip, ua, cls, svc FROM event",                     // NameSvcDay's read
-		"UPDATE event SET svc = 'C' WHERE id IN",                         // its rename
-		"DELETE FROM agg_addr WHERE site_id = 1 AND (day, ip_key, part)", // age retention
-		"DELETE FROM agg_addr WHERE site_id = 1 AND day =",               // a chunk of a day: write, cap
+		"UPDATE agg_day SET version = version + 1, dirty = CASE",    // markAggDirty
+		"DELETE FROM event WHERE id IN",                             // deleteEvents
+		"INSERT INTO agg_day (site_id, day, raw, version)",          // its mark
+		"INSERT INTO agg_day (site_id, day) VALUES",                 // BeginAggDay
+		"UPDATE agg_day SET dirty = 3",                              // the write's mark
+		"UPDATE agg_day SET dirty = 0 WHERE site_id = 1 AND day >=", // ClearAggDirtyBefore
+		"UPDATE event SET cls",                                      // SetActorClass
+		"ip_key = '192.0.2.1' AND (cls IN (2, 3) OR svc != '')",     // its names' read
+		"UPDATE event SET svc = 'A' WHERE site_id = 1 AND ip_key =", // its names
+		"SELECT ip_key, ip, ua, cls, svc FROM event",                // NameSvcDay's read
+		"UPDATE event SET svc = 'C' WHERE id IN",                    // its rename
+		"DELETE FROM agg_addr WHERE site_id = 1 AND day <",          // age retention
+		"DELETE FROM agg_addr WHERE site_id = 1 AND day =",          // a chunk of a day: write, cap
 		"DELETE FROM agg_list WHERE", "DELETE FROM agg_hour WHERE", "SELECT MIN(day) FROM agg_addr",
 		"SELECT MIN(hour) FROM agg_hour", "SELECT dim FROM agg_list WHERE", "SELECT MIN(ts) FROM event",
 		"SELECT MIN(ts) FROM event WHERE site_id = 1 AND ts >=",                           // the purge's next day
