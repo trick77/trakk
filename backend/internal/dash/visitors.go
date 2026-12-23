@@ -813,7 +813,7 @@ func (s *Server) readRows(ctx context.Context, q *query, span visitorCursor, row
 		if err != nil {
 			continue
 		}
-		rows[i].Does.Text = doesText(rows[i], counts)
+		rows[i].Does.Text = doesText(counts)
 		if !model { // the rest is what the model reads
 			continue
 		}
@@ -1160,19 +1160,14 @@ func topActions(counts map[string]int64) []string {
 	return whats
 }
 
-// doesText is the computed "What it does": the class and the actor's most frequent action over the whole span.
-func doesText(row visitorRow, counts map[string]int64) string {
-	what := ""
-	var top int64
-	if w := topActions(counts); len(w) > 0 {
-		what, top = w[0], counts[w[0]]
+// doesText is the computed "What it does": the actor's most frequent action over the whole span, "" without one. Its
+// class stands beside it wherever it shows.
+func doesText(counts map[string]int64) string {
+	w := topActions(counts)
+	if len(w) == 0 {
+		return ""
 	}
-	phrase := map[string]string{"human": "Person", "api": "API client", "bot": "Known bot", "monitor": "Uptime probe",
-		"unknown": "Unknown automated"}[row.Class]
-	if what == "" {
-		return phrase
-	}
-	return fmt.Sprintf("%s, mostly %s (%d×)", phrase, what, top)
+	return fmt.Sprintf("Mostly %s (%d×)", w[0], counts[w[0]])
 }
 
 // trailLine is one collapsed run of equal actions.
@@ -1577,7 +1572,7 @@ func (s *Server) handleVisitor(w http.ResponseWriter, r *http.Request, q *query)
 		return
 	}
 	// "What it does" as the table's row has it: the computed sentence, the model's when its reading resolves.
-	row.Does.Text = doesText(row, counts)
+	row.Does.Text = doesText(counts)
 	// Who it says it is: shown beside the row, never part of it (the model reads the row).
 	says, err := s.actorSays(ctx, q.site.ID, key, since, q.p.win.End, a.last)
 	if err != nil {

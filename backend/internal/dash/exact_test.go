@@ -304,6 +304,10 @@ func TestExact_BotsRiseIsNoVerdict(t *testing.T) {
 		if tl := tiles(t, ov)["requests"]; changeOf(tl["change"]) != `{"pct":300}` || tl["verdict"] != want {
 			t.Errorf("%s: requests tile %v", aud, tl)
 		}
+		// The unknown automated of the audience's own requests: both classes have as many here.
+		if v, want := num64(tiles(t, ov)["auto_share"]["value"]), map[string]float64{"humans": 0, "bots": 100}[aud]; v != want {
+			t.Errorf("%s: unknown automated %v %%, want %v", aud, v, want)
+		}
 		q["dim"] = "probed"
 		_, body := r.get(t, "list", q)
 		rows := body["rows"].([]any)
@@ -370,7 +374,7 @@ func TestExact_WholeRangeCounts(t *testing.T) {
 	insert(evs...)
 	_, v := r.get(t, "visitors", p(feedSite))
 	row := listRows(v)[0]
-	if d := row["does"].(map[string]any)["text"]; d != "Unknown automated, mostly GET /a → 200 (2100×)" {
+	if d := row["does"].(map[string]any)["text"]; d != "Mostly GET /a → 200 (2100×)" {
 		t.Errorf("does %q", d)
 	}
 }

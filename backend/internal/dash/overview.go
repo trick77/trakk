@@ -59,12 +59,11 @@ func (s *Server) bucketHours(ctx context.Context, site int64, aud string, from, 
 		}
 		add := &adds[sl.at(hour.Int64*hourMS)]
 		c := int(cls.Int64)
-		add.allReq += float64(requests.Int64)
-		if c == 4 {
-			add.unknown += float64(requests.Int64)
-		}
 		if !in(c) {
 			continue
+		}
+		if c == 4 {
+			add.unknown += float64(requests.Int64)
 		}
 		add.views += float64(views.Int64)
 		add.starts += float64(starts.Int64)
@@ -95,7 +94,6 @@ func (b *bucketStats) add(o *bucketStats) {
 	b.events += o.events
 	b.requests += o.requests
 	b.unknown += o.unknown
-	b.allReq += o.allReq
 	b.errors += o.errors
 	b.visitors.merge(&o.visitors)
 	b.api.add(&o.api)
@@ -112,13 +110,12 @@ func (s *Server) bucketPiece(ctx context.Context, site int64, aud string, from, 
 		SUM(`+cond+` AND kind = 'session_start'),
 		SUM(`+cond+` AND source = 'browser' AND `+eventKinds+`),
 		SUM(`+cond+` AND source = 'server'),
-		SUM(source = 'server' AND cls IN (0, 4)),
-		SUM(source = 'server'),
+		SUM(`+cond+` AND source = 'server' AND cls IN (0, 4)),
 		SUM(`+cond+` AND (kind = 'js_error' OR (source = 'server' AND status >= 500)))
 		FROM event WHERE site_id = ? AND ts >= ? AND ts < ? GROUP BY cell`, args, func(rows *sql.Rows) error {
 		var cell int64
-		var views, starts, events, requests, unknown, allReq, errs float64
-		if err := rows.Scan(&cell, &views, &starts, &events, &requests, &unknown, &allReq, &errs); err != nil {
+		var views, starts, events, requests, unknown, errs float64
+		if err := rows.Scan(&cell, &views, &starts, &events, &requests, &unknown, &errs); err != nil {
 			return err
 		}
 		b := &out[sl.slot(cell)]
@@ -127,7 +124,6 @@ func (s *Server) bucketPiece(ctx context.Context, site int64, aud string, from, 
 		b.events += events
 		b.requests += requests
 		b.unknown += unknown
-		b.allReq += allReq
 		b.errors += errs
 		return nil
 	}); err != nil {
@@ -234,7 +230,7 @@ type tileDef struct {
 	of       func(b bucketStats) float64
 	distinct func(b *bucketStats) *uniq
 	pool     func(bs []bucketStats) float64
-	// base is what a rate is a share of, a percentile of; nil: all requests.
+	// base is what a rate is a share of, a percentile of; nil: the audience's requests.
 	base func(b bucketStats) float64
 }
 
@@ -246,7 +242,7 @@ func (q *query) tileDefsOf() []tileDef {
 	return tileDefs
 }
 
-func allRequests(b bucketStats) float64 { return b.allReq }
+func allRequests(b bucketStats) float64 { return b.requests }
 
 var tileDefs = []tileDef{
 	{key: "visitors", label: "Unique visitors", kind: "sum", distinct: func(b *bucketStats) *uniq { return &b.visitors }},
