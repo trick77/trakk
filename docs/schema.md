@@ -575,8 +575,7 @@ In `internal/dash`. bucketStats is one bucket's (or one of its slots') overview 
 | `starts` | `float64` | session starts: visits |
 | `events` | `float64` |  |
 | `requests` | `float64` |  |
-| `unknown` | `float64` | unknown automated requests, over all requests whatever aud |
-| `allReq` | `float64` |  |
+| `unknown` | `float64` | the unknown automated ones of requests |
 | `errors` | `float64` |  |
 | `api` | `apiStats` | a site of kind api only |
 

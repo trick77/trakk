@@ -1065,7 +1065,7 @@ func TestAPIClientClass(t *testing.T) {
 	}
 	_, vs := r.get(t, "visitors", p(feedSite, "range", "24h"))
 	if row := listRows(vs)[0]; row["class"] != "api" ||
-		row["does"].(map[string]any)["text"] != "API client, mostly POST /mcp → 200 (1×)" {
+		row["does"].(map[string]any)["text"] != "Mostly POST /mcp → 200 (1×)" {
 		t.Errorf("row %v", row)
 	}
 	if code, body := r.get(t, "log", p(feedSite, "class", "robot")); code != http.StatusBadRequest {
