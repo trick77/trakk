@@ -8,7 +8,7 @@ feed from your backend together, where a script alone only ever sees visitors wh
 goals, no conversion reports: it watches the traffic. Where other tools bolt a chat box onto their charts, the model in
 Trakk is part of the analysis: it works from what Trakk has already worked out and never makes up a figure.
 
-![The overview: figures with trends, visitors over 30 days against the previous period, what is noteworthy and who is asking](docs/img/overview.png)
+![The overview: people beside bots with trends, what is noteworthy against the previous 7 days, and the requests by class](docs/img/overview.png)
 
 - **The whole picture.** A small browser script reports page views, clicks, errors and web vitals; your backend
   reports every request it serves. Together they give a 360° view of what reaches your product, and of how its pages
@@ -27,7 +27,7 @@ Trakk is part of the analysis: it works from what Trakk has already worked out a
 - **One container.** A single image behind your reverse proxy, with its database inside and sign-in by OIDC or an
   admin token: `docker compose up -d`.
 
-![Visitors by address, each with what it does, and one opened: a scanner probing for exposed files](docs/img/visitor.png)
+![Bots by address, each with what it does, and one opened: a script walking the API without a valid key](docs/img/visitor.png)
 
 Both screenshots show simulated traffic, without a model.
 
