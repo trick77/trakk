@@ -66,6 +66,14 @@ const PANEL_ID: Record<Exclude<PanelKey, "log">, string> = {
   scripts: "scripts-panel",
 };
 
+// The paths people could not open have a card of their own; an API's callers
+// share one.
+const peopleRefused = (
+  p: PanelKey,
+  filter: Record<string, string>,
+  isApi: boolean,
+) => p === "probed" && filter.class === "human" && !isApi;
+
 // The page a panel stands on. An address is on its class's page; one named
 // without a class is automation's (a block candidate), and visitors without
 // an address are people (their usual level left).
@@ -82,7 +90,7 @@ function pageOf(
     case "events":
       return pageOn("humans", isApi);
     case "probed":
-      return "bots";
+      return peopleRefused(p, filter, isApi) ? "health" : "bots";
     case "endpoints":
     case "failures":
       return pageOn("calls", isApi);
@@ -280,14 +288,17 @@ export default function Dashboard({ me }: { me: Me }) {
       range: range ?? (away ? storedRange(at) : view.range),
     };
     if (p === "log") return goTop({ ...there, page: "log", log: filter });
-    const toPage = pageOf(p, filter, apiSite(list?.find((s) => s.site === to)));
+    const toApi = apiSite(list?.find((s) => s.site === to));
+    const toPage = pageOf(p, filter, toApi);
     if (to && p === "visitors" && filter.key)
       setPicked({ site: to, page: toPage, key: filter.key });
     if (to && FOCUSED.includes(p))
       setFocus(filter.key ? { site: to, panel: p, key: filter.key } : null);
     if (away || toPage !== view.page || there.range !== view.range)
       go({ ...there, page: toPage, log: {} });
-    scrollWhenThere(PANEL_ID[p]);
+    scrollWhenThere(
+      peopleRefused(p, filter, toApi) ? "people-refused-panel" : PANEL_ID[p],
+    );
   };
 
   const goPage = (p: Page) => goTop({ ...view, page: p, log: {} });

@@ -552,6 +552,15 @@ body:has(.gate) {
   line-height: 1.1;
   letter-spacing: -0.02em;
 }
+/* The narrower half holds about 215 px at 768: the figure alone. */
+@media (max-width: 999px) {
+  .half-value.big {
+    font-size: 40px;
+  }
+  .half-main svg {
+    display: none;
+  }
+}
 .half-row {
   display: grid;
   /* Three figures, four with API clients. A label in two lines keeps the
