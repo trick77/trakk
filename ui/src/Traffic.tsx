@@ -295,6 +295,7 @@ export function ProbedAndRefused() {
           note={(r) => r.gen || r.sub}
           unit="requests"
           times
+          bars={false}
           onRow={(r) => openLog({ path: r.key })}
           empty="Nothing probed in this range."
         />
@@ -334,6 +335,7 @@ export function ProbedAndRefused() {
           note={(r) => r.sub}
           unit="requests"
           times
+          bars={false}
           onRow={(r) => openLog({ addr: r.key })}
           empty="Nothing refused in this range."
         />

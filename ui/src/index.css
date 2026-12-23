@@ -806,6 +806,16 @@ table.t tbody tr.sel {
   overflow: hidden;
   font-size: 13.5px;
 }
+/* Without bars: the tables' rows. */
+.bl.plain {
+  row-gap: 0;
+}
+.bl.plain .r {
+  padding-block: 8px;
+}
+.bl.plain .r:not(:last-child) {
+  border-bottom: 1px solid var(--color-border-soft);
+}
 .bl .r.click {
   cursor: pointer;
 }

@@ -165,7 +165,10 @@ export function TopList({
   empty,
   unit,
   times = false,
+  bars,
 }: {
+  // Ranked rows without their bars when false.
+  bars?: boolean;
   // What the bars' figure counts, in the plural: a head over it and in a
   // row's title. With times the figures carry a × instead of the head.
   unit?: string;
@@ -294,6 +297,7 @@ export function TopList({
             />
           ) : (
             <BarRows
+              bars={bars}
               rows={l.data.rows.map((r) => ({
                 key: r.key,
                 label: label ? label(r) : r.label,

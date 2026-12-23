@@ -758,8 +758,12 @@ export function BarRows({
   changes,
   unit,
   times = false,
+  bars = true,
 }: {
   rows: BarRow[];
+  // Off, a line between the rows: one row outweighs the rest, their bars
+  // would say nothing.
+  bars?: boolean;
   other?: { count: number; value: number } | null;
   // The change column: the caller's call, as its full list's.
   changes: boolean;
@@ -769,7 +773,7 @@ export function BarRows({
   const max = Math.max(1, ...rows.map((r) => r.value), other?.value ?? 0);
   const fig = (n: number) => (times ? <Times n={n} /> : num(n));
   return (
-    <div className="bl">
+    <div className={bars ? "bl" : "bl plain"}>
       {unit && !times && (
         <div className="hd">
           <span className="eyebrow">{unit}</span>
@@ -794,13 +798,15 @@ export function BarRows({
               : undefined
           }
         >
-          <i
-            style={{
-              width: `${(r.value / max) * 100}%`,
-              background: SHADE[Math.min(i, 3)],
-              animationDelay: `${i * 50}ms`,
-            }}
-          />
+          {bars && (
+            <i
+              style={{
+                width: `${(r.value / max) * 100}%`,
+                background: SHADE[Math.min(i, 3)],
+                animationDelay: `${i * 50}ms`,
+              }}
+            />
+          )}
           <span className="l">{r.label}</span>
           <span className="n">{fig(r.value)}</span>
           {r.share != null && <span className="s">{pct(r.share)}</span>}
@@ -813,13 +819,15 @@ export function BarRows({
       ))}
       {other && other.count > 0 && (
         <div className="r">
-          <i
-            style={{
-              width: `${(other.value / max) * 100}%`,
-              background: "var(--color-other)",
-              animationDelay: `${rows.length * 50}ms`,
-            }}
-          />
+          {bars && (
+            <i
+              style={{
+                width: `${(other.value / max) * 100}%`,
+                background: "var(--color-other)",
+                animationDelay: `${rows.length * 50}ms`,
+              }}
+            />
+          )}
           <span className="l text-muted">{othersLabel(other.count)}</span>
           <span className="n">{fig(other.value)}</span>
         </div>
