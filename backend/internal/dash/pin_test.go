@@ -46,10 +46,11 @@ func factsDigest(t *testing.T, r *rig, model *fakeModel, sites ...string) (strin
 // Noteworthy gained block candidates (the walker's address, block:addr:203.0.113.5; its detail reworded once,
 // "1 address, unknown automated"), and once block candidates named their network (address and prefixes became
 // parts), and once they read as a finding and named their client (text and detail, same ids), and once they were
-// chosen by pace and said it instead of a share, and spikes said whose share (details only, same ids).
+// chosen by pace and said it instead of a share, and spikes said whose share (details only, same ids), and once an
+// address spike's target named the address's class (the target only).
 func TestFactsPinned(t *testing.T) {
 	got, n := factsDigest(t, sharedRig(t, nil), &fakeModel{}, feedSite, plainSite)
-	if want := "404d9532421d8baec384c7d574960b31a494257a5171fc43546de3a5a3b83a8b"; got != want || n != 5 {
+	if want := "bfac70b9f3d218bbd866b3fde0e34d2a91b52b5fda74d3a38fa65ab52f18732f"; got != want || n != 5 {
 		t.Errorf("sites: %d inputs, digest %s, want 5, %s", n, got, want)
 	}
 	calls := mcpCalls()

@@ -648,6 +648,16 @@ func (s *Server) spikes(ctx context.Context, q *query, th Thresholds, add func(i
 				name, _ := s.networkName(asns[k])
 				label += " (" + name + ")"
 			}
+			if sp.id == "spike:addr:" {
+				// People and automation have a page each: the class says which one shows the address.
+				ci, err := s.classOne(ctx, q.site.ID, k, q.p.win.From, q.p.win.End)
+				if err != nil {
+					return err
+				}
+				if ci.class != "" {
+					target.Filter["class"] = ci.class
+				}
+			}
 			add(insight.Fact{ID: sp.id + k, Kind: "automation", Figure: num(float64(n)), Unit: "requests from",
 				Text:   label,
 				Detail: []string{fmt.Sprintf("%s %% of this domain's requests, %s in the %s", num(round1(pct(float64(n), float64(total)))), num(float64(was)), q.p.prevL)},

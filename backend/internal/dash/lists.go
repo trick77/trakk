@@ -631,7 +631,7 @@ func (s *Server) list(ctx context.Context, q *query, dim string, o listOpts) (li
 		row.Change = sumChange(c, p, cmpOn && !prevClosed.other.hides(k) && !closed.other.hides(k))
 		row.Verdict = "flat"
 		if !d.neutral {
-			row.Verdict = verdict(row.Change, d.upBad)
+			row.Verdict = q.verdict(row.Change, d.upBad)
 		}
 		if d.failedB {
 			f := round1(pct(float64(g.b), float64(g.a)))
