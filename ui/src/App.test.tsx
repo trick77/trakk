@@ -1025,6 +1025,86 @@ describe("the halves' shares", () => {
     );
     expect(panel("Bots")).toHaveTextContent(`${bots} of all requests`);
   });
+
+  it("are none without a request", async () => {
+    window.history.replaceState(null, "", "/dashboard/?site=lens.example.com");
+    const fx = fixtureFetch();
+    setFetcher(async (u, i) => {
+      const r = await fx(u, i);
+      if (!u.startsWith("/api/dash/classes")) return r;
+      const body = await r.json();
+      for (const row of body.rows)
+        Object.assign(row, { requests: 0, share: 0 });
+      return new Response(JSON.stringify(body));
+    });
+    render(<App />);
+    await screen.findByRole("region", { name: "Humans" });
+    await waitFor(() =>
+      expect(panel("Bots")).toHaveTextContent("Unknown automated"),
+    );
+    expect(screen.queryByText(/of all requests/)).toBeNull();
+  });
+
+  it("are marked stale while a new range's classes load", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/dashboard/?site=lens.example.com&range=7d",
+    );
+    const fx = fixtureFetch();
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    setFetcher(async (u, i) => {
+      if (u.startsWith("/api/dash/classes") && u.includes("range=30d"))
+        await held;
+      const r = await fx(u, i);
+      if (!u.startsWith("/api/dash/overview") || !u.includes("range=30d"))
+        return r;
+      const body = await r.json();
+      const lead = u.includes("aud=bots") ? "requests" : "visitors";
+      for (const t of body.tiles)
+        if (t.key === lead) t.value = lead === "requests" ? 778 : 777;
+      return new Response(JSON.stringify(body));
+    });
+    render(<App />);
+    await screen.findByRole("region", { name: "Humans" });
+    await waitFor(() => expect(panel("Bots")).not.toHaveAttribute("aria-busy"));
+    fireEvent.click(screen.getByRole("button", { name: "30d" }));
+    // Both halves' own answers are in, the classes' is not.
+    await waitFor(() => expect(panel("Humans")).toHaveTextContent("777"));
+    await waitFor(() => expect(panel("Bots")).toHaveTextContent("778"));
+    expect(panel("Bots")).toHaveAttribute("aria-busy", "true");
+    expect(panel("Humans")).toHaveAttribute("aria-busy", "true");
+    answer();
+    await waitFor(() => expect(panel("Bots")).not.toHaveAttribute("aria-busy"));
+  });
+});
+
+describe("a finding of what people could not open", () => {
+  it("leads to their card on Health", async () => {
+    window.history.replaceState(null, "", "/dashboard/?site=lens.example.com");
+    const fx = fixtureFetch();
+    setFetcher(async (u, i) => {
+      const r = await fx(u, i);
+      if (!u.startsWith("/api/dash/noteworthy")) return r;
+      const body = await r.json();
+      const f = body.items.find(
+        (x: { target: { panel: string } }) => x.target.panel === "probed",
+      );
+      f.target.filter = { class: "human" };
+      return new Response(JSON.stringify(body));
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /Show what people could not open$/,
+      }),
+    );
+    expect(window.location.pathname).toBe("/dashboard/health");
+    expect(
+      await screen.findByRole("region", { name: "What people could not open" }),
+    ).toBeInTheDocument();
+  });
 });
 
 // index.css lays out four and five tiles with every row filled; three fit one

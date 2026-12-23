@@ -41,7 +41,9 @@ const TARGET: Record<PanelKey, string> = {
   scripts: "Show script hosts",
 };
 
-function targetLabel(p: PanelKey): string {
+function targetLabel(p: PanelKey, filter: Record<string, string>): string {
+  if (p === "probed" && filter.class === "human")
+    return "Show what people could not open";
   return TARGET[p] ?? "";
 }
 
@@ -242,7 +244,7 @@ export function Noteworthy() {
                 // none: it shows how many findings it covers.
                 const figure = f.figure || num(f.ids.length);
                 const unit = f.figure ? f.unit : "findings";
-                const to = targetLabel(f.target.panel);
+                const to = targetLabel(f.target.panel, f.target.filter);
                 const parts = f.parts?.length ? f.parts : null;
                 const merged = f.ids.length > 1;
                 let body;

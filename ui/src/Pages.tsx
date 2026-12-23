@@ -123,9 +123,13 @@ function Halves({ overview, classes, onPage, hrefOf }: PageProps) {
   if (error) return <ErrorBox error={error} />;
   if (!overview.data || !bots.data)
     return <Skeleton h={292} label="Loading the overview" />;
-  // Without the classes (no feed, or they failed) no share is known.
+  // Without the classes (no feed, or they failed) or any request there is no
+  // share.
   const rows = feed ? (classes.data?.rows ?? []) : [];
-  const exact = rows.find((r) => r.class === "human")?.share ?? null;
+  const exact = rows.some((r) => r.requests > 0)
+    ? (rows.find((r) => r.class === "human")?.share ?? null)
+    : null;
+  const sharing = feed && classes.loading;
   // Whole percents, the other half their rest: 13.5 beside 86.5 would read 14
   // and 87. Near nothing or all it stays exact.
   const whole = exact == null ? null : Math.round(exact);
@@ -186,12 +190,18 @@ function Halves({ overview, classes, onPage, hrefOf }: PageProps) {
       className="halves"
       style={{ gridTemplateColumns: `${left}fr ${100 - left}fr` }}
     >
-      {half("humans", "Humans", share, overview.loading, rest(overview.data))}
+      {half(
+        "humans",
+        "Humans",
+        share,
+        overview.loading || sharing,
+        rest(overview.data),
+      )}
       {half(
         "bots",
         "Bots",
         share == null ? null : 100 - share,
-        bots.loading,
+        bots.loading || sharing,
         listed.length
           ? listed.map((r) => {
               const k = CLASSES.find((x) => x.key === r.class);
@@ -289,8 +299,14 @@ function CallersPage({ classes }: PageProps) {
 }
 
 function HealthPage({ overview, watch, isApi }: PageProps) {
-  const { feed } = useDash();
+  const { feed, focus } = useDash();
   const title = "Health";
+  // An API's pages may run the script too: the card once they report, and
+  // for a jump to it from the start.
+  const hosts =
+    !isApi ||
+    !!watch.data?.hosts.length ||
+    (!watch.data && focus?.panel === "scripts");
   const lead = "What breaks on this domain, whoever ran into it.";
   return (
     <>
@@ -318,8 +334,7 @@ function HealthPage({ overview, watch, isApi }: PageProps) {
           <Endpoints />
         </div>
       )}
-      {/* An API's pages may run the script too: the card once they report. */}
-      {(!isApi || !!watch.data?.hosts.length) && (
+      {hosts && (
         <div className="mt-3">
           <ScriptHosts watch={watch} />
         </div>
