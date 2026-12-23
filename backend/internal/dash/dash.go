@@ -429,6 +429,15 @@ func rateChange(cur, prev float64, cmpOn, hadPrev bool) change {
 	return change{"pp": round1(cur - prev)}
 }
 
+// verdict judges a change for the audience asked: more of the bots' visits, pages or requests is neither good nor bad
+// (classVerdict's rule), only what is bad when it grows is judged there.
+func (q *query) verdict(c change, upBad bool) string {
+	if q.aud == "bots" && !upBad {
+		return "flat"
+	}
+	return verdict(c, upBad)
+}
+
 // verdict judges a change: up is good unless upBad (unknown automated, errors, probes, refusals).
 func verdict(c change, upBad bool) string {
 	var d float64

@@ -389,7 +389,7 @@ func (s *Server) tiles(q *query, total, prevTotal []bucketStats, gaps [2]bool) [
 				t.Change = sumChange(t.Value, pv, !gaps[0] && !math.IsNaN(t.Value) && !math.IsNaN(pv))
 			}
 		}
-		t.Verdict = verdict(t.Change, d.upBad)
+		t.Verdict = q.verdict(t.Change, d.upBad)
 		out = append(out, t)
 	}
 	return out

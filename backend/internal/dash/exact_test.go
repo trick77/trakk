@@ -283,6 +283,36 @@ func TestExact_ClassVerdicts(t *testing.T) {
 	}
 }
 
+// More of the bots' requests and networks is neutral, more people good; what is bad when it grows stays bad for both.
+func TestExact_BotsRiseIsNoVerdict(t *testing.T) {
+	r, insert := exactRig(t)
+	for _, cls := range []int{store.ClsHuman, store.ClsUnknown} {
+		ip := "198.51.100." + strconv.Itoa(cls)
+		ev := func(ts int64, status int) store.Event {
+			return store.Event{TS: ts, Source: "server", Kind: "request", IP: ip, IPKey: ip, ASN: 64500, Method: "GET",
+				Template: "GET /x", Status: status, Cls: cls}
+		}
+		insert(ev(at("2026-11-12T10:00:00Z"), 200), ev(at("2026-11-12T10:00:01Z"), 404))
+		for i := range 4 {
+			insert(ev(at("2026-11-20T10:00:00Z")+int64(i), 200), ev(at("2026-11-20T11:00:00Z")+int64(i), 404))
+		}
+	}
+	for aud, want := range map[string]string{"humans": "good", "bots": "flat"} {
+		q := p(feedSite)
+		q["aud"] = aud
+		_, ov := r.get(t, "overview", q)
+		if tl := tiles(t, ov)["requests"]; changeOf(tl["change"]) != `{"pct":300}` || tl["verdict"] != want {
+			t.Errorf("%s: requests tile %v", aud, tl)
+		}
+		q["dim"] = "probed"
+		_, body := r.get(t, "list", q)
+		rows := body["rows"].([]any)
+		if len(rows) != 1 || rows[0].(map[string]any)["verdict"] != "bad" {
+			t.Errorf("%s: probed %v", aud, rows)
+		}
+	}
+}
+
 func serverReq(ts int64, ip, tmpl string, status int) store.Event {
 	return store.Event{TS: ts, Source: "server", Kind: "request", IP: ip, IPKey: ip, UA: "curl/8.4.0",
 		Template: tmpl, Method: "GET", Status: status, Cls: store.ClsUnknown}

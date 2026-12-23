@@ -403,6 +403,10 @@ func TestRuleReads(t *testing.T) {
 		if strings.HasPrefix(f.ID, "spike:addr:") && (f.Share <= 0 || f.Share > 1 || f.Growth < 1 || f.Value < 1) {
 			t.Errorf("spike %+v", f)
 		}
+		// Whose page shows the address.
+		if strings.HasPrefix(f.ID, "spike:addr:") && !slices.Contains(classOrder, f.Target.Filter["class"]) {
+			t.Errorf("spike's target %+v", f.Target)
+		}
 	}
 
 	cur, prev, err := r.s.Levels(ctx, feed, LevelRequests, time.Hour, now, []int{1, 2, 3, 7, 14, 21})
