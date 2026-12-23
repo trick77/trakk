@@ -96,40 +96,56 @@ export function OverviewSection({
           </div>
         ) : (
           <>
-            <div className={`tiles ${TILE_ROW[tiles.length] ?? ""}`.trim()}>
-              {tiles.map((t) => (
-                <Clickable
-                  as="div"
-                  key={t.key}
-                  className="tile"
-                  aria-pressed={t.key === sel?.key}
-                  onClick={() => setMetric(t.key)}
-                >
-                  <div className="eyebrow">{t.label}</div>
-                  <div className="flex items-end justify-between gap-2">
-                    <div>
-                      <div className="tile-value">
-                        <TileValue t={t} />
+            {/* One figure picks nothing: it stands in the chart's head. */}
+            {tiles.length > 1 && (
+              <div className={`tiles ${TILE_ROW[tiles.length] ?? ""}`.trim()}>
+                {tiles.map((t) => (
+                  <Clickable
+                    as="div"
+                    key={t.key}
+                    className="tile"
+                    aria-pressed={t.key === sel?.key}
+                    onClick={() => setMetric(t.key)}
+                  >
+                    <div className="eyebrow">{t.label}</div>
+                    <div className="flex items-end justify-between gap-2">
+                      <div>
+                        <div className="tile-value">
+                          <TileValue t={t} />
+                        </div>
+                        {/* With the comparison off, no tile has one. */}
+                        <div
+                          className={p.prev_label ? "tile-delta" : undefined}
+                        >
+                          <Delta change={t.change} verdict={t.verdict} />
+                        </div>
                       </div>
-                      {/* With the comparison off, no tile has one. */}
-                      <div className={p.prev_label ? "tile-delta" : undefined}>
-                        <Delta change={t.change} verdict={t.verdict} />
-                      </div>
+                      <Spark cur={t.mean} prev={t.prev_mean} />
                     </div>
-                    <Spark cur={t.mean} prev={t.prev_mean} />
-                  </div>
-                  <div className="mt-0.5 text-[12px] text-muted">
-                    {prevText(t, p.prev_label)}
-                  </div>
-                </Clickable>
-              ))}
-            </div>
+                    <div className="mt-0.5 text-[12px] text-muted">
+                      {prevText(t, p.prev_label)}
+                    </div>
+                  </Clickable>
+                ))}
+              </div>
+            )}
             {sel && (
               <div className="card">
                 <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
                   <h3 className="m-0 text-[15px] font-medium">
                     {sel.label} per {f.slot}
                   </h3>
+                  {tiles.length === 1 && (
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-serif text-[21px] font-medium tabular-nums">
+                        <TileValue t={sel} />
+                      </span>
+                      <Delta change={sel.change} verdict={sel.verdict} />
+                      <span className="text-[12px] text-muted">
+                        {prevText(sel, p.prev_label)}
+                      </span>
+                    </div>
+                  )}
                   <div className="legend ml-auto">
                     <span>
                       <i

@@ -896,6 +896,10 @@ describe("dashboard on a domain with a server feed", () => {
     // The bots' page has no people's part.
     expect(screen.getByRole("tooltip")).toHaveTextContent("Known bots");
     expect(within(who).queryByText("Humans")).toBeNull();
+    // The shares are of what the strip shows, not of all requests.
+    expect(
+      [...who.querySelectorAll(".legend b")].map((b) => b.textContent),
+    ).toEqual(["44 %", "22 %", "34 %", "0.2 %"]);
     // The strip's value names what it counts.
     expect(screen.getByRole("tooltip")).toHaveTextContent("Requests");
     expect(screen.getByRole("tooltip")).not.toHaveTextContent("Count");
@@ -1000,6 +1004,29 @@ describe("dashboard on a domain with a server feed", () => {
   });
 });
 
+describe("the halves' shares", () => {
+  it.each([
+    [13.5, "14 %", "86 %"],
+    [0.4, "0.4 %", "100 %"],
+  ])("of %s %% read %s and %s", async (share, humans, bots) => {
+    window.history.replaceState(null, "", "/dashboard/?site=lens.example.com");
+    const fx = fixtureFetch();
+    setFetcher(async (u, i) => {
+      const r = await fx(u, i);
+      if (!u.startsWith("/api/dash/classes")) return r;
+      const body = await r.json();
+      for (const row of body.rows) if (row.class === "human") row.share = share;
+      return new Response(JSON.stringify(body));
+    });
+    render(<App />);
+    const h = await screen.findByRole("region", { name: "Humans" });
+    await waitFor(() =>
+      expect(h).toHaveTextContent(`${humans} of all requests`),
+    );
+    expect(panel("Bots")).toHaveTextContent(`${bots} of all requests`);
+  });
+});
+
 // index.css lays out four and five tiles with every row filled; three fit one
 // row at any width; any other count can leave a lone tile.
 describe("the tile row", () => {
@@ -1021,6 +1048,17 @@ describe("the tile row", () => {
     });
     expect(row.querySelectorAll(".tile")).toHaveLength(n);
     expect(row.className).toBe(layout);
+  });
+
+  it("is none for a single figure: the chart's head says it", async () => {
+    start("/dashboard/health?site=lens.example.com");
+    const h = await screen.findByRole("region", { name: "Health" });
+    const head = (
+      await within(h).findByRole("heading", { name: "Errors per hour" })
+    ).parentElement!;
+    expect(head).toHaveTextContent("308");
+    expect(head).toHaveTextContent("286 in the prior 7 d");
+    expect(h.querySelector(".tile")).toBeNull();
   });
 });
 

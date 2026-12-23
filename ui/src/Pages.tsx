@@ -125,7 +125,11 @@ function Halves({ overview, classes, onPage, hrefOf }: PageProps) {
     return <Skeleton h={292} label="Loading the overview" />;
   // Without the classes (no feed, or they failed) no share is known.
   const rows = feed ? (classes.data?.rows ?? []) : [];
-  const share = rows.find((r) => r.class === "human")?.share ?? null;
+  const exact = rows.find((r) => r.class === "human")?.share ?? null;
+  // Whole percents, the other half their rest: 13.5 beside 86.5 would read 14
+  // and 87. Near nothing or all it stays exact.
+  const whole = exact == null ? null : Math.round(exact);
+  const share = whole === 0 || whole === 100 ? exact : whole;
   const left = share == null ? 50 : Math.min(62, Math.max(38, share));
   const tile = (o: CountedOverview | null, k: TileKey) =>
     o?.tiles.find((t) => t.key === k);
