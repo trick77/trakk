@@ -135,8 +135,7 @@ func Export(ctx context.Context, st *store.Store, w *sim.World, dir string, abou
 }
 
 // uiRequests asks get for every request the UI makes of a site over a range in zone tz: the overview in every
-// audience and comparison, each panel in the audiences the range offers (all three at 7d), and the expansions and
-// visitor details the answers lead to. cmp, unless empty, replaces every comparison (empty: the overview's three,
+// audience and comparison, each panel in every audience, and the expansions and visitor details the answers lead to. cmp, unless empty, replaces every comparison (empty: the overview's three,
 // the prior period elsewhere).
 func uiRequests(site, rng, tz, cmp string, get func(endpoint string, params map[string]string) (map[string]any,
 	error)) error {
@@ -151,10 +150,6 @@ func uiRequests(site, rng, tz, cmp string, get func(endpoint string, params map[
 	if cmp != "" {
 		cmps, other = []string{cmp}, cmp
 	}
-	auds := []string{"all"}
-	if rng == "7d" {
-		auds = audiences
-	}
 	for _, aud := range audiences {
 		for _, c := range cmps {
 			if _, err := get("overview", p(aud, c)); err != nil {
@@ -162,7 +157,7 @@ func uiRequests(site, rng, tz, cmp string, get func(endpoint string, params map[
 			}
 		}
 	}
-	for _, aud := range auds {
+	for _, aud := range audiences {
 		var reqs [][]string
 		for _, ep := range []string{"noteworthy", "classes", "status", "clients", "domain", "log"} {
 			reqs = append(reqs, []string{ep})

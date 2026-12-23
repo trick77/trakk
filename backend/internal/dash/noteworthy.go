@@ -170,7 +170,7 @@ func (s *Server) handleNoteworthy(w http.ResponseWriter, r *http.Request, q *que
 		apix.Error(w, http.StatusBadRequest, "findings must be all or left out")
 		return
 	}
-	// Always all classes against the prior period, on closed buckets (contract: ignores aud).
+	// Whatever aud asks, against the prior period, on closed buckets: every class, but what people do of people alone.
 	fq := *q
 	fq.aud = "all"
 	fq.p = newPeriod(q.rng, "prev", q.p.Now, q.loc)
@@ -324,6 +324,24 @@ func (s *Server) briefingInput(ctx context.Context, q *query, th Thresholds) (in
 	// a trend that turned within the day would have the briefing written again.
 	closed := q.p.closedN()
 	tiles := s.tiles(q, cur[:closed], prev[:closed], gaps)
+	// What people do is counted of people, as the overview beside it shows it.
+	if !q.api() {
+		people := q.people()
+		pc, pp, pg, err := s.curPrev(ctx, pl, people, "humans")
+		if err != nil {
+			return in, unbriefed{}, err
+		}
+		if pg[0] || pg[1] {
+			q.unknownPart("tiles")
+		}
+		theirs := s.tiles(people, pc[:closed], pp[:closed], pg)
+		for i, t := range tiles { // the same definitions in the same order
+			switch t.Key {
+			case "visitors", "visits", "views", "events":
+				tiles[i] = theirs[i]
+			}
+		}
+	}
 	for _, t := range tiles {
 		if math.IsNaN(t.Value) { // no such figure: nothing to write about
 			continue
@@ -381,7 +399,7 @@ func (s *Server) findings(ctx context.Context, q *query, tiles []tile, th Thresh
 				add(insight.Fact{ID: "trend:visitors:" + upDown(p), Kind: "people", Figure: changePct(p), Unit: "visitors",
 					Text:  fmt.Sprintf("Visitors %s against the %s (%s, was %s)", upDown(p), q.p.prevL, num(t.Value), num(*t.Prev)),
 					Score: 100 + math.Abs(p), Target: insight.Target{Panel: "log",
-						Filter: map[string]string{"kind": "page_view"}}, Value: t.Value, Change: p})
+						Filter: map[string]string{"kind": "page_view", "class": "human"}}, Value: t.Value, Change: p})
 			}
 		case t.Key == "auto_share" && t.Change != nil && t.Change["pp"] != nil:
 			pp := t.Change["pp"].(float64)
@@ -429,7 +447,7 @@ func (s *Server) findings(ctx context.Context, q *query, tiles []tile, th Thresh
 		}); err != nil {
 			return nil, un, err
 		}
-	} else if err := s.newKeys(ctx, q, "referrers", th.NewReferrers, func(k string, v int64, _ *keySums) {
+	} else if err := s.newKeys(ctx, q.people(), "referrers", th.NewReferrers, func(k string, v int64, _ *keySums) {
 		add(insight.Fact{ID: "ref:" + k, Kind: "people", Figure: num(float64(v)), Unit: "visitors from",
 			Text: "New referrer: " + k, Score: 150 + float64(v), Target: insight.Target{Panel: "referrers"},
 			Value: float64(v)})
@@ -447,12 +465,19 @@ func (s *Server) findings(ctx context.Context, q *query, tiles []tile, th Thresh
 		return nil, un, err
 	}
 	if q.site.HasFeed {
+		var probes []insight.Fact
 		if err := s.newKeys(ctx, q, "probed", th.NewProbes, func(k string, v int64, _ *keySums) {
-			add(insight.Fact{ID: "probe:" + k, Kind: "automation", Figure: num(float64(v)), Unit: "probes of",
-				Text: "New probed path: " + k, Score: 500 + float64(v), Target: insight.Target{Panel: "probed"},
-				Value: float64(v)})
+			probes = append(probes, insight.Fact{ID: "probe:" + k, Kind: "automation", Figure: num(float64(v)),
+				Unit: "probes of", Text: "New probed path: " + k, Score: 500 + float64(v),
+				Target: insight.Target{Panel: "probed"}, Value: float64(v)})
 		}); err != nil {
 			return nil, un, err
+		}
+		if err := s.peoplesProbes(ctx, q, probes); err != nil {
+			return nil, un, err
+		}
+		for _, f := range probes {
+			add(f)
 		}
 		if err := s.spikes(ctx, q, th, add); err != nil {
 			return nil, un, err
@@ -568,6 +593,29 @@ func (s *Server) newKeysOf(ctx context.Context, q *query, dim string, minValue i
 	}
 	for _, x := range out[:min(len(out), n)] {
 		fn(x.k, x.v, x.g)
+	}
+	return nil
+}
+
+// peoplesProbes turns those of the new probed paths that mostly people asked for into what they are, a dead link or a
+// missing right, and names the class whose list holds each.
+func (s *Server) peoplesProbes(ctx context.Context, q *query, probes []insight.Fact) error {
+	if len(probes) == 0 {
+		return nil
+	}
+	theirs := newSums()
+	if err := s.scanDim(ctx, q.people(), scanOf("probed"), closedPart(q.p.win), !q.p.agg, theirs); err != nil {
+		return err
+	}
+	for i := range probes {
+		f := &probes[i]
+		k := strings.TrimPrefix(f.ID, "probe:")
+		g, ok := theirs.m[k]
+		if !ok || 2*float64(g.a) <= f.Value {
+			continue
+		}
+		f.Kind, f.Unit, f.Text = "problem", "requests of", "New path people could not open: "+k
+		f.Target.Filter = map[string]string{"class": "human"}
 	}
 	return nil
 }

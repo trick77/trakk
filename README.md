@@ -336,7 +336,7 @@ jobs failing, a figure leaving its usual level. The dashboard lists them (`GET /
 | `level.errors` (% of the visitors who had a script error) | `window` (required, at most `24h`), `min` (required; above 0, at most 100), `factor`, `baseline` (as above, `days`), `visitors` affected at least (3), `origins` as in `error.new` (all but `extension`) |
 
 The traffic triggers are Noteworthy's findings over the last 24 hours against the 24 before, checked when an hour
-closes; the others every five minutes. `script.new` takes the hosts the watch found in those 24 hours, however long
+closes; the others every five minutes. `trend.visitors` and `referrer.new` count people only. `script.new` takes the hosts the watch found in those 24 hours, however long
 before it first saw them (a third network late in the day, a day past its ten), and its provisional findings too: a
 new script host is reported within the hour, not once its day closed (a host one later pass drops is reported all
 the same). Each
