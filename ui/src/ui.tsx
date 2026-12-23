@@ -25,7 +25,6 @@ import type {
   Verdict,
 } from "./api";
 import { SEP, SEP_BREAK, SEP_LEAD, changeText } from "./format";
-import { AUDIENCES } from "./state";
 
 // What every section needs: the query scope, the site and what it has,
 // and the page-wide jumps (into the log, to a panel).
@@ -40,7 +39,8 @@ export type Dash = {
   openLog: (f: LogFilter) => void;
   // site: another listed domain's panel, shown with that domain's range;
   // range: the log's or the dashboard's, where what is jumped to happened
-  // (an older alert).
+  // (an older alert). visitors' filter: key, and the address's class where
+  // known, which says whose page shows it.
   goPanel: (
     p: PanelKey,
     filter?: Record<string, string>,
@@ -75,13 +75,7 @@ export function SepTail({ children }: { children: ReactNode }) {
   );
 }
 
-// Panels that always show every class, whatever the audience switch
-// says: the server's traffic and the errors.
-export function AllClasses({ children }: { children: ReactNode }) {
-  return <AsAudience aud="all">{children}</AsAudience>;
-}
-
-// One audience for what is inside, whatever the switch says.
+// One audience for what is inside, whatever the page's.
 export function AsAudience({
   aud,
   children,
@@ -94,68 +88,6 @@ export function AsAudience({
     <DashContext.Provider value={{ ...d, scope: { ...d.scope, aud } }}>
       {children}
     </DashContext.Provider>
-  );
-}
-
-const AUD_LABEL: Record<Audience, string> = {
-  all: "All",
-  humans: "Humans",
-  bots: "Bots",
-};
-
-// Sections that follow the audience switch, under a sticky head that
-// carries it: whatever the scroll position, the switch is in view. plain:
-// no switch here (an API), the sections bare. Plain keeps the wrapper: a
-// switch between a website and an API would remount every section inside
-// and drop its state.
-export function AudienceFrame({
-  aud,
-  onAud,
-  label,
-  plain = false,
-  children,
-}: {
-  aud: Audience;
-  onAud: (a: Audience) => void;
-  label: string;
-  plain?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <FrameAud.Provider value={plain ? null : aud}>
-      <section
-        className={plain ? undefined : "frame"}
-        data-aud={plain ? undefined : aud}
-      >
-        {!plain && (
-          <div className="frame-head">
-            <span className="eyebrow">Audience</span>
-            <Seg
-              label={label}
-              options={AUDIENCES.map((a) => ({ key: a, label: AUD_LABEL[a] }))}
-              value={aud}
-              onChange={onAud}
-            />
-          </div>
-        )}
-        {children}
-      </section>
-    </FrameAud.Provider>
-  );
-}
-
-// The switch's value inside an audience frame (null outside one): a card
-// there that shows every class says so (CardHead's allTraffic). Not the
-// scope's aud, which AllClasses sets to "all".
-const FrameAud = createContext<Audience | null>(null);
-
-// Cards whose head says they show every class, for heads drawn elsewhere
-// (a TopList's).
-const AllTrafficCard = createContext(false);
-
-export function AllTrafficCards({ children }: { children: ReactNode }) {
-  return (
-    <AllTrafficCard.Provider value={true}>{children}</AllTrafficCard.Provider>
   );
 }
 
@@ -479,31 +411,16 @@ export function CardHead({
   title,
   sources,
   right,
-  allTraffic,
   children,
 }: {
   title: ReactNode;
   sources?: ("browser" | "server")[];
   right?: ReactNode;
-  // Every class whatever the switch says: under one set to Humans or Bots,
-  // a chip says so.
-  allTraffic?: boolean;
   children?: ReactNode;
 }) {
-  const frameAud = useContext(FrameAud);
-  const all = useContext(AllTrafficCard);
-  const chip = (allTraffic ?? all) && frameAud != null && frameAud !== "all";
   return (
     <div className="mb-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
       <h3 className="m-0 text-[15px] font-medium">{title}</h3>
-      {chip && (
-        <span
-          className="frame-chip"
-          title="This card shows every class, whatever the audience switch says."
-        >
-          all traffic
-        </span>
-      )}
       {sources && <Sources of={sources} />}
       {children}
       {right && (

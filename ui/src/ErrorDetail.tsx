@@ -262,7 +262,9 @@ function Body({ d, since }: { d: Detail; since: string | null }) {
                   <Clickable
                     className="link font-mono !text-[12.5px] whitespace-normal !text-ink"
                     title="This visitor's trail"
-                    onClick={() => goPanel("visitors", { key: r.key })}
+                    onClick={() =>
+                      goPanel("visitors", { key: r.key, class: r.class })
+                    }
                   >
                     {r.addr}
                   </Clickable>

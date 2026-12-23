@@ -1,15 +1,17 @@
 // The page's state lives in the URL, so a reload or a link reproduces the
-// view: /dashboard/?site=…&range=7d&aud=bots&cmp=yoy, the log at
-// /dashboard/log?site=…&addr=…, the alerts at /dashboard/alerts?site=…&all=1,
-// the abusers list at /dashboard/abusers?site=….
-// What the URL leaves out is the browser's last: the audience, the domain,
-// and each domain's range.
+// view: /dashboard/?site=…&range=7d&cmp=yoy, its bots at
+// /dashboard/bots?site=…, the log at /dashboard/log?site=…&addr=…, the alerts
+// at /dashboard/alerts?site=…&all=1, the abusers list at
+// /dashboard/abusers?site=….
+// Who is counted is the page's, never a setting: a switch that held for some
+// of the cards only confused (owner).
+// What the URL leaves out is the browser's last: the domain and each domain's
+// range.
 
-import type { Audience, Compare, LogFilter, Range } from "./api";
+import type { Compare, LogFilter, Range } from "./api";
 import { SEP } from "./format";
 
 export const RANGES: Range[] = ["24h", "7d", "30d", "90d", "12mo"];
-export const AUDIENCES: Audience[] = ["all", "humans", "bots"];
 export const COMPARES: Compare[] = ["prev", "yoy", "off"];
 const LOG_KEYS = [
   "addr",
@@ -27,14 +29,42 @@ const LOG_KEYS = [
   "service",
 ] as const;
 
-type Page = "dash" | "log" | "alerts" | "abusers";
+// The pages beside the overview, by their path under the mount. calls is an
+// API's: "api" would be the backend's path under the dev server's mount.
+const SUBPAGES = [
+  "humans",
+  "bots",
+  "calls",
+  "health",
+  "domain",
+  "log",
+  "alerts",
+  "abusers",
+] as const;
+export type Page = "dash" | (typeof SUBPAGES)[number];
+
+// A page as the menu and the tab name it. An API has no people: its bots page
+// is every caller's.
+export function pageName(p: Page, isApi: boolean): string {
+  if (p === "dash") return "Overview";
+  if (p === "calls") return "API";
+  if (p === "bots" && isApi) return "Callers";
+  return p.charAt(0).toUpperCase() + p.slice(1);
+}
+
+// The page asked for, or the nearest one the domain's kind has: switching the
+// domain keeps the page.
+export function pageOn(p: Page, isApi: boolean): Page {
+  if (isApi && p === "humans") return "bots";
+  if (!isApi && p === "calls") return "health";
+  return p;
+}
 
 // A view as the URL says it: site and range null where it does not.
 export type View = {
   page: Page;
   site: string | null;
   range: Range | null;
-  aud: Audience;
   cmp: Compare;
   log: LogFilter;
   // The alerts of every site and the instance's, not the domain's alone.
@@ -44,7 +74,6 @@ export type View = {
 // A view of a listed domain, nothing left open.
 export type Shown = View & { site: string; range: Range };
 
-const AUD_KEY = "app.aud";
 const SITE_KEY = "app.site";
 // A key per domain, not one map: two tabs never overwrite each other's.
 const rangeKey = (site: string) => `app.range.${site}`;
@@ -72,15 +101,6 @@ function store(key: string, v: string) {
   }
 }
 
-export function storedAudience(): Audience {
-  const v = stored(AUD_KEY) as Audience;
-  return AUDIENCES.includes(v) ? v : "all";
-}
-
-export function storeAudience(a: Audience) {
-  store(AUD_KEY, a);
-}
-
 export function storedRange(site: string): Range {
   const v = stored(rangeKey(site)) as Range;
   return RANGES.includes(v) ? v : "7d";
@@ -92,8 +112,7 @@ export function storeShown(site: string, range: Range) {
   store(rangeKey(site), range);
 }
 
-// The pages beside the dashboard, by their path under the mount.
-const SUBPAGE = /\/(log|alerts|abusers)\/?$/;
+const SUBPAGE = new RegExp(`/(${SUBPAGES.join("|")})/?$`);
 
 // The app's mount: /dashboard/ in production, / under the dev server.
 export function basePath(pathname: string): string {
@@ -104,7 +123,6 @@ export function basePath(pathname: string): string {
 export function parseView(pathname: string, search: string): View {
   const q = new URLSearchParams(search);
   const range = q.get("range") as Range;
-  const aud = q.get("aud") as Audience;
   const cmp = q.get("cmp") as Compare;
   const log: LogFilter = {};
   for (const k of LOG_KEYS) {
@@ -116,7 +134,6 @@ export function parseView(pathname: string, search: string): View {
     page,
     site: q.get("site") || null,
     range: RANGES.includes(range) ? range : null,
-    aud: AUDIENCES.includes(aud) ? aud : storedAudience(),
     cmp: COMPARES.includes(cmp) ? cmp : "prev",
     log,
     all: page === "alerts" && q.get("all") === "1",
@@ -138,11 +155,11 @@ export function resolveView(v: View, sites: readonly string[]): Shown | null {
 
 export const PRODUCT = "Trakk";
 
-// The tab names the domain shown as it is called and, on the log, the address, network or
-// service it follows or the log itself, on the alerts page that (without the domain when
-// they are every site's): several tabs open side by side stay apart. Range,
-// audience and the other filters stay out, a tab has no room for them.
-export function tabTitle(site: string | null, v: View): string {
+// The tab names the domain shown as it is called and its page; on the log the address,
+// network or service it follows or the log itself, on the alerts page that (without the
+// domain when they are every site's): several tabs open side by side stay apart. Range
+// and the other filters stay out, a tab has no room for them.
+export function tabTitle(site: string | null, v: View, isApi = false): string {
   if (!site) return PRODUCT;
   // The abusers list is the instance's, no domain's.
   if (v.page === "abusers") return `${PRODUCT}${SEP}Abusers`;
@@ -154,18 +171,17 @@ export function tabTitle(site: string | null, v: View): string {
   if (v.page === "log") {
     const asn = v.log.asn && `AS${v.log.asn.replace(/^as/i, "")}`;
     parts.push(v.log.addr || asn || v.log.service || "Log");
-  }
+  } else if (v.page !== "dash") parts.push(pageName(v.page, isApi));
   return parts.join(SEP);
 }
 
 export function viewHref(base: string, v: View): string {
   const q = new URLSearchParams();
-  // Site, range and audience are always written, the defaults too: left out,
-  // a reload or a link would take the browser's last. On every page: the log
-  // and the alerts lead back to the dashboard as it was, after a reload too.
+  // Site and range are always written, the defaults too: left out, a reload
+  // or a link would take the browser's last. On every page: the log and the
+  // alerts lead back to the dashboard as it was, after a reload too.
   if (v.site) q.set("site", v.site);
   if (v.range) q.set("range", v.range);
-  q.set("aud", v.aud);
   if (v.cmp !== "prev") q.set("cmp", v.cmp);
   if (v.page === "log") {
     for (const k of LOG_KEYS) {

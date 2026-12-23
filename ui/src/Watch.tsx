@@ -1,6 +1,5 @@
-// The watch's card: the hosts the pages load scripts from (Content, an
-// API's section when its pages report them). The backend judges, the card
-// only shows.
+// The watch's card: the hosts the pages load scripts from (Health, an API's
+// when its pages report them). The backend judges, the card only shows.
 
 import { type ReactNode, useState } from "react";
 import type { Watch, WatchHost } from "./api";
@@ -129,8 +128,6 @@ export function ScriptHosts({ watch }: { watch: Loaded<Watch> }) {
     >
       <CardHead
         title="Script hosts"
-        // One answer whatever the audience (not in the query's key).
-        allTraffic
         right={<span>where the pages load scripts from</span>}
       />
       {watch.error ? (

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
-  type Audience,
   type Compare,
   type LogFilter,
   type Me,
@@ -16,33 +15,29 @@ import {
 } from "./api";
 import { AbusersPage } from "./AbusersPage";
 import { AlertsPage } from "./AlertsPage";
-import { ApiSection } from "./Calls";
-import { Content } from "./Content";
-import { DomainFooter } from "./DomainFooter";
 import { SEP, num } from "./format";
 import { useApi } from "./hooks";
 import { LogPage } from "./LogPage";
-import { Noteworthy } from "./Noteworthy";
-import { Origin } from "./Origin";
-import { OverviewSection } from "./Overview";
+import { countedFor, useOverview } from "./Overview";
+import { DashPage, pageAudience } from "./Pages";
 import {
   COMPARES,
   PRODUCT,
   RANGES,
   basePath,
+  pageName,
+  pageOn,
   parseView,
   resolveView,
-  storeAudience,
   storeShown,
   storedRange,
   tabTitle,
   viewHref,
+  type Page,
   type Shown,
   type View,
 } from "./state";
-import { ErrorsPanel, Traffic } from "./Traffic";
 import {
-  AudienceFrame,
   DashContext,
   ErrorBox,
   Seg,
@@ -51,7 +46,6 @@ import {
   useDash,
   type Dash,
 } from "./ui";
-import { Visitors } from "./Visitors";
 
 const CMP_LABEL: Record<Compare, string> = {
   prev: "vs previous period",
@@ -59,7 +53,7 @@ const CMP_LABEL: Record<Compare, string> = {
   off: "off",
 };
 
-// Panel ids a finding or a menu entry jumps to.
+// Panel ids a finding or an alert jumps to.
 const PANEL_ID: Record<Exclude<PanelKey, "log">, string> = {
   errors: "errors-panel",
   visitors: "visitors",
@@ -72,14 +66,73 @@ const PANEL_ID: Record<Exclude<PanelKey, "log">, string> = {
   scripts: "scripts-panel",
 };
 
+// The page a panel stands on. An address is on its class's page; one named
+// without a class is automation's (a block candidate), and visitors without
+// an address are people (their usual level left).
+function pageOf(
+  p: Exclude<PanelKey, "log">,
+  filter: Record<string, string>,
+  isApi: boolean,
+): Page {
+  switch (p) {
+    case "visitors":
+      if (isApi) return "bots";
+      return filter.key && filter.class !== "human" ? "bots" : "humans";
+    case "referrers":
+    case "events":
+      return pageOn("humans", isApi);
+    case "probed":
+      return "bots";
+    case "endpoints":
+    case "failures":
+      return pageOn("calls", isApi);
+    case "domain":
+      return "domain";
+    default:
+      return "health";
+  }
+}
+
+// Configured is enough: the backend answers for an API from then on.
+const apiSite = (s: SiteInfo | null | undefined) =>
+  s?.kind === "api" && !!s.feed;
+
 // The cards that mark the row a jump names.
 const FOCUSED: PanelKey[] = ["scripts"];
 
-// Scroll to an element, waiting a few frames for it after a page switch.
+// How long a jump holds its panel in place while the page fills in.
+const HOLD_MS = 3000;
+let endHold = () => {};
+
+// Scroll to an element, waiting a few frames for it after a page switch, and
+// again whenever the page's height changes: the panels above it fill in after
+// it is there. The reader's first own move ends that.
 function scrollWhenThere(id: string, tries = 20) {
-  const el = document.getElementById(id);
-  if (el) el.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  else if (tries > 0) setTimeout(() => scrollWhenThere(id, tries - 1), 50);
+  endHold();
+  if (!document.getElementById(id)) {
+    if (tries <= 0) return;
+    const t = setTimeout(() => scrollWhenThere(id, tries - 1), 50);
+    endHold = () => clearTimeout(t);
+    return;
+  }
+  // Looked up each time: the page being left can have the same panel.
+  const scroll = () =>
+    document
+      .getElementById(id)
+      ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  scroll();
+  if (typeof ResizeObserver === "undefined") return;
+  const ro = new ResizeObserver(scroll);
+  ro.observe(document.body);
+  const own = ["wheel", "touchstart", "pointerdown", "keydown"];
+  const end = () => {
+    ro.disconnect();
+    clearTimeout(t);
+    for (const e of own) window.removeEventListener(e, end);
+  };
+  const t = setTimeout(end, HOLD_MS);
+  for (const e of own) window.addEventListener(e, end, { passive: true });
+  endHold = end;
 }
 
 export default function Dashboard({ me }: { me: Me }) {
@@ -87,9 +140,13 @@ export default function Dashboard({ me }: { me: Me }) {
   const [asked, setView] = useState<View>(() =>
     parseView(window.location.pathname, window.location.search),
   );
-  const [picked, setPicked] = useState<{ site: string; key: string } | null>(
-    null,
-  );
+  // The address opened, on the page it was opened on: another page's table
+  // does not hold it.
+  const [picked, setPicked] = useState<{
+    site: string;
+    page: Page;
+    key: string;
+  } | null>(null);
   const [focus, setFocus] = useState<{
     site: string;
     panel: PanelKey;
@@ -97,14 +154,20 @@ export default function Dashboard({ me }: { me: Me }) {
   } | null>(null);
 
   useEffect(() => {
-    const f = () =>
+    const f = () => {
+      endHold();
       setView(parseView(window.location.pathname, window.location.search));
+    };
     window.addEventListener("popstate", f);
-    return () => window.removeEventListener("popstate", f);
+    return () => {
+      endHold();
+      window.removeEventListener("popstate", f);
+    };
   }, []);
 
   const go = useCallback(
     (v: View) => {
+      endHold();
       window.history.pushState(null, "", viewHref(base, v));
       setView(v);
     },
@@ -126,16 +189,22 @@ export default function Dashboard({ me }: { me: Me }) {
   // What the URL left open is filled in once the domains are known, after a
   // step back too: while rendering, an effect would load the wrong domain
   // first. Kept as the state, so another tab's choice never moves this one.
-  const shown = list
-    ? resolveView(
-        asked,
-        list.map((s) => s.site),
-      )
-    : null;
-  if (shown && shown !== asked) setView(shown);
-  const view: View = shown ?? asked;
+  // A page the domain's kind does not have becomes the nearest it has.
+  const shown = useMemo((): Shown | null => {
+    if (!list) return null;
+    const v = resolveView(
+      asked,
+      list.map((s) => s.site),
+    );
+    if (!v) return null;
+    const page = pageOn(v.page, apiSite(list.find((s) => s.site === v.site)));
+    return page === v.page ? v : { ...v, page };
+  }, [list, asked]);
   const site: SiteInfo | null =
     list?.find((s) => s.site === shown?.site) ?? null;
+  const isApi = apiSite(site);
+  if (shown && shown !== asked) setView(shown);
+  const view: View = shown ?? asked;
   // The URL follows the view. Replaced, not pushed: Back would land on the
   // URL with the gap and be sent forward again.
   useEffect(() => {
@@ -150,7 +219,7 @@ export default function Dashboard({ me }: { me: Me }) {
     if (shownSite && shownRange) storeShown(shownSite, shownRange);
   }, [shownSite, shownRange]);
 
-  const title = tabTitle(site?.name ?? null, view);
+  const title = tabTitle(site?.name ?? null, view, isApi);
   useEffect(() => {
     document.title = title;
   }, [title]);
@@ -163,103 +232,67 @@ export default function Dashboard({ me }: { me: Me }) {
   );
 
   const feed = site?.server != null;
-  // Configured is enough: the backend answers for an API from then on.
-  const isApi = site?.kind === "api" && site.feed;
-  // An API's callers are programs: no audience to pick there, and the one
-  // remembered from a website would empty it.
-  const aud: Audience = isApi ? "all" : view.aud;
+  const aud = pageAudience(view.page, isApi);
   const scope: Scope | null = shown
     ? { site: shown.site, range: shown.range, aud, cmp: shown.cmp }
     : null;
-  const ov = useApi<Overview>(
-    scope ? `overview|${JSON.stringify(scope)}` : null,
-    (s) => api.overview(scope!, s),
-    scope?.site,
-    true,
-  );
-  // Who is asking and Traffic share one answer; it ignores the audience.
+  // On every page: the head's live counts are its.
+  const ov = useOverview(scope);
+  const counted = countedFor(ov, aud);
+  // One answer for every page that shows classes; it ignores the audience.
   const classes = useApi<Classes>(
-    scope && site?.server && view.page === "dash"
+    scope && feed && ["dash", "bots"].includes(view.page)
       ? `classes|${scope.site}|${scope.range}|${scope.cmp}`
       : null,
     (s) => api.classes(scope!, s),
     scope?.site,
     true,
   );
-  // Script hosts (Content, an API's section when its pages report them):
-  // domain and range only.
+  // Script hosts: domain and range only.
   const watch = useApi<Watch>(
-    scope && view.page === "dash" ? `watch|${scope.site}|${scope.range}` : null,
+    scope && view.page === "health"
+      ? `watch|${scope.site}|${scope.range}`
+      : null,
     (s) => api.watch(scope!, s),
     scope?.site,
     true,
   );
 
-  const openLog = useCallback(
-    (f: LogFilter) => {
-      go({ ...view, page: "log", log: f });
-      window.scrollTo?.(0, 0);
-    },
-    [go, view],
-  );
-
-  const scrollToId = useCallback(
-    (id: string) => {
-      if (view.page !== "dash") go({ ...view, page: "dash" });
-      scrollWhenThere(id);
-    },
-    [go, view],
-  );
-
-  const goPanel = useCallback(
-    (
-      p: PanelKey,
-      filter: Record<string, string> = {},
-      at?: string,
-      range?: Range,
-    ) => {
-      if (!at || at === view.site) {
-        if (p === "log" && range) {
-          go({ ...view, page: "log", log: filter, range });
-          window.scrollTo?.(0, 0);
-          return;
-        }
-        if (p === "log") return openLog(filter);
-        if (p === "visitors" && filter.key && site)
-          setPicked({ site: site.site, key: filter.key });
-        if (FOCUSED.includes(p) && site)
-          setFocus(
-            filter.key ? { site: site.site, panel: p, key: filter.key } : null,
-          );
-        if (range && range !== view.range) {
-          go({ ...view, page: "dash", range });
-          return scrollWhenThere(PANEL_ID[p]);
-        }
-        return scrollToId(PANEL_ID[p]);
-      }
-      // Another domain's: one step there, with its own range (or the one
-      // asked), or the switch and the jump would each start from this view.
-      const there = { ...view, site: at, range: range ?? storedRange(at) };
-      if (p === "log") {
-        go({ ...there, page: "log", log: filter });
-        window.scrollTo?.(0, 0);
-        return;
-      }
-      if (p === "visitors" && filter.key)
-        setPicked({ site: at, key: filter.key });
-      if (FOCUSED.includes(p))
-        setFocus(filter.key ? { site: at, panel: p, key: filter.key } : null);
-      go({ ...there, page: "dash" });
-      scrollWhenThere(PANEL_ID[p]);
-    },
-    [go, openLog, scrollToId, site, view],
-  );
-
-  const set = (patch: Partial<View>) => go({ ...view, ...patch });
-  const onAud = (a: Audience) => {
-    storeAudience(a);
-    set({ aud: a });
+  const goTop = (v: View) => {
+    go(v);
+    window.scrollTo?.(0, 0);
   };
+  const openLog = (f: LogFilter) => goTop({ ...view, page: "log", log: f });
+
+  const goPanel = (
+    p: PanelKey,
+    filter: Record<string, string> = {},
+    at?: string,
+    range?: Range,
+  ) => {
+    // Another domain's: one step there, with its own range (or the one
+    // asked), or the switch and the jump would each start from this view.
+    const away = at != null && at !== "" && at !== view.site;
+    const to = away ? at : view.site;
+    const there: View = {
+      ...view,
+      site: to,
+      range: range ?? (away ? storedRange(at) : view.range),
+    };
+    if (p === "log") return goTop({ ...there, page: "log", log: filter });
+    const toPage = pageOf(p, filter, apiSite(list?.find((s) => s.site === to)));
+    if (to && p === "visitors" && filter.key)
+      setPicked({ site: to, page: toPage, key: filter.key });
+    if (to && FOCUSED.includes(p))
+      setFocus(filter.key ? { site: to, panel: p, key: filter.key } : null);
+    if (away || toPage !== view.page || there.range !== view.range)
+      go({ ...there, page: toPage, log: {} });
+    scrollWhenThere(PANEL_ID[p]);
+  };
+
+  const goPage = (p: Page) => goTop({ ...view, page: p, log: {} });
+  const hrefOf = (p: Page) => viewHref(base, { ...view, page: p, log: {} });
+  const set = (patch: Partial<View>) => go({ ...view, ...patch });
 
   const dash: Dash | null =
     site && scope
@@ -271,85 +304,49 @@ export default function Dashboard({ me }: { me: Me }) {
           apiClients: showsApiClients(site, classes),
           openLog,
           goPanel,
-          visitor: picked?.site === site.site ? picked.key : null,
+          visitor:
+            picked?.site === site.site && picked.page === view.page
+              ? picked.key
+              : null,
           selectVisitor: (key) =>
-            setPicked(key ? { site: site.site, key } : null),
+            setPicked(key ? { site: site.site, page: view.page, key } : null),
           focus: focus?.site === site.site ? focus : null,
         }
       : null;
 
-  const nav: [string, string][] = [
-    ["Overview", "overview"],
-    ...(feed ? [["Traffic", "traffic"] as [string, string]] : []),
-    ["Visitors", "visitors"],
-    [isApi ? "API" : "Content", "content"],
-    ["Origin", "origin"],
-  ];
+  const pageLink = (p: Page) => (
+    <a
+      key={p}
+      href={hrefOf(p)}
+      aria-current={view.page === p ? "page" : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        goPage(p);
+      }}
+    >
+      {pageName(p, isApi)}
+    </a>
+  );
 
   return (
     <>
       <header className="topbar">
         <span className="wordmark">Trakk</span>
-        <nav aria-label="Sections">
-          {nav.map(([label, id]) => (
-            <a
-              key={id}
-              href={`${viewHref(base, { ...view, page: "dash" })}#${id}`}
-              onClick={(e) => {
-                e.preventDefault();
-                scrollToId(id);
-              }}
-            >
-              {label}
-            </a>
-          ))}
-          <a
-            href={viewHref(base, { ...view, page: "log", log: {} })}
-            aria-current={view.page === "log" ? "page" : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              openLog({});
-            }}
-          >
-            Log
-          </a>
-          <a
-            href={viewHref(base, { ...view, page: "alerts" })}
-            aria-current={view.page === "alerts" ? "page" : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              go({ ...view, page: "alerts" });
-              window.scrollTo?.(0, 0);
-            }}
-          >
-            Alerts
-          </a>
-          <a
-            href={viewHref(base, { ...view, page: "abusers" })}
-            aria-current={view.page === "abusers" ? "page" : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              go({ ...view, page: "abusers" });
-              window.scrollTo?.(0, 0);
-            }}
-          >
-            Abusers
-          </a>
-          <a
-            href={`${viewHref(base, { ...view, page: "dash" })}#domain`}
-            onClick={(e) => {
-              e.preventDefault();
-              scrollToId("domain");
-            }}
-          >
-            Domain
-          </a>
+        <nav aria-label="This domain">
+          {(isApi
+            ? (["dash", "calls", "bots", "health", "log", "domain"] as const)
+            : (["dash", "humans", "bots", "health", "log", "domain"] as const)
+          ).map(pageLink)}
+        </nav>
+        <span className="h-5 w-px flex-none bg-border" />
+        <nav aria-label="Every domain">
+          {(["alerts", "abusers"] as const).map(pageLink)}
         </nav>
         <span className="flex-1" />
         {ov.data && (
-          // Below 900 px "automated" says "bots", the audience switch's word
-          // for the same classes: with it the bar needed 790 px and pushed
-          // Sign out past a 768 px window (three-digit counts: up to 900 px).
+          // Below 900 px "automated" says "bots", the menu's word for the
+          // same classes: with it the bar needed 790 px and pushed Sign out
+          // past a 768 px window (three-digit counts: up to 900 px).
           // Words, not a tooltip: an iPad has no hover.
           <span className="flex items-center text-[13px] whitespace-nowrap text-muted">
             <i className="live-dot mr-[7px]" />
@@ -402,7 +399,7 @@ export default function Dashboard({ me }: { me: Me }) {
               <FilterBar
                 sites={list ?? []}
                 view={shown}
-                overview={ov.data}
+                overview={counted.data}
                 busy={ov.loading}
                 onSite={(s) => set({ site: s, range: storedRange(s) })}
                 onRange={(r) => set({ range: r })}
@@ -420,50 +417,15 @@ export default function Dashboard({ me }: { me: Me }) {
             ) : view.page === "abusers" ? (
               <AbusersPage />
             ) : (
-              <>
-                <AudienceFrame
-                  aud={aud}
-                  onAud={onAud}
-                  label="Audience"
-                  plain={isApi}
-                >
-                  <OverviewSection
-                    data={ov.data}
-                    error={ov.error}
-                    busy={ov.loading}
-                    aud={aud}
-                    api={isApi}
-                  />
-                </AudienceFrame>
-                {/* Between the frames: what the switch does not apply to.
-                    After a frame, the frames' own gap. */}
-                <div className={isApi ? "mt-3" : "mt-[22px]"}>
-                  <Noteworthy />
-                </div>
-                {feed ? (
-                  <Traffic classes={classes} />
-                ) : (
-                  // A grid: an opened error's detail is a cell of its own.
-                  <div className="mt-3 grid grid-cols-1 gap-3">
-                    <ErrorsPanel />
-                  </div>
-                )}
-                <AudienceFrame
-                  aud={aud}
-                  onAud={onAud}
-                  label="Audience for Visitors to Origin"
-                  plain={isApi}
-                >
-                  <Visitors aud={aud} />
-                  {isApi ? (
-                    <ApiSection watch={watch} />
-                  ) : (
-                    <Content watch={watch} />
-                  )}
-                  <Origin aud={aud} api={isApi} />
-                </AudienceFrame>
-                <DomainFooter />
-              </>
+              <DashPage
+                page={view.page}
+                overview={counted}
+                classes={classes}
+                watch={watch}
+                isApi={isApi}
+                onPage={goPage}
+                hrefOf={hrefOf}
+              />
             )}
           </DashContext.Provider>
         )}
@@ -471,6 +433,9 @@ export default function Dashboard({ me }: { me: Me }) {
     </>
   );
 }
+
+// The pages whose figures are compared.
+const COMPARED: Page[] = ["dash", "humans", "bots", "calls", "health"];
 
 function FilterBar({
   sites,
@@ -502,7 +467,7 @@ function FilterBar({
   // heading says its own (and the bar wrapped with both).
   const slots = p ? overview.tiles.map((t) => frameOf(p, t).slot) : [];
   const slot = slots.every((s) => s === slots[0]) ? slots[0] : undefined;
-  const dash = view.page === "dash";
+  const compared = COMPARED.includes(view.page);
   return (
     <div className="panel mb-4 flex flex-wrap items-center gap-3.5 px-4 py-3">
       <select
@@ -531,7 +496,7 @@ function FilterBar({
           onChange={onRange}
         />
       )}
-      {p && dash && (
+      {p && compared && (
         <span
           className={`text-[12.5px] text-muted ${busy ? "busy" : ""}`}
           aria-busy={busy || undefined}
@@ -553,7 +518,7 @@ function FilterBar({
         </span>
       )}
       <span className="flex-1" />
-      {dash && (
+      {compared && (
         <Seg
           label="Compare"
           options={COMPARES.map((c) => ({

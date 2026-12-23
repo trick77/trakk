@@ -1,14 +1,11 @@
-import type { ReactNode } from "react";
-import type { ListRow, Watch } from "./api";
+import type { ListRow } from "./api";
 import { ms, num, pct } from "./format";
-import type { Loaded } from "./hooks";
 import { type Col, TopList, changeCol } from "./lists";
-import { AllClasses, AllTrafficCards, mono, SectionHead, useDash } from "./ui";
-import { ScriptHosts } from "./Watch";
+import { mono, SectionHead, useDash } from "./ui";
 
 // A site's calls: server requests but 404s and refusals without a route, per endpoint (route and
-// operation), account and reason to fail. Always over every class: an API's
-// callers are programs, and a website's failure is one whoever called.
+// operation), account and reason to fail. On pages that count every class: an
+// API's callers are programs, and a website's failure is one whoever called.
 
 const failed: Col = {
   head: "Failed",
@@ -28,13 +25,12 @@ const addresses: Col = {
   cell: (r) => num(r.second),
 };
 
-function EndpointsPanel({ head }: { head?: ReactNode }) {
+function EndpointsPanel() {
   const { openLog } = useDash();
   return (
     <TopList
       id="endpoints-panel"
       title="Endpoints"
-      head={head}
       sources={["server"]}
       tabs={[{ key: "endpoints", label: "Endpoints", dim: "endpoints" }]}
       cols={[
@@ -52,13 +48,12 @@ function EndpointsPanel({ head }: { head?: ReactNode }) {
   );
 }
 
-function FailuresPanel({ head }: { head?: ReactNode }) {
+function FailuresPanel() {
   const { openLog } = useDash();
   return (
     <TopList
       id="failures-panel"
       title="Failures"
-      head={head}
       sources={["server"]}
       tabs={[{ key: "failures", label: "Failures", dim: "failures" }]}
       cols={[
@@ -74,26 +69,29 @@ function FailuresPanel({ head }: { head?: ReactNode }) {
 }
 
 // A website's server, beside its pages: its endpoints and why their calls
-// fail (a sign-in answered 200 is told by its reason alone). They stand under
-// an audience switch they do not follow, and say so.
+// fail (a sign-in answered 200 is told by its reason alone).
 export function Endpoints() {
-  const head = <span>every class of client</span>;
   return (
-    <AllClasses>
-      <AllTrafficCards>
-        <EndpointsPanel head={head} />
-        <div className="mt-3">
-          <FailuresPanel head={head} />
-        </div>
-      </AllTrafficCards>
-    </AllClasses>
+    <>
+      <EndpointsPanel />
+      <div className="mt-3">
+        <FailuresPanel />
+      </div>
+    </>
   );
 }
 
-function ApiPanels() {
+// An API's own page.
+export function ApiSection() {
   const { openLog } = useDash();
   return (
     <>
+      <SectionHead
+        id="content"
+        title="API"
+        lead="What is called, by which accounts, how long it takes and why it fails. Every class of client; 404s and refusals without a route are no calls."
+        sources={["server"]}
+      />
       <EndpointsPanel />
       <div className="mt-3 grid grid-cols-1 gap-3 min-[1000px]:grid-cols-2">
         <TopList
@@ -118,27 +116,5 @@ function ApiPanels() {
         />
       </div>
     </>
-  );
-}
-
-// What an API has instead of Content. Its pages that run the script report
-// their script hosts too: then the card is there, where a new host's
-// finding jumps.
-export function ApiSection({ watch }: { watch: Loaded<Watch> }) {
-  return (
-    <AllClasses>
-      <SectionHead
-        id="content"
-        title="API"
-        lead="What is called, by which accounts, how long it takes and why it fails. Every class of client; 404s and refusals without a route are no calls."
-        sources={["server"]}
-      />
-      <ApiPanels />
-      {!!watch.data?.hosts.length && (
-        <div className="mt-3">
-          <ScriptHosts watch={watch} />
-        </div>
-      )}
-    </AllClasses>
   );
 }
