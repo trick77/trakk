@@ -303,9 +303,11 @@ function overview(
       ? round1(value - prev)
       : round1(((value - prev) / prev) * 100);
     const up = diff > 0;
-    // Flat below 2 % or half a point, as the backend judges.
+    // Flat below 2 % or half a point, and what is more of the bots', as the
+    // backend judges.
     const verdict =
-      Math.abs(diff) < (opt.rate ? 0.5 : 2)
+      Math.abs(diff) < (opt.rate ? 0.5 : 2) ||
+      (aud === "bots" && !opt.lowerBetter)
         ? "flat"
         : up !== Boolean(opt.lowerBetter)
           ? "good"
@@ -358,7 +360,14 @@ function overview(
       mk("visits", "Visits", base * 1.31, 7),
       mk("views", "Page views", base * 2.34, 2),
       mk("events", "Events", base * 0.43, 3),
-      mk("requests", "Requests", base * 9.2, 4, { server: true }),
+      // Near the classes' sums (CLASS_ROWS): both show on one page.
+      mk(
+        "requests",
+        "Requests",
+        base * 9.2 * (aud === "bots" ? 3.155 : aud === "humans" ? 0.778 : 1.41),
+        4,
+        { server: true },
+      ),
       mk("auto_share", "Unknown automated", base, 5, {
         rate: true,
         lowerBetter: true,
@@ -680,6 +689,13 @@ const row = (
   expandable: false,
   ...more,
 });
+
+// The probed list for people: links that lead nowhere.
+const PEOPLE_REFUSED: ListRow[] = [
+  row("GET /docs/api-v1", 38, 24, { new: true }, "bad", { sub: "404" }),
+  row("GET /blog/:text", 17, 12, { pct: 21 }, "bad", { sub: "404" }),
+  row("GET /api/v1/export", 6, 3, { pct: -25 }, "good", { sub: "403" }),
+];
 
 const LISTS: Record<string, ListRow[]> = {
   pages: [
@@ -1203,7 +1219,9 @@ function list(q: URLSearchParams, feed: boolean): List | null {
           : {},
       ),
     );
-  } else rows = [...(LISTS[dim] ?? [])];
+  } else if (dim === "probed" && q.get("aud") === "humans")
+    rows = [...PEOPLE_REFUSED];
+  else rows = [...(LISTS[dim] ?? [])];
   // 12 mo of endpoints: the comparison reaches back past their figures, so
   // no row has a change.
   const prevSince =
@@ -1213,6 +1231,12 @@ function list(q: URLSearchParams, feed: boolean): List | null {
   // No comparison, no change, as the backend answers.
   if (prevSince || q.get("cmp") === "off")
     rows = rows.map((r) => ({ ...r, change: null, verdict: "flat" as const }));
+  // Only what is bad when it grows is judged for bots.
+  else if (
+    q.get("aud") === "bots" &&
+    !["probed", "refused", "errors", "failures"].includes(dim)
+  )
+    rows = rows.map((r) => ({ ...r, verdict: "flat" as const }));
   if (dim === "errors" && !feed) rows = rows.filter((r) => r.sub === "js");
   if (q.get("sub")) rows = rows.filter((r) => r.sub === q.get("sub"));
   // Shares are of every row the query matched, before the search narrows

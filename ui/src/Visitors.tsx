@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   ApiError,
   api,
-  type Audience,
   type TrailItem,
   type Visitor,
   type VisitorRow,
@@ -58,9 +57,10 @@ const CLASS_FILTER: { key: string; label: string }[] = [
 const TOP = 7;
 const PAGE = 50;
 
-export function Visitors({ aud }: { aud: Audience }) {
+export function Visitors() {
   const { scope, feed, visitor, selectVisitor, openLog, apiClients } =
     useDash();
+  const { aud } = scope;
   const sorts: { key: Sort; label: string }[] = feed
     ? [
         { key: "requests", label: "Most requests" },
@@ -74,8 +74,8 @@ export function Visitors({ aud }: { aud: Audience }) {
   const [sortPick, setSort] = useState<Sort>("requests");
   const sort = sorts.some((s) => s.key === sortPick) ? sortPick : sorts[0].key;
   const [clsPick, setCls] = useState("");
-  // The class filter narrows within the switch, and only under All.
-  const cls = aud === "all" ? clsPick : "";
+  // People are one class: nothing to narrow.
+  const cls = aud === "humans" ? "" : clsPick;
   const [q, setQ] = useState("");
   const dq = useDebounced(q.trim(), 300);
   const [all, setAll] = useState(false);
@@ -109,7 +109,7 @@ export function Visitors({ aud }: { aud: Audience }) {
     <>
       <SectionHead
         id="visitors"
-        title="Visitors"
+        title={aud === "humans" ? "Visitors" : "Addresses"}
         lead="Who is doing what. Click a row for the full trail."
         sources={["browser", "server"]}
       />
@@ -117,10 +117,14 @@ export function Visitors({ aud }: { aud: Audience }) {
         <CardHead
           title="By address"
           right={
-            aud === "all" ? (
+            aud !== "humans" ? (
               <Seg
                 label="Class"
-                options={CLASS_FILTER.filter((c) => c.key !== "api" || hasApi)}
+                options={CLASS_FILTER.filter(
+                  (c) =>
+                    (c.key !== "api" || hasApi) &&
+                    (c.key !== "human" || aud === "all"),
+                )}
                 value={clsPick}
                 onChange={setCls}
               />

@@ -24,8 +24,8 @@ import {
 } from "./ui";
 
 // What people experienced on a website's pages: their engaged time and the
-// web vitals, always people's figures whatever the audience (none under
-// Bots, where Content hides it). The ratings are Google's thresholds (ui.tsx).
+// web vitals, people's figures only (the bots' page has none). The ratings
+// are Google's thresholds (ui.tsx).
 
 const missing = <span className="text-muted">–</span>;
 
@@ -118,10 +118,7 @@ export function ExperiencePanel() {
       className="card"
       busy={e.loading}
     >
-      <CardHead
-        title="Page experience"
-        right={scope.aud === "all" && <span>people only</span>}
-      />
+      <CardHead title="Page experience" />
       {e.error ? (
         <ErrorBox error={e.error} />
       ) : !d ? (

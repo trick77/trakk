@@ -256,12 +256,13 @@ describe("the last domain and each domain's range", () => {
 
   it("follow a switch in the menu, each domain with its own", async () => {
     remember("lens.example.com", "30d");
-    start("/dashboard/?aud=bots&cmp=off");
+    start("/dashboard/bots?cmp=off");
     await ready();
     pick("console.example.com");
     await waitFor(() => expect(at()).toEqual(["console.example.com", "7d"]));
-    // Audience and comparison stay as they were.
-    expect([query().get("aud"), query().get("cmp")]).toEqual(["bots", "off"]);
+    // Page and comparison stay as they were.
+    expect(window.location.pathname).toBe("/dashboard/bots");
+    expect(query().get("cmp")).toBe("off");
     fireEvent.click(screen.getByRole("button", { name: "24h" }));
     await waitFor(() => expect(at()).toEqual(["console.example.com", "24h"]));
     pick("lens.example.com");
@@ -280,36 +281,36 @@ describe("the last domain and each domain's range", () => {
     remember("gone.example.com", "30d");
     start();
     expect(await ready()).toHaveValue("lens.example.com");
-    await waitFor(() => expect(asked()).toEqual([["lens.example.com", "7d"]]));
+    // One for the people, one for the bots.
+    await waitFor(() =>
+      expect(asked()).toEqual([
+        ["lens.example.com", "7d"],
+        ["lens.example.com", "7d"],
+      ]),
+    );
     expect(localStorage.getItem("app.site")).toBe("lens.example.com");
   });
 });
 
 describe("dashboard on a domain with a server feed", () => {
-  it("shows every section in order with the sources labelled", async () => {
+  it("shows people beside bots, each with its share of the requests", async () => {
     start();
     expect(
       await screen.findByText("Good week for people, busy one for scripts."),
     ).toHaveClass("gen");
-    const heads = screen
-      .getAllByRole("heading", { level: 2 })
-      .map((h) => h.textContent);
-    expect(heads).toEqual([
-      "Overview",
-      "Traffic",
-      "Visitors",
-      "Content",
-      "Origin and clients",
-      "This domain",
-    ]);
-    expect(screen.getAllByText("server log").length).toBeGreaterThan(2);
-    // Tiles in the contract's order, the server ones included.
-    const tiles = within(panel("Overview"))
-      .getAllByRole("button", { pressed: false })
-      .concat(
-        within(panel("Overview")).getAllByRole("button", { pressed: true }),
-      );
-    expect(tiles).toHaveLength(7);
+    await waitFor(() =>
+      expect(panel("Humans")).toHaveTextContent("44 % of all requests"),
+    );
+    expect(panel("Humans")).toHaveTextContent("Unique visitors");
+    expect(panel("Bots")).toHaveTextContent("56 % of all requests");
+    // Every class but the people's: they add up to the share.
+    for (const c of [
+      "Known bots",
+      "Uptime probes",
+      "Unknown automated",
+      "API clients",
+    ])
+      expect(within(panel("Bots")).getByText(c)).toBeInTheDocument();
     expect(document.querySelector(".topbar")?.textContent).toContain(
       `7 humans online${SEP}3 automated`,
     );
@@ -319,17 +320,44 @@ describe("dashboard on a domain with a server feed", () => {
       "max-[900px]:hidden",
     );
     expect(within(bar).getByText("bots")).toHaveClass("min-[900px]:hidden");
-    expect(await screen.findByText("Who is asking")).toBeInTheDocument();
     await screen.findByText("Requests by class");
     // Every query carries the scope.
     const q = lastCall("/api/dash/overview");
     expect(q.get("site")).toBe("lens.example.com");
     expect(q.get("range")).toBe("7d");
+    // A half leads to its page.
+    fireEvent.click(within(panel("Bots")).getByRole("link", { name: "Bots" }));
+    expect(window.location.pathname).toBe("/dashboard/bots");
+  });
+
+  it.each([
+    ["humans", ["Humans", "Content", "Origin and clients", "Visitors"]],
+    [
+      "bots",
+      [
+        "Bots",
+        "Who they are",
+        "What they try",
+        "Addresses",
+        "Content",
+        "Origin and clients",
+      ],
+    ],
+    ["health", ["Health"]],
+    ["domain", ["This domain"]],
+  ])("shows the %s page's sections in order", async (page, heads) => {
+    start(`/dashboard/${page}`);
+    await screen.findByRole("heading", { level: 2, name: heads[0] });
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((h) => h.firstChild!.textContent),
+    ).toEqual(heads);
   });
 
   it("switches the main chart with a tile", async () => {
-    start();
-    const ov = await screen.findByRole("region", { name: "Overview" });
+    start("/dashboard/humans");
+    const ov = await screen.findByRole("region", { name: "Humans" });
     await within(ov).findByText(`Unique visitors per hour`, asIs);
     fireEvent.click(within(ov).getByRole("button", { name: /Page views/ }));
     expect(
@@ -357,7 +385,7 @@ describe("dashboard on a domain with a server feed", () => {
       waitFor(() =>
         expect(document.querySelector('[aria-busy="true"]')).toBeNull(),
       );
-    start();
+    start("/dashboard/humans");
     await screen.findByText(`Unique visitors per hour`, asIs);
     await settled();
     fireEvent.click(screen.getByRole("button", { name: "30d" }));
@@ -385,38 +413,47 @@ describe("dashboard on a domain with a server feed", () => {
     ).toEqual([]);
   });
 
-  it("keeps range, audience and comparison in the URL", async () => {
-    start();
+  it("counts one audience on a page, and keeps range and comparison in the URL", async () => {
+    start("/dashboard/humans");
     await screen.findByText(`Unique visitors per hour`, asIs);
+    // What a page asked for, but the answers that know no audience.
+    const auds = (from: number) => [
+      ...new Set(
+        calls
+          .slice(from)
+          .filter((c) =>
+            /^\/api\/dash\/(overview|list|visitors|clients|status)\?/.test(c),
+          )
+          .map((c) => new URL(c, "http://x").searchParams.get("aud")),
+      ),
+    ];
+    await screen.findByText("203.0.113.9");
+    expect(auds(0)).toEqual(["humans"]);
+    // People are one class: no filter.
+    expect(screen.queryByRole("group", { name: "Class" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "30d" }));
     expect(window.location.search).toContain("range=30d");
     await waitFor(() =>
       expect(lastCall("/api/dash/overview").get("range")).toBe("30d"),
     );
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Audience" })).getByRole(
-        "button",
-        { name: "Bots" },
-      ),
-    );
-    expect(window.location.search).toContain("aud=bots");
-    expect(localStorage.getItem("app.aud")).toBe("bots");
+    const before = calls.length;
+    fireEvent.click(screen.getByRole("link", { name: "Bots" }));
+    expect(window.location.pathname).toBe("/dashboard/bots");
+    expect(window.location.search).toContain("range=30d");
     expect(
-      await screen.findByText(`Addresses per 3 hours`, asIs),
+      await screen.findByText(`Requests per 3 hours`, asIs),
     ).toBeInTheDocument();
-    // Traffic and the errors show every class whatever the switch says.
     await waitFor(() =>
       expect(lastCall("/api/dash/visitors").get("aud")).toBe("bots"),
     );
-    const traffic = calls.filter(
-      (c) =>
-        c.startsWith("/api/dash/status") ||
-        /dim=(probed|refused|errors|services)/.test(c),
-    );
-    expect(traffic.length).toBeGreaterThan(0);
-    expect(traffic.every((c) => c.includes("aud=all"))).toBe(true);
-    // The class filter of the visitor table is only there under All.
-    expect(screen.queryByRole("group", { name: "Class" })).toBeNull();
+    expect(calls.some((c) => c.includes("dim=probed"))).toBe(true);
+    expect(auds(before)).toEqual(["bots"]);
+    expect(
+      within(screen.getByRole("group", { name: "Class" })).queryByRole(
+        "button",
+        { name: "Humans" },
+      ),
+    ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "off" }));
     expect(window.location.search).toContain("cmp=off");
     await waitFor(() =>
@@ -424,7 +461,9 @@ describe("dashboard on a domain with a server feed", () => {
     );
     // No legend entry for a comparison that is off.
     await waitFor(() =>
-      expect(within(panel("Overview")).queryByText(/^prior 7 d$/)).toBeNull(),
+      expect(
+        within(panel("Bots")).queryByText(/^prior .* average$/),
+      ).toBeNull(),
     );
     await waitFor(() =>
       expect(
@@ -433,7 +472,7 @@ describe("dashboard on a domain with a server feed", () => {
     );
     expect(screen.getByText(/no comparison/)).toBeInTheDocument();
     // Back restores the previous view: the comparison on again, range and
-    // audience as they were.
+    // page as they were.
     act(() => {
       window.history.back();
     });
@@ -448,7 +487,7 @@ describe("dashboard on a domain with a server feed", () => {
       expect(pressed("Compare")).toEqual(["vs previous period"]),
     );
     expect(pressed("Range")).toEqual(["30d"]);
-    expect(pressed("Audience")).toEqual(["Bots"]);
+    expect(window.location.pathname).toBe("/dashboard/bots");
     expect(screen.queryByText(/no comparison/)).toBeNull();
     expect(
       await screen.findAllByRole("button", { name: "By change" }),
@@ -537,8 +576,11 @@ describe("dashboard on a domain with a server feed", () => {
     expect(
       await within(detail).findByText("Scraping attempt"),
     ).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/dashboard/bots");
     // A network spike opens the log on that network's requests.
-    fireEvent.click(rows[1]);
+    fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+    const again = await screen.findByRole("region", { name: "Noteworthy" });
+    fireEvent.click((await within(again).findAllByRole("button"))[1]);
     await waitFor(() =>
       expect(window.location.pathname).toBe("/dashboard/log"),
     );
@@ -578,8 +620,9 @@ describe("dashboard on a domain with a server feed", () => {
     expect(window.location.href).toBe(at);
   });
 
+  // An API's callers: every class in one table.
   it("lists visitors with sorts, filter, search, show all and the detail", async () => {
-    start();
+    start("/dashboard/bots?site=api.example.com");
     const v = await screen.findByRole("region", {
       name: "Visitors by address",
     });
@@ -691,7 +734,7 @@ describe("dashboard on a domain with a server feed", () => {
   });
 
   it("runs the top-N lists: order, show all, search, expand, log", async () => {
-    start();
+    start("/dashboard/humans");
     const pages = await screen.findByRole("region", { name: "Pages" });
     await within(pages).findByText("/AS:n");
     expect(within(pages).getByText("2 others")).toBeInTheDocument();
@@ -760,7 +803,8 @@ describe("dashboard on a domain with a server feed", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // A probed path opens the log filtered to it, by keyboard too.
-    const probed = screen.getByRole("region", { name: "Probed paths" });
+    fireEvent.click(screen.getByRole("link", { name: "Bots" }));
+    const probed = await screen.findByRole("region", { name: "Probed paths" });
     const row = (await within(probed).findAllByRole("button")).find((b) =>
       b.textContent?.includes("/.env"),
     )!;
@@ -775,7 +819,7 @@ describe("dashboard on a domain with a server feed", () => {
   });
 
   it("lets the keyboard reach every clickable row", async () => {
-    start();
+    start("/dashboard/humans");
     const v = await screen.findByRole("region", {
       name: "Visitors by address",
     });
@@ -789,7 +833,7 @@ describe("dashboard on a domain with a server feed", () => {
     expect(await within(d).findByText("Person")).toBeInTheDocument();
     expect(vrow).toHaveAttribute("aria-pressed", "true");
     // Space opens once, at its release, never on repeats.
-    const second = within(v).getByRole("button", { name: /^198\.51\.100\.7/ });
+    const second = within(v).getByRole("button", { name: /^203\.0\.113\.9/ });
     second.focus();
     fireEvent.keyDown(second, { key: " " });
     fireEvent.keyDown(second, { key: " ", repeat: true });
@@ -805,7 +849,7 @@ describe("dashboard on a domain with a server feed", () => {
     expect(within(row).getByRole("button", { name: "/AS:n" })).toBeTruthy();
     fireEvent.click(within(pages).getByRole("button", { name: "Open /AS:n" }));
     // The caret opens the row, it does not follow it.
-    expect(window.location.pathname).toBe("/dashboard/");
+    expect(window.location.pathname).toBe("/dashboard/humans");
     fireEvent.click(
       await within(pages).findByRole("button", { name: "/AS15169" }),
     );
@@ -818,13 +862,13 @@ describe("dashboard on a domain with a server feed", () => {
   });
 
   it("opens the log from a page and from an event", async () => {
-    start();
+    start("/dashboard/humans");
     const ev = await screen.findByRole("region", { name: "Events" });
     fireEvent.click(await within(ev).findByRole("button", { name: "Custom" }));
     await waitFor(() =>
       expect(lastCall("/api/dash/list").get("sub")).toBe("custom"),
     );
-    expect(document.title).toBe(`Trakk${SEP}lens.example.com`);
+    expect(document.title).toBe(`Trakk${SEP}lens.example.com${SEP}Humans`);
     fireEvent.click(await within(ev).findByText("share_link"));
     await waitFor(() =>
       expect(window.location.pathname).toBe("/dashboard/log"),
@@ -836,7 +880,7 @@ describe("dashboard on a domain with a server feed", () => {
   });
 
   it("draws the traffic charts with tooltips", async () => {
-    start();
+    start("/dashboard/bots");
     const t = await screen.findByRole("region", { name: "Requests by class" });
     const bars = await within(t).findAllByTestId("stack-hit");
     // Six hours each, up to the one now is in.
@@ -849,7 +893,9 @@ describe("dashboard on a domain with a server feed", () => {
     const who = screen.getByRole("region", { name: "Who is asking" });
     const parts = within(who).getAllByTestId("strip-part");
     fireEvent.mouseMove(parts[0], { clientX: 10, clientY: 10 });
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Humans");
+    // The bots' page has no people's part.
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Known bots");
+    expect(within(who).queryByText("Humans")).toBeNull();
     // The strip's value names what it counts.
     expect(screen.getByRole("tooltip")).toHaveTextContent("Requests");
     expect(screen.getByRole("tooltip")).not.toHaveTextContent("Count");
@@ -869,9 +915,9 @@ describe("dashboard on a domain with a server feed", () => {
   });
 
   it("draws the map and the clients", async () => {
-    start();
+    start("/dashboard/humans");
     const map = await screen.findByRole("region", {
-      name: "Where visitors come from",
+      name: "Where people are",
     });
     const svg = await within(map).findByRole("img", {
       name: "Visitors by country",
@@ -896,7 +942,7 @@ describe("dashboard on a domain with a server feed", () => {
   });
 
   it("says from when older raw is deleted during the purge's grace", async () => {
-    window.history.replaceState(null, "", "/dashboard/");
+    window.history.replaceState(null, "", "/dashboard/domain");
     const fx = fixtureFetch();
     setFetcher(async (u, i) => {
       const res = await fx(u, i);
@@ -928,13 +974,13 @@ describe("dashboard on a domain with a server feed", () => {
   });
 
   it("shows a failing panel's error and keeps the rest", async () => {
-    start("/dashboard/", { fail: ["/api/dash/list", "/api/dash/domain"] });
+    start("/dashboard/humans", { fail: ["/api/dash/list"] });
     const pages = await screen.findByRole("region", { name: "Pages" });
     expect(await within(pages).findByRole("alert")).toHaveTextContent(
       "fixture failure",
     );
     expect(
-      await screen.findByText("Good week for people, busy one for scripts."),
+      await screen.findByText(`Unique visitors per hour`, asIs),
     ).toBeInTheDocument();
   });
 
@@ -954,23 +1000,27 @@ describe("dashboard on a domain with a server feed", () => {
   });
 });
 
-// index.css lays out five and seven tiles with every row filled; any other
-// count falls back to auto-fit and can leave a lone tile.
+// index.css lays out four and five tiles with every row filled; three fit one
+// row at any width; any other count can leave a lone tile.
 describe("the tile row", () => {
   const ROWS = [
-    ["a website with a feed", "lens.example.com", 7, "seven"],
+    ["Humans", "humans?site=lens.example.com", 4, "tiles four"],
+    ["Bots", "bots?site=lens.example.com", 3, "tiles"],
+    // Without a feed no requests are known.
+    ["Bots", "bots?site=console.example.com", 4, "tiles four"],
+    ["Overview", "?site=api.example.com", 5, "tiles five"],
   ] as const;
 
-  it.each(ROWS)("fills every row on %s", async (_, site, n, layout) => {
-    start(`/dashboard/?site=${site}`);
-    const ov = await screen.findByRole("region", { name: "Overview" });
+  it.each(ROWS)("fills every row of %s at %s", async (name, url, n, layout) => {
+    start(`/dashboard/${url}`);
+    const ov = await screen.findByRole("region", { name });
     const row = await waitFor(() => {
       const r = ov.querySelector(".tiles");
       expect(r).not.toBeNull();
       return r!;
     });
     expect(row.querySelectorAll(".tile")).toHaveLength(n);
-    expect(row.className).toBe(`tiles ${layout}`);
+    expect(row.className).toBe(layout);
   });
 });
 
@@ -978,7 +1028,7 @@ describe("the tile row", () => {
 // before, 7 d and 30 d after.
 describe("where raw events end", () => {
   it("says where the trail, the hours, the reading and the table's sentences begin", async () => {
-    start("/dashboard/?range=12mo");
+    start("/dashboard/bots?site=api.example.com&range=12mo");
     const d = await screen.findByRole("region", { name: "Visitor" });
     await within(d).findByText("Scraping attempt");
     // A trail without an earlier page ends with the note.
@@ -1029,7 +1079,7 @@ describe("where raw events end", () => {
   });
 
   it("says a visitor's raw events are gone, not that it has none", async () => {
-    window.history.replaceState(null, "", "/dashboard/?range=12mo");
+    window.history.replaceState(null, "", "/dashboard/bots?range=12mo");
     const fx = fixtureFetch();
     setFetcher(async (u, i) => {
       const res = await fx(u, i);
@@ -1052,31 +1102,68 @@ describe("where raw events end", () => {
 
 describe("while an answer is on its way", () => {
   it("never shows another domain's data under the new one's name", async () => {
-    startHeld("/dashboard/?site=console.example.com");
-    await screen.findByText("2 findings against the prior 7 d");
-    const v = panel("Visitors by address");
+    startHeld("/dashboard/humans?site=console.example.com");
+    const v = await screen.findByRole("region", {
+      name: "Visitors by address",
+    });
     await waitFor(() =>
       expect(within(v).queryAllByRole("row").length).toBeGreaterThan(1),
     );
-    expect(document.querySelector(".topbar")).toHaveTextContent("online");
+    await waitFor(() =>
+      expect(document.querySelector(".topbar")).toHaveTextContent("online"),
+    );
     hold.match = (u) => u.includes("site=lens.example.com");
     fireEvent.change(screen.getByRole("combobox", { name: "Domain" }), {
       target: { value: "lens.example.com" },
     });
-    expect(screen.queryByText("2 findings against the prior 7 d")).toBeNull();
     expect(document.querySelector(".topbar")).not.toHaveTextContent("online");
     expect(screen.queryByText(/one point per/)).toBeNull();
     expect(
       within(panel("Visitors by address")).queryAllByRole("row"),
     ).toHaveLength(0);
     expect(
-      within(panel("Overview")).getByLabelText("Loading the overview"),
+      within(panel("Humans")).getByLabelText("Loading the overview"),
     ).toHaveAttribute("aria-busy", "true");
-    for (const name of ["Pages", "Clients", "This domain"])
+    for (const name of ["Pages", "Clients"])
       expect(within(panel(name)).queryByRole("table")).toBeNull();
     await hold.release();
     expect(
+      await screen.findByText(`Unique visitors per hour`, asIs),
+    ).toBeInTheDocument();
+  });
+
+  it("never shows another domain's findings under the new one's name", async () => {
+    startHeld("/dashboard/?site=console.example.com");
+    await screen.findByText("2 findings against the prior 7 d");
+    await screen.findByRole("region", { name: "Humans" });
+    hold.match = (u) => u.includes("site=lens.example.com");
+    fireEvent.change(screen.getByRole("combobox", { name: "Domain" }), {
+      target: { value: "lens.example.com" },
+    });
+    expect(screen.queryByText("2 findings against the prior 7 d")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Humans" })).toBeNull();
+    await hold.release();
+    expect(
       await screen.findByText("Good week for people, busy one for scripts."),
+    ).toBeInTheDocument();
+  });
+
+  it("never shows the people's figures on the bots' page", async () => {
+    startHeld("/dashboard/humans?site=lens.example.com");
+    await screen.findByText(`Unique visitors per hour`, asIs);
+    hold.match = (u) => u.includes("aud=bots");
+    fireEvent.click(screen.getByRole("link", { name: "Bots" }));
+    expect(
+      within(panel("Bots")).getByLabelText("Loading the overview"),
+    ).toBeInTheDocument();
+    expect(
+      within(panel("Visitors by address")).queryAllByRole("row"),
+    ).toHaveLength(0);
+    // Who is online is the same on every page.
+    expect(document.querySelector(".topbar")).toHaveTextContent("online");
+    await hold.release();
+    expect(
+      await screen.findByText(`Requests per hour`, asIs),
     ).toBeInTheDocument();
   });
 
@@ -1104,12 +1191,45 @@ describe("while an answer is on its way", () => {
   });
 });
 
+describe("what people could not open", () => {
+  it("counts people alone and opens their requests in the log", async () => {
+    start("/dashboard/health?site=lens.example.com");
+    const p = await screen.findByRole("region", {
+      name: "What people could not open",
+    });
+    const row = (await within(p).findByText("GET /docs/api-v1")).closest("tr")!;
+    expect(row).toHaveTextContent("404");
+    const asked = calls.filter((c) => c.includes("dim=probed"));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain("aud=humans");
+    fireEvent.click(row);
+    await screen.findByRole("region", { name: "Log" });
+    const q = lastCall("/api/dash/log");
+    expect([q.get("path"), q.get("class")]).toEqual([
+      "GET /docs/api-v1",
+      "human",
+    ]);
+  });
+
+  it("is not there without a feed", async () => {
+    start("/dashboard/health?site=console.example.com");
+    await screen.findByRole("region", { name: "Errors" });
+    expect(
+      screen.queryByRole("region", { name: "What people could not open" }),
+    ).toBeNull();
+    expect(calls.some((c) => c.includes("dim=probed"))).toBe(false);
+  });
+});
+
 describe("script errors", () => {
   it("opens a script error's detail, a server error's log", async () => {
-    start("/dashboard/?site=lens.example.com");
-    const errors = await screen.findByRole("region", { name: "Errors" });
-    fireEvent.click(await within(errors).findByText(/^TypeError/));
-    const d = await screen.findByRole("region", { name: "Error" });
+    start("/dashboard/health?site=lens.example.com");
+    const open = async () => {
+      const list = await screen.findByRole("region", { name: "Errors" });
+      fireEvent.click(await within(list).findByText(/^TypeError/));
+      return screen.findByRole("region", { name: "Error" });
+    };
+    let d = await open();
     expect(lastCall("/api/dash/error").get("key")).toBe(
       'TypeError: cannot read "prefixes"',
     );
@@ -1137,13 +1257,16 @@ describe("script errors", () => {
         "listitem",
       ),
     ).toHaveLength(2);
-    // A visitor's trail says what came before.
+    // A visitor's trail says what came before, on the page of its class.
     fireEvent.click(within(d).getByRole("button", { name: "203.0.113.42" }));
     await screen.findByRole("region", { name: "Visitor" });
-    expect(lastCall("/api/dash/visitor").get("key")).toBe("203.0.113.42");
+    expect(window.location.pathname).toBe("/dashboard/humans");
+    expect(lastCall("/api/dash/visitor?").get("key")).toBe("203.0.113.42");
+    fireEvent.click(screen.getByRole("link", { name: "Health" }));
+    d = await open();
     fireEvent.click(within(d).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("region", { name: "Error" })).toBeNull();
-    fireEvent.click(within(errors).getByText("GET /api/v1/search"));
+    fireEvent.click(within(panel("Errors")).getByText("GET /api/v1/search"));
     expect(window.location.pathname).toBe("/dashboard/log");
   });
 });
@@ -1161,7 +1284,7 @@ describe("known bots by service", () => {
       .searchParams;
 
   it("names each one's service and purpose", async () => {
-    start("/dashboard/?site=lens.example.com&aud=bots");
+    start("/dashboard/bots?site=lens.example.com");
     const gpt = await rowOf("GPTBot");
     expect(
       within(services())
@@ -1195,15 +1318,13 @@ describe("known bots by service", () => {
     expect(sw(gpt)).toBe("var(--color-s2)");
     expect(sw(await rowOf("UptimeRobot"))).toBe("var(--color-s3)");
     expect(within(services()).getByText("1 other")).toBeInTheDocument();
-    // Traffic: every class, whatever the switch says.
-    expect(servicesCall().get("aud")).toBe("all");
     expect(servicesCall().get("cat")).toBeNull();
     // Its figures cover the range: no note.
     expect(services().textContent).not.toMatch(/figures since/);
   });
 
   it("keeps a purpose group per tab, its full list and search too", async () => {
-    start();
+    start("/dashboard/bots");
     await rowOf("GPTBot");
     const tabs = within(services()).getByRole("group", {
       name: "Known bots by service view",
@@ -1256,7 +1377,7 @@ describe("known bots by service", () => {
   });
 
   it("opens the log on a service's server requests", async () => {
-    start();
+    start("/dashboard/bots");
     fireEvent.click(await rowOf("UptimeRobot"));
     const log = await screen.findByRole("region", { name: "Log" });
     expect(new URLSearchParams(window.location.search).get("service")).toBe(
@@ -1300,15 +1421,13 @@ describe("page experience", () => {
   const pages = () => panel("Pages");
 
   it("shows people's engaged time and vitals, rated, with their changes", async () => {
-    start();
+    start("/dashboard/humans");
     const lcp = await rowOf("LCP");
     expect(
       within(exp())
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
     ).toEqual(["Vital", "75th", "Rating", "Samples", "Change"]);
-    // Under All the panel says whose figures they are; it asks for people's.
-    expect(within(exp()).getByText("people only")).toBeInTheDocument();
     expect(lastCall("/api/dash/experience").get("aud")).toBe("humans");
     const engaged = within(exp()).getByText("Engaged time per visit");
     expect(engaged).toHaveTextContent("2 min 5 s");
@@ -1350,11 +1469,11 @@ describe("page experience", () => {
     expect(
       screen.getByRole("heading", { name: "Content", level: 2 }).parentElement!
         .textContent,
-    ).toMatch(/^ContentWhat people look at, how the pages load for them, /);
+    ).toMatch(/^ContentWhat they read and clicked, how the pages loaded, /);
   });
 
-  it("is people's: never under Bots, never on an API", async () => {
-    const first = start("/dashboard/?site=lens.example.com&aud=bots");
+  it("is people's: never on the bots' page, never on an API", async () => {
+    const first = start("/dashboard/bots?site=lens.example.com");
     await within(
       await screen.findByRole("region", { name: "Pages" }),
     ).findByText("/AS:n");
@@ -1370,10 +1489,12 @@ describe("page experience", () => {
     expect(
       screen.getByRole("heading", { name: "Content", level: 2 }).parentElement!
         .textContent,
-    ).toMatch(/^ContentWhat people look at, where they came from/);
+    ).toMatch(/^ContentThe pages opened in a real browser, and the events/);
     first.unmount();
-    start("/dashboard/?site=api.example.com");
-    await screen.findByRole("region", { name: "Endpoints" });
+    // An API has no people's page: the callers' instead.
+    start("/dashboard/humans?site=api.example.com");
+    await screen.findByRole("region", { name: "Networks" });
+    expect(window.location.pathname).toBe("/dashboard/bots");
     await waitFor(() =>
       expect(calls.some((c) => c.startsWith("/api/dash/list"))).toBe(true),
     );
@@ -1391,31 +1512,38 @@ describe("dashboard on a domain without a server feed", () => {
     expect(
       await screen.findByText("2 findings against the prior 7 d"),
     ).toBeInTheDocument();
-    const heads = screen
-      .getAllByRole("heading", { level: 2 })
-      .map((h) => h.textContent);
-    expect(heads).not.toContain("Traffic");
-    expect(screen.queryByText("Who is asking")).toBeNull();
-    // Errors sit under Noteworthy, JS errors only.
-    const errors = screen.getByRole("region", { name: "Errors" });
+    const open = (page: string) =>
+      fireEvent.click(screen.getByRole("link", { name: page }));
+    // Neither half says a share: only the feed knows the requests.
+    const bots = await screen.findByRole("region", { name: "Bots" });
+    expect(bots).toHaveTextContent("Addresses");
+    expect(screen.queryByText(/of all requests/)).toBeNull();
+    expect(screen.queryByText("Requests by class")).toBeNull();
+    // JS errors only.
+    open("Health");
+    const errors = await screen.findByRole("region", { name: "Errors" });
     expect(
       await within(errors).findByText("JavaScript errors"),
     ).toBeInTheDocument();
     await within(errors).findByText(/Unhandled rejection/);
     expect(within(errors).queryByText("500 Internal Server Error")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Endpoints" })).toBeNull();
     // No source labels with one source, no server tiles or columns.
+    open("Bots");
+    const v = await screen.findByRole("region", {
+      name: "Visitors by address",
+    });
     expect(screen.queryByText("server log")).toBeNull();
-    const ov = screen.getByRole("region", { name: "Overview" });
-    expect(within(ov).queryByText("Requests")).toBeNull();
-    const v = screen.getByRole("region", { name: "Visitors by address" });
+    expect(within(panel("Bots")).queryByText("Requests")).toBeNull();
+    expect(screen.queryByText("Who is asking")).toBeNull();
     expect(
       within(v).getByRole("button", { name: "Most views" }),
     ).toBeInTheDocument();
     expect(within(v).queryByText("Refused")).toBeNull();
-    expect(screen.queryByRole("link", { name: "Traffic" })).toBeNull();
-    const d = screen.getByRole("region", { name: "This domain" });
-    expect(await within(d).findByText(/not connected/)).toBeInTheDocument();
     await within(v).findAllByRole("row");
+    open("Domain");
+    const d = await screen.findByRole("region", { name: "This domain" });
+    expect(await within(d).findByText(/not connected/)).toBeInTheDocument();
     // Nothing only the feed can answer was asked for.
     const serverOnly = calls.filter(
       (c) =>
@@ -1425,6 +1553,7 @@ describe("dashboard on a domain without a server feed", () => {
     );
     expect(serverOnly).toEqual([]);
     expect(calls.some((c) => c.startsWith("/api/dash/list"))).toBe(true);
+    open("Bots");
     fireEvent.change(screen.getByRole("combobox", { name: "Domain" }), {
       target: { value: "lens.example.com" },
     });
@@ -1433,7 +1562,11 @@ describe("dashboard on a domain without a server feed", () => {
   });
 
   it("shows empty states for a domain without data", async () => {
-    window.history.replaceState(null, "", "/dashboard/?site=blog.example.org");
+    window.history.replaceState(
+      null,
+      "",
+      "/dashboard/humans?site=blog.example.org",
+    );
     const fx = fixtureFetch();
     const empty = {
       rows: [],
@@ -1461,9 +1594,12 @@ describe("dashboard on a domain without a server feed", () => {
       screen.getByText("No visitors with a known country in this range."),
     ).toBeInTheDocument();
     // Its feed is configured but has not delivered: no server panels yet,
-    // and the footer says the feed is waiting, not missing.
+    // and the domain page says the feed is waiting, not missing.
+    fireEvent.click(screen.getByRole("link", { name: "Bots" }));
+    await screen.findByRole("region", { name: "Bots" });
     expect(screen.queryByText("Who is asking")).toBeNull();
-    const footer = screen.getByRole("region", { name: "This domain" });
+    fireEvent.click(screen.getByRole("link", { name: "Domain" }));
+    const footer = await screen.findByRole("region", { name: "This domain" });
     expect(
       await within(footer).findByText(/configured, no events yet/),
     ).toBeInTheDocument();
@@ -1479,7 +1615,6 @@ describe("log page", () => {
     expect(
       within(log).getAllByRole("button", { name: "What is LCP?" }).length,
     ).toBeGreaterThan(0);
-    expect(screen.queryByRole("group", { name: "Audience" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Compare" })).toBeNull();
     expect(lastCall("/api/dash/log").get("range")).toBe("30d");
     fireEvent.click(
@@ -1545,9 +1680,9 @@ describe("log page", () => {
       fireEvent.change(box(log, "Path or event name"), {
         target: { value: "/api" },
       });
-      fireEvent.click(screen.getByRole("link", { name: "Visitors" }));
+      fireEvent.click(screen.getByRole("link", { name: "Humans" }));
       await pause();
-      expect(window.location.pathname).toBe("/dashboard/");
+      expect(window.location.pathname).toBe("/dashboard/humans");
       expect(screen.queryByRole("region", { name: "Log" })).toBeNull();
     });
   });
@@ -1569,14 +1704,12 @@ describe("alerts page", () => {
 
   it("opens from the menu, on the domain, and goes back", async () => {
     start("/dashboard/?site=lens.example.com&range=30d");
-    await screen.findByRole("region", { name: "Overview" });
+    await screen.findByRole("region", { name: "Noteworthy" });
     fireEvent.click(screen.getByRole("link", { name: "Alerts" }));
     await waitFor(() =>
       expect(window.location.pathname).toBe("/dashboard/alerts"),
     );
-    expect(window.location.search).toBe(
-      "?site=lens.example.com&range=30d&aud=all",
-    );
+    expect(window.location.search).toBe("?site=lens.example.com&range=30d");
     const p = await alerts();
     await within(p).findByText("50 alerts shown");
     expect(screen.getByRole("link", { name: "Alerts" })).toHaveAttribute(
@@ -1584,8 +1717,8 @@ describe("alerts page", () => {
       "page",
     );
     expect(document.title).toBe(`Trakk${SEP}lens.example.com${SEP}Alerts`);
-    // No range, audience or comparison: the history spans none.
-    for (const g of ["Range", "Audience", "Compare"])
+    // No range or comparison: the history spans none.
+    for (const g of ["Range", "Compare"])
       expect(screen.queryByRole("group", { name: g })).toBeNull();
     const q = lastCall("/api/dash/alerts");
     expect(Object.fromEntries(q)).toEqual({ site: "lens.example.com" });
@@ -1599,8 +1732,10 @@ describe("alerts page", () => {
     });
     await alerts();
     expect(window.location.pathname).toBe("/dashboard/alerts");
-    fireEvent.click(screen.getByRole("link", { name: "Visitors" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/dashboard/"));
+    fireEvent.click(screen.getByRole("link", { name: "Humans" }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/dashboard/humans"),
+    );
     expect(new URLSearchParams(window.location.search).get("range")).toBe(
       "30d",
     );
@@ -1657,7 +1792,7 @@ describe("alerts page", () => {
     expect(
       await within(detail).findByText("Scraping attempt"),
     ).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/dashboard/");
+    expect(window.location.pathname).toBe("/dashboard/bots");
   });
 
   it("says when there are none, and when they failed to load", async () => {
@@ -1684,7 +1819,7 @@ describe("alerts page", () => {
 
 describe("the footer's notifications", () => {
   const block = async (opt: FixtureOptions = {}) => {
-    start("/dashboard/?site=lens.example.com", opt);
+    start("/dashboard/domain?site=lens.example.com", opt);
     const d = await screen.findByRole("region", { name: "This domain" });
     await within(d).findByText("Rate limit");
     return within(d).getByRole("region", { name: "Notifications" });
@@ -1729,54 +1864,54 @@ describe("the footer's notifications", () => {
 
 describe("an API", () => {
   it("shows calls instead of visits, and nothing only a browser reports", async () => {
-    start("/dashboard/?site=api.example.com&aud=humans");
+    start("/dashboard/?site=api.example.com");
     expect(
       await screen.findByRole("button", { name: /^Calls/ }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(
       screen.queryByRole("button", { name: /^Unique visitors/ }),
     ).toBeNull();
-    for (const name of [
-      "Endpoints",
-      "Accounts",
-      "Failures",
-      "Clients",
-      "Networks",
-    ])
-      expect(panel(name)).toBeInTheDocument();
-    for (const name of ["Pages", "Events", "Referrers"])
-      expect(screen.queryByRole("region", { name })).toBeNull();
-    expect(screen.getByRole("link", { name: "API" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Content" })).toBeNull();
+    expect(lastCall("/api/dash/overview").get("aud")).toBe("all");
+    expect(
+      within(screen.getByRole("navigation", { name: "This domain" }))
+        .getAllByRole("link")
+        .map((a) => a.textContent),
+    ).toEqual(["Overview", "API", "Callers", "Health", "Log", "Domain"]);
+    fireEvent.click(screen.getByRole("link", { name: "API" }));
+    expect(window.location.pathname).toBe("/dashboard/calls");
+    for (const name of ["Endpoints", "Accounts", "Failures", "Clients"])
+      expect(await screen.findByRole("region", { name })).toBeInTheDocument();
     const row = (
       await within(panel("Endpoints")).findByText("POST /mcp search")
     ).closest("tr")!;
     expect(row).toHaveTextContent("210 ms");
     expect(row).toHaveTextContent("1'480 ms");
     expect(row).toHaveTextContent("11");
-    // Its callers are programs: no audience to pick, the remembered one
-    // ignored, and where they are counts addresses.
-    expect(screen.queryByRole("group", { name: "Audience" })).toBeNull();
-    expect(lastCall("/api/dash/overview").get("aud")).toBe("all");
-    expect(panel("Where callers are")).toBeInTheDocument();
+    expect(
+      await within(panel("Clients")).findByText("lens-cli/2.0.1"),
+    ).toBeInTheDocument();
+    for (const dim of ["endpoints", "accounts", "failures", "agents"])
+      expect(calls.find((c) => c.includes(`dim=${dim}`))).toContain("aud=all");
+    // Its callers are programs: where they are counts addresses.
+    fireEvent.click(screen.getByRole("link", { name: "Callers" }));
+    expect(
+      await screen.findByRole("region", { name: "Where callers are" }),
+    ).toBeInTheDocument();
+    for (const name of ["Pages", "Events", "Referrers"])
+      expect(screen.queryByRole("region", { name })).toBeNull();
     expect(calls.find((c) => c.includes("dim=countries"))).toContain(
       "aud=bots",
     );
     expect(calls.find((c) => c.includes("dim=networks"))).toContain("aud=all");
-    expect(
-      await within(panel("Clients")).findByText("lens-cli/2.0.1"),
-    ).toBeInTheDocument();
     expect(calls.some((c) => c.startsWith("/api/dash/clients"))).toBe(false);
-    for (const dim of ["endpoints", "accounts", "failures", "agents"])
-      expect(calls.find((c) => c.includes(`dim=${dim}`))).toContain("aud=all");
   });
 
   it.each([["Accounts", "a91k2m4p", "account", "a91k2m4p"]])(
     "opens the log on a row of %s",
     async (title, text, key, value) => {
-      start("/dashboard/?site=api.example.com");
-      await screen.findByRole("button", { name: /^Calls/ });
-      fireEvent.click(await within(panel(title)).findByText(text));
+      start("/dashboard/calls?site=api.example.com");
+      const p = await screen.findByRole("region", { name: title });
+      fireEvent.click(await within(p).findByText(text));
       const log = await screen.findByRole("region", { name: "Log" });
       expect(lastCall("/api/dash/log").get(key)).toBe(value);
       expect(new URLSearchParams(window.location.search).get(key)).toBe(value);
@@ -1836,7 +1971,7 @@ describe("the class of API clients", () => {
   };
 
   it("is left out where there are none and were none", async () => {
-    startWith("/dashboard/?site=lens.example.com&aud=all", {
+    startWith("/dashboard/bots?site=lens.example.com", {
       requests: 0,
       change: null,
     });
@@ -1861,7 +1996,7 @@ describe("the class of API clients", () => {
   it.each([
     ["some", "lens.example.com", { requests: 4, change: null }],
   ] as const)("is shown for %s", async (_, site, row) => {
-    startWith(`/dashboard/?site=${site}&aud=all`, row);
+    startWith(`/dashboard/bots?site=${site}`, row);
     await loaded();
     for (const r of [
       "Who is asking",
@@ -1896,7 +2031,7 @@ describe("vital hint", () => {
 
 describe("separators", () => {
   it("finds a client typed with plain spaces", async () => {
-    start();
+    start("/dashboard/bots?site=api.example.com");
     const v = await screen.findByRole("region", {
       name: "Visitors by address",
     });
@@ -2044,7 +2179,7 @@ describe("the watch", () => {
   });
 
   it("lists the script hosts, new ones first and marked", async () => {
-    start();
+    start("/dashboard/health");
     const s = await screen.findByRole("region", { name: "Script hosts" });
     await within(s).findByText("cdn.evil.example");
     const rows = within(s).getAllByRole("row").slice(1);
@@ -2068,7 +2203,6 @@ describe("the watch", () => {
     expect(s).toHaveTextContent(
       "Past the watch's limits, a script host was left out 37 times (at most once a day each).",
     );
-    // One answer, whatever the audience.
     const asked = calls.filter((c) => c.startsWith("/api/dash/watch"));
     expect(asked).toHaveLength(1);
     expect(new URL(asked[0], "http://x").searchParams.get("aud")).toBe("all");
@@ -2084,10 +2218,11 @@ describe("the watch", () => {
       "aria-label",
       "4 addresses loaded: New script host: cdn.evil.example. Show script hosts",
     );
+    fireEvent.click(lines[0]);
+    expect(window.location.pathname).toBe("/dashboard/health");
     const s = await screen.findByRole("region", { name: "Script hosts" });
     await within(s).findByText("cdn.evil.example");
-    expect(rowOf(s, "cdn.evil.example")).not.toHaveClass("sel");
-    fireEvent.click(lines[0]);
+    expect(s.querySelectorAll("tr.sel")).toHaveLength(1);
     expect(rowOf(s, "cdn.evil.example")).toHaveClass("sel");
     expect(rowOf(s, "cdn.evil.example")).toHaveAttribute(
       "aria-selected",
@@ -2097,7 +2232,7 @@ describe("the watch", () => {
 
   it("says when it is still reading, learning or has nothing", async () => {
     // Still reading.
-    const first = startWatch("/dashboard/", { ready: false, hosts: [] });
+    const first = startWatch("/dashboard/health", { ready: false, hosts: [] });
     const a = await screen.findByRole("region", { name: "Script hosts" });
     expect(
       await within(a).findByText(
@@ -2108,7 +2243,7 @@ describe("the watch", () => {
     // Each start is another server's state under the same keys.
     forgetKept();
     // Nothing reported yet.
-    const second = startWatch("/dashboard/", {
+    const second = startWatch("/dashboard/health", {
       hosts: [],
       scripts_learning_until: null,
     });
@@ -2119,7 +2254,7 @@ describe("the watch", () => {
     second.unmount();
     forgetKept();
     // Learned, nothing in the range.
-    const third = startWatch("/dashboard/", { hosts: [], cut: 0 });
+    const third = startWatch("/dashboard/health", { hosts: [], cut: 0 });
     const c = await screen.findByRole("region", { name: "Script hosts" });
     expect(
       await within(c).findByText(
@@ -2130,7 +2265,7 @@ describe("the watch", () => {
     third.unmount();
     forgetKept();
     // Learning the hosts: they show, none new yet.
-    startWatch("/dashboard/", {
+    startWatch("/dashboard/health", {
       hosts: [host("fonts.example.net")],
       scripts_learning_until: "2099-01-02T00:00:00Z",
       cut: 1,
@@ -2147,7 +2282,7 @@ describe("the watch", () => {
 describe("abusers page", () => {
   it("opens from the menu and shows the list in shadow mode", async () => {
     start("/dashboard/?site=lens.example.com&range=30d");
-    await screen.findByRole("region", { name: "Overview" });
+    await screen.findByRole("region", { name: "Noteworthy" });
     fireEvent.click(screen.getByRole("link", { name: "Abusers" }));
     await waitFor(() =>
       expect(window.location.pathname).toBe("/dashboard/abusers"),
@@ -2161,9 +2296,9 @@ describe("abusers page", () => {
     expect(document.title).toBe(`Trakk${SEP}Abusers`);
     expect(screen.getByRole("heading", { name: "Abusers" })).toBeVisible();
     screen.getByText(/Listings run 3, 14, 60, then 180 days/);
-    // Host-wide and range-free: no domain, range, audience or comparison.
+    // Host-wide and range-free: no domain, range or comparison.
     expect(screen.queryByRole("combobox", { name: "Domain" })).toBeNull();
-    for (const g of ["Range", "Audience", "Compare"])
+    for (const g of ["Range", "Compare"])
       expect(screen.queryByRole("group", { name: g })).toBeNull();
     expect(Object.fromEntries(lastCall("/api/dash/abusers"))).toEqual({});
 

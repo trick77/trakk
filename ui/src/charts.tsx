@@ -512,7 +512,10 @@ export function MainChart({
           strokeWidth="2.25"
           strokeLinecap="round"
           strokeLinejoin="round"
-          style={{ filter: "drop-shadow(0 0 6px rgba(57,135,229,.55))" }}
+          style={{
+            filter:
+              "drop-shadow(0 0 6px color-mix(in srgb, var(--color-s1) 55%, transparent))",
+          }}
         />
         {peakLabel && (
           <g className="chart-fill" data-testid="peak">
@@ -744,8 +747,8 @@ export function Times({ n }: { n: number }) {
   );
 }
 
-// Ranked rows, a bar behind each label scaled to the largest, the shade
-// stepping down the sequential blue ramp by rank; "Other" grey. Count, share
+// Ranked rows, a bar under each label scaled to the largest, the shade
+// stepping down the sequential ramp by rank; "Other" grey. Count, share
 // and change each in a column of their own, the label in what is left. The
 // count says what it counts: a head over its column (unit) or a × on each
 // figure (times).
@@ -795,7 +798,6 @@ export function BarRows({
             style={{
               width: `${(r.value / max) * 100}%`,
               background: SHADE[Math.min(i, 3)],
-              opacity: 0.62,
               animationDelay: `${i * 50}ms`,
             }}
           />
@@ -815,7 +817,6 @@ export function BarRows({
             style={{
               width: `${(other.value / max) * 100}%`,
               background: "var(--color-other)",
-              opacity: 0.45,
               animationDelay: `${rows.length * 50}ms`,
             }}
           />

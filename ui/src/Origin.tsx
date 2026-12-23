@@ -4,9 +4,7 @@ import { countryName, num } from "./format";
 import { useApi } from "./hooks";
 import { TopList, noun, scopeKey, useList } from "./lists";
 import { WorldMap } from "./map";
-import { AUD_NOTE } from "./Overview";
 import {
-  AllClasses,
   AsAudience,
   CardHead,
   Empty,
@@ -46,7 +44,8 @@ function shareParts(rows: ShareRow[]) {
 
 // An API's callers on the map are its programs, counted by address: the other
 // audiences count browsers there, which an API has none of.
-export function Origin({ aud, api: isApi }: { aud: Audience; api: boolean }) {
+export function Origin({ api: isApi = false }: { api?: boolean }) {
+  const { aud } = useDash().scope;
   return isApi ? (
     <AsAudience aud="bots">
       <OriginPanels aud="bots" isApi />
@@ -76,7 +75,7 @@ function OriginPanels({ aud, isApi }: { aud: Audience; isApi: boolean }) {
         lead={
           isApi
             ? "Its programs on the map, every client's network beside it, by address."
-            : AUD_NOTE[aud]
+            : "By country, and the browser, system and device they came with."
         }
         sources={[isApi ? "server" : "browser"]}
       />
@@ -135,9 +134,9 @@ function OriginPanels({ aud, isApi }: { aud: Audience; isApi: boolean }) {
         </Panel>
         {/* A program's user agent names no browser, system or device. */}
         {isApi ? (
-          <AllClasses>
+          <AsAudience aud="all">
             <NetworksPanel />
-          </AllClasses>
+          </AsAudience>
         ) : (
           <ClientsPanel />
         )}

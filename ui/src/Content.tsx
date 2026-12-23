@@ -1,19 +1,16 @@
-import { Endpoints } from "./Calls";
-import type { ListRow, Watch } from "./api";
+import type { ListRow } from "./api";
 import { ExperiencePanel, experienceCols } from "./Experience";
 import { num, pct } from "./format";
-import type { Loaded } from "./hooks";
 import { type Col, TopList, changeCol } from "./lists";
 import { NetworksPanel } from "./Origin";
 import { SectionHead, useDash } from "./ui";
-import { ScriptHosts } from "./Watch";
 
 const mono = (s: string) => (
   <span className="font-mono text-[12.5px] wrap-anywhere">{s}</span>
 );
 
-export function Content({ watch }: { watch: Loaded<Watch> }) {
-  const { feed, openLog, scope } = useDash();
+export function Content() {
+  const { openLog, scope } = useDash();
   // What people experienced: no figure of bots'.
   const people = scope.aud !== "bots";
   const pageCols: Col[] = [
@@ -51,7 +48,11 @@ export function Content({ watch }: { watch: Loaded<Watch> }) {
       <SectionHead
         id="content"
         title="Content"
-        lead={`What people look at, ${people ? "how the pages load for them, " : ""}where they came from, what they clicked and where the pages load scripts from.`}
+        lead={
+          people
+            ? "What they read and clicked, how the pages loaded, and where they came from."
+            : "The pages opened in a real browser, and the events set off there."
+        }
         sources={["browser"]}
       />
       <div className="grid grid-cols-1 gap-3 min-[1000px]:grid-cols-2">
@@ -69,8 +70,6 @@ export function Content({ watch }: { watch: Loaded<Watch> }) {
                     dim: "experience" as const,
                     cols: experienceCols,
                     volumeOnly: true,
-                    // Top's Views are everyone's under All, these people's.
-                    head: scope.aud === "all" && <span>people only</span>,
                   },
                 ]
               : []),
@@ -113,14 +112,6 @@ export function Content({ watch }: { watch: Loaded<Watch> }) {
         />
         <NetworksPanel />
       </div>
-      <div className="mt-3">
-        <ScriptHosts watch={watch} />
-      </div>
-      {feed && (
-        <div className="mt-3">
-          <Endpoints />
-        </div>
-      )}
     </>
   );
 }

@@ -26,11 +26,10 @@ import { VITALS, rating } from "./ui";
 import { signalGroups, signalTexts } from "./signals";
 import {
   basePath,
+  pageOn,
   parseView,
   resolveView,
-  storeAudience,
   storeShown,
-  storedAudience,
   storedRange,
   tabTitle,
   type View,
@@ -328,11 +327,12 @@ describe("state", () => {
       page: "dash",
       site: null,
       range: null,
-      aud: "all",
       cmp: "prev",
       log: {},
       all: false,
     });
+    for (const page of ["humans", "bots", "calls", "health", "domain"])
+      expect(parseView(`/dashboard/${page}`, "").page).toBe(page);
     expect(
       parseView("/dashboard/alerts", "?site=a.example.com&all=1"),
     ).toMatchObject({ page: "alerts", site: "a.example.com", all: true });
@@ -340,21 +340,26 @@ describe("state", () => {
     expect(parseView("/dashboard/", "?all=1").all).toBe(false);
     const v = parseView(
       "/dashboard/log",
-      "?site=a.example.com&range=12mo&aud=bots&cmp=yoy&addr=192.0.2.1&kind=request&bogus=1",
+      "?site=a.example.com&range=12mo&cmp=yoy&addr=192.0.2.1&kind=request&bogus=1",
     );
     expect(v).toMatchObject({
       page: "log",
       site: "a.example.com",
       range: "12mo",
-      aud: "bots",
       cmp: "yoy",
       log: { addr: "192.0.2.1", kind: "request" },
     });
-    expect(parseView("/", "?range=1y&aud=x&cmp=z")).toMatchObject({
+    expect(parseView("/", "?range=1y&cmp=z")).toMatchObject({
       range: null,
-      aud: "all",
       cmp: "prev",
     });
+  });
+
+  it("keeps the page on a domain of another kind, or the nearest", () => {
+    expect(pageOn("humans", true)).toBe("bots");
+    expect(pageOn("calls", false)).toBe("health");
+    for (const p of ["dash", "bots", "health", "domain", "log"] as const)
+      for (const api of [true, false]) expect(pageOn(p, api)).toBe(p);
   });
 
   describe("fills in what the URL leaves open", () => {
@@ -417,62 +422,49 @@ describe("state", () => {
         .mockImplementation(blocked);
       try {
         expect(at("")).toEqual(["a.example.com", "7d"]);
-        expect(storedAudience()).toBe("all");
         // What storage does not take lasts until the page is left.
         storeShown("b.example.com", "24h");
-        storeAudience("bots");
         expect(at("")).toEqual(["b.example.com", "24h"]);
         expect(at("?site=a.example.com")).toEqual(["a.example.com", "7d"]);
-        expect(storedAudience()).toBe("bots");
       } finally {
         get.mockRestore();
         set.mockRestore();
       }
       // Back, it takes over.
       storeShown("b.example.com", "30d");
-      storeAudience("humans");
       expect(localStorage.getItem("app.range.b.example.com")).toBe("30d");
       expect(at("")).toEqual(["b.example.com", "30d"]);
-      expect(storedAudience()).toBe("humans");
     });
   });
 
-  it("remembers the audience per browser", () => {
-    storeAudience("humans");
-    expect(storedAudience()).toBe("humans");
-    expect(parseView("/", "").aud).toBe("humans");
-    expect(parseView("/", "?aud=bots").aud).toBe("bots");
-  });
-
-  it("writes the URL back, the default range and audience too", () => {
+  it("writes the URL back, the default range too", () => {
     const v = parseView("/dashboard/", "");
     // Before the domains are known there is none to name.
-    expect(viewHref("/dashboard/", v)).toBe("/dashboard/?aud=all");
+    expect(viewHref("/dashboard/", v)).toBe("/dashboard/");
     expect(
       viewHref("/dashboard/", { ...v, site: "a.example.com", range: "7d" }),
-    ).toBe("/dashboard/?site=a.example.com&range=7d&aud=all");
+    ).toBe("/dashboard/?site=a.example.com&range=7d");
     expect(
       viewHref("/dashboard/", {
         ...v,
+        page: "bots",
         site: "a.example.com",
         range: "30d",
-        aud: "bots",
         cmp: "off",
       }),
-    ).toBe("/dashboard/?site=a.example.com&range=30d&aud=bots&cmp=off");
-    // The log keeps domain, range, audience and comparison.
+    ).toBe("/dashboard/bots?site=a.example.com&range=30d&cmp=off");
+    // The log keeps domain, range and comparison.
     expect(
       viewHref("/dashboard/", {
         ...v,
         page: "log",
         site: "a.example.com",
         range: "7d",
-        aud: "bots",
         cmp: "yoy",
         log: { addr: "2001:db8::/64", path: "/AS:n" },
       }),
     ).toBe(
-      "/dashboard/log?site=a.example.com&range=7d&aud=bots&cmp=yoy&addr=2001%3Adb8%3A%3A%2F64&path=%2FAS%3An",
+      "/dashboard/log?site=a.example.com&range=7d&cmp=yoy&addr=2001%3Adb8%3A%3A%2F64&path=%2FAS%3An",
     );
     // The alerts keep them too, never a log filter.
     const alerts = {
@@ -483,24 +475,21 @@ describe("state", () => {
       log: { addr: "192.0.2.1" },
     };
     expect(viewHref("/dashboard/", alerts)).toBe(
-      "/dashboard/alerts?site=a.example.com&range=30d&aud=all",
+      "/dashboard/alerts?site=a.example.com&range=30d",
     );
     expect(viewHref("/dashboard/", { ...alerts, all: true })).toBe(
-      "/dashboard/alerts?site=a.example.com&range=30d&aud=all&all=1",
+      "/dashboard/alerts?site=a.example.com&range=30d&all=1",
     );
     // All sites is the alerts' own, the dashboard never writes it.
     expect(
       viewHref("/dashboard/", { ...alerts, page: "dash", all: true }),
-    ).toBe("/dashboard/?site=a.example.com&range=30d&aud=all");
+    ).toBe("/dashboard/?site=a.example.com&range=30d");
   });
 
-  it("keeps audience and comparison through the log and the alerts", () => {
-    // Another audience remembered than the one shown: a URL that drops it
-    // would come back with the remembered one.
-    storeAudience("humans");
+  it("keeps the comparison through the log and the alerts", () => {
     const dash = parseView(
       "/dashboard/",
-      "?site=a.example.com&range=30d&aud=bots&cmp=yoy",
+      "?site=a.example.com&range=30d&cmp=yoy",
     );
     const back = (v: View) => {
       const u = new URL(viewHref("/dashboard/", v), "https://example.com");
@@ -517,10 +506,17 @@ describe("state", () => {
     expect(back({ ...back(log), page: "dash", log: {} })).toEqual(dash);
   });
 
-  it("names the domain and the log's address in the tab title", () => {
-    const v = parseView("/dashboard/", "?range=30d&aud=bots");
+  it("names the domain, the page and the log's address in the tab title", () => {
+    const v = parseView("/dashboard/", "?range=30d");
     expect(tabTitle(null, v)).toBe("Trakk");
     expect(tabTitle("a.example.com", v)).toBe(`Trakk${SEP}a.example.com`);
+    const bots = { ...v, page: "bots" as const };
+    expect(tabTitle("a.example.com", bots)).toBe(
+      `Trakk${SEP}a.example.com${SEP}Bots`,
+    );
+    expect(tabTitle("a.example.com", bots, true)).toBe(
+      `Trakk${SEP}a.example.com${SEP}Callers`,
+    );
     const log = { ...v, page: "log" as const };
     expect(tabTitle("a.example.com", { ...log, log: { path: "/x" } })).toBe(
       `Trakk${SEP}a.example.com${SEP}Log`,
@@ -550,6 +546,7 @@ describe("state", () => {
     expect(basePath("/dashboard")).toBe("/dashboard/");
     expect(basePath("/")).toBe("/");
     expect(basePath("/log")).toBe("/");
+    expect(basePath("/dashboard/bots")).toBe("/dashboard/");
     expect(basePath("/dashboard/alerts")).toBe("/dashboard/");
     expect(basePath("/dashboard/alerts/")).toBe("/dashboard/");
     expect(basePath("/alerts")).toBe("/");

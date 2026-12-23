@@ -1,25 +1,45 @@
 import { useState } from "react";
 import {
+  api,
   type Audience,
   type Overview,
+  type Scope,
   type Tile,
   type TileKey,
   frameOf,
 } from "./api";
 import { MainChart, Spark, isCount } from "./charts";
 import { num, rawSince } from "./format";
+import { type Loaded, useApi } from "./hooks";
 import { Clickable, Delta, ErrorBox, Panel, SectionHead, Skeleton } from "./ui";
 
-export const AUD_NOTE: Record<Audience, string> = {
-  all: "Humans and bots together.",
-  humans: "Humans only.",
-  bots: "Bots only: API clients, known bots, uptime probes and unknown automation.",
-};
+// An overview and whom it counts.
+export type CountedOverview = Overview & { aud: Audience };
+
+// The previous answer stands while the next loads, another page's too: who
+// shows figures checks whom they count (countedFor).
+export function useOverview(scope: Scope | null): Loaded<CountedOverview> {
+  return useApi<CountedOverview>(
+    scope ? `overview|${JSON.stringify(scope)}` : null,
+    (s) => api.overview(scope!, s).then((o) => ({ ...o, aud: scope!.aud })),
+    scope?.site,
+    true,
+  );
+}
+
+// The overview when it counts aud, else as one still loading.
+export function countedFor(
+  of: Loaded<CountedOverview>,
+  aud: Audience,
+): Loaded<CountedOverview> {
+  return !of.data || of.data.aud === aud ? of : { ...of, data: null };
+}
+
 // The tile row's layout by tile count, each laid out in index.css with every
 // row filled. Any other count falls back to auto-fit and can leave a lone tile.
-const TILE_ROW: Partial<Record<number, string>> = { 5: "five", 7: "seven" };
+const TILE_ROW: Partial<Record<number, string>> = { 4: "four", 5: "five" };
 
-function TileValue({ t }: { t: Tile }) {
+export function TileValue({ t }: { t: Tile }) {
   return (
     <>
       {num(t.value, t.kind === "rate" ? 1 : 0)}
@@ -37,35 +57,35 @@ function prevText(t: Tile, prevLabel: string): string {
   return `${num(t.prev, t.kind === "rate" ? 1 : 0)}${t.unit ? ` ${t.unit}` : ""} in the ${prevLabel}`;
 }
 
+// A page's figures and the chart of the one picked. keys: the tiles shown, in
+// this order; every one without it.
 export function OverviewSection({
-  data,
-  error,
-  busy,
-  aud,
-  api,
+  of,
+  keys,
+  title,
+  lead,
+  sources,
 }: {
-  data: Overview | null;
-  error: Error | null;
-  busy: boolean;
-  aud: Audience;
-  api: boolean;
+  of: Loaded<CountedOverview>;
+  keys?: TileKey[];
+  title: string;
+  lead: string;
+  sources: ("browser" | "server")[];
 }) {
-  const [metric, setMetric] = useState<TileKey>("visitors");
-  const tiles = data?.tiles ?? [];
-  // A tile the domain shown does not have (a server tile without a feed, a
-  // website's on an API) falls back to the first.
+  const { data, error, loading } = of;
+  const [metric, setMetric] = useState<TileKey | null>(null);
+  const all = data?.tiles ?? [];
+  const tiles = keys
+    ? keys.flatMap((k) => all.filter((t) => t.key === k))
+    : all;
+  // None picked, or one the domain shown does not have: the first.
   const sel = tiles.find((t) => t.key === metric) ?? tiles[0];
   const p = data?.period;
   const f = p && frameOf(p, sel);
   return (
     <>
-      <SectionHead
-        id="overview"
-        title="Overview"
-        lead={AUD_NOTE[aud]}
-        sources={api ? ["server"] : ["browser", "server"]}
-      />
-      <Panel className="hero" label="Overview" busy={busy}>
+      <SectionHead id="overview" title={title} lead={lead} sources={sources} />
+      <Panel className="hero" label={title} busy={loading}>
         {error ? (
           <div className="p-4">
             <ErrorBox error={error} />

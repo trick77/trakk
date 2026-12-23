@@ -12,7 +12,7 @@ import { SEP, joinSep, num, pct } from "./format";
 import { type Loaded, useApi } from "./hooks";
 import { TopList, changeCol, scopeKey } from "./lists";
 import {
-  AllClasses,
+  AsAudience,
   CLASSES,
   CardHead,
   classColor,
@@ -21,18 +21,22 @@ import {
   ErrorBox,
   GenText,
   Panel,
-  SectionHead,
   Skeleton,
   shownClasses,
   useDash,
 } from "./ui";
 
-// Who is asking: every class's share of all requests, whatever the
-// audience switch says (server only).
-function WhoIsAsking({ classes }: { classes: Loaded<Classes> }) {
-  const { apiClients } = useDash();
+// Who is asking: each class's share of all requests, the bots' page without
+// the people's row (server only).
+export function WhoIsAsking({ classes }: { classes: Loaded<Classes> }) {
+  const { apiClients, scope } = useDash();
   const c = classes.data;
-  const listed = c?.rows.filter((r) => r.class !== "api" || apiClients) ?? [];
+  const listed =
+    c?.rows.filter(
+      (r) =>
+        (r.class !== "api" || apiClients) &&
+        (scope.aud !== "bots" || r.class !== "human"),
+    ) ?? [];
   return (
     <Panel label="Who is asking" className="card" busy={classes.loading}>
       <CardHead title="Who is asking" sources={["server"]} />
@@ -107,17 +111,8 @@ function WhoIsAsking({ classes }: { classes: Loaded<Classes> }) {
   );
 }
 
-// Errors: JS errors, and the server's 5xx where there is a feed. Part of
-// Traffic, so every class, whatever the audience switch says.
+// Errors: JS errors, and the server's 5xx where there is a feed.
 export function ErrorsPanel() {
-  return (
-    <AllClasses>
-      <Errors />
-    </AllClasses>
-  );
-}
-
-function Errors() {
   const { feed, openLog, scope } = useDash();
   // The script error opened, of the domain it was opened on.
   const [picked, setPicked] = useState<{ site: string; name: string } | null>(
@@ -177,7 +172,8 @@ function Errors() {
 }
 
 const STATUS_COLOR: Record<string, string> = {
-  "2xx": "var(--color-online)",
+  // The rest beside what was refused: quiet, no colour of its own.
+  "2xx": "var(--color-elevated-border)",
   "3xx": "var(--color-other)",
   "4xx": "var(--color-ochre)",
   "5xx": "var(--color-danger)",
@@ -187,73 +183,92 @@ const mono = (s: string) => (
   <span className="font-mono text-[12.5px]">{s}</span>
 );
 
-// The server's view: requests per class, errors, probed paths, refused
-// requests by address, known bots by service. Shown only on a domain with a
-// feed, always over every class.
-export function Traffic(props: { classes: Loaded<Classes> }) {
+// Every class's requests over time, the bots' page without the people's.
+export function RequestsByClass({ classes }: { classes: Loaded<Classes> }) {
+  const { apiClients, scope } = useDash();
+  const shown = shownClasses(apiClients).filter(
+    (k) => scope.aud !== "bots" || k.key !== "human",
+  );
+  const c = classes.data;
+  const series =
+    c && scope.aud === "bots"
+      ? { ...c.series, human: c.series.human.map(() => 0) }
+      : c?.series;
   return (
-    <AllClasses>
-      <TrafficPanels {...props} />
-    </AllClasses>
+    <Panel label="Requests by class" className="card" busy={classes.loading}>
+      <CardHead
+        title="Requests by class"
+        right={
+          <div className="legend">
+            {shown.map((k) => (
+              <span key={k.key}>
+                <i className="sw" style={{ background: k.color }} />
+                {k.label}
+              </span>
+            ))}
+          </div>
+        }
+      />
+      {classes.error ? (
+        <ErrorBox error={classes.error} />
+      ) : !c || !series ? (
+        <Skeleton h={250} />
+      ) : (
+        <StackChart
+          labels={c.labels}
+          series={series}
+          classes={shown}
+          axis={c}
+          open={c.open}
+          partial={c.partial}
+        />
+      )}
+    </Panel>
   );
 }
 
-function TrafficPanels({ classes }: { classes: Loaded<Classes> }) {
-  const { scope, openLog, apiClients } = useDash();
-  const shown = shownClasses(apiClients);
+// The probed paths' list for people alone: theirs are dead links and missing
+// rights, the site's to mend.
+export function PeopleRefused() {
+  const { openLog } = useDash();
+  return (
+    <AsAudience aud="humans">
+      <TopList
+        id="people-refused-panel"
+        title="What people could not open"
+        sources={["server"]}
+        head={<span>answered 401, 403 or 404</span>}
+        tabs={[{ key: "probed", label: "Paths", dim: "probed" }]}
+        cols={[
+          { head: "Path", cell: (r) => mono(r.label) },
+          {
+            head: "Mostly",
+            cell: (r) => (
+              <span className="text-[12px] text-muted">{r.sub}</span>
+            ),
+          },
+          { head: "Requests", num: true, cell: (r) => num(r.value) },
+          { head: "Addresses", num: true, cell: (r) => num(r.second) },
+          changeCol,
+        ]}
+        onRow={(r) => openLog({ path: r.key, class: "human" })}
+        empty="People could open everything they asked for in this range."
+      />
+    </AsAudience>
+  );
+}
+
+export function ProbedAndRefused() {
+  const { scope, openLog } = useDash();
   const st = useApi<Status>(
     scopeKey("status", scope),
     (s) => api.status(scope, s),
     scope.site,
     true,
   );
-  const c = classes.data;
   return (
     <>
-      <SectionHead
-        id="traffic"
-        title="Traffic"
-        lead={`Who is asking: people, ${apiClients ? "signed-in API clients, " : ""}known bots from the ipverse list, uptime probes, and automation nobody announced.`}
-        sources={["server"]}
-      />
-      <WhoIsAsking classes={classes} />
-      <div className="mt-3 grid grid-cols-1 gap-3 min-[1000px]:grid-cols-2">
-        <Panel
-          label="Requests by class"
-          className="card"
-          busy={classes.loading}
-        >
-          <CardHead
-            title="Requests by class"
-            right={
-              <div className="legend">
-                {shown.map((k) => (
-                  <span key={k.key}>
-                    <i className="sw" style={{ background: k.color }} />
-                    {k.label}
-                  </span>
-                ))}
-              </div>
-            }
-          />
-          {classes.error ? (
-            <ErrorBox error={classes.error} />
-          ) : !c ? (
-            <Skeleton h={250} />
-          ) : (
-            <StackChart
-              labels={c.labels}
-              series={c.series}
-              classes={shown}
-              axis={c}
-              open={c.open}
-              partial={c.partial}
-            />
-          )}
-        </Panel>
-        <ErrorsPanel />
-      </div>
-      <div className="mt-3 grid grid-cols-1 gap-3 min-[1000px]:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 min-[1000px]:grid-cols-2">
         <TopList
           id="probed-panel"
           title="Probed paths"
@@ -316,9 +331,6 @@ function TrafficPanels({ classes }: { classes: Loaded<Classes> }) {
           empty="Nothing refused in this range."
         />
       </div>
-      <div className="mt-3">
-        <Services />
-      </div>
     </>
   );
 }
@@ -339,7 +351,7 @@ const CLASS_OF_SUB: Record<string, ClassKey> = {
 // beyond the name is the list's today: its service and purpose.
 const muted = (r: ListRow) => joinSep([r.service, r.category]);
 
-function Services() {
+export function Services() {
   const { openLog } = useDash();
   return (
     <TopList
