@@ -216,7 +216,7 @@ export function Visitors() {
                       <GenText
                         hang={hangDoes}
                         gen={v.does.gen}
-                        text={v.does.text}
+                        text={v.does.text || "–"}
                         className="text-[13px] text-ink-dim"
                       />
                       {v.signals.length > 0 && (
@@ -393,23 +393,23 @@ function VisitorDetail({
     <Panel
       id="visitor-detail"
       label="Visitor"
-      className="mt-3 grid grid-cols-1 min-[1000px]:grid-cols-[320px_1fr]"
+      className="mt-3 grid grid-cols-1 min-[1000px]:grid-cols-3"
       busy={!fresh}
     >
       {d.error instanceof ApiError && d.error.status === 404 ? (
         // A picked address with no events in this range (another range or
         // a finding chose it): nothing to show, not a failure.
-        <div className="px-[18px] py-4 min-[1000px]:col-span-2">
+        <div className="px-[18px] py-4 min-[1000px]:col-span-3">
           <div className="eyebrow">Visitor</div>
           <div className="mt-1 font-mono text-[15px]">{vkey}</div>
           <Empty>No events from this address in this range.</Empty>
         </div>
       ) : d.error ? (
-        <div className="p-4 min-[1000px]:col-span-2">
+        <div className="p-4 min-[1000px]:col-span-3">
           <ErrorBox error={d.error} />
         </div>
       ) : !v ? (
-        <div className="p-4 min-[1000px]:col-span-2">
+        <div className="p-4 min-[1000px]:col-span-3">
           <Skeleton h={220} label="Loading the visitor" />
         </div>
       ) : (
@@ -463,24 +463,6 @@ function VisitorDetail({
                   </dd>
                 </>
               )}
-              <dt className="text-muted">Signals</dt>
-              <dd className="m-0 grid gap-1">
-                {v.signals.length === 0
-                  ? "–"
-                  : signalGroups(v.signals).map((g) => (
-                      <div key={g.heading}>
-                        <div className="text-[12px] text-muted">
-                          {g.heading}
-                        </div>
-                        {g.texts.map((t, i) => (
-                          // Its wrapped lines indented, apart from the next.
-                          <div key={i} className="-indent-3 pl-3">
-                            {t}
-                          </div>
-                        ))}
-                      </div>
-                    ))}
-              </dd>
               {feed && v.requests != null && (
                 <>
                   <dt className="text-muted">Requests</dt>
@@ -496,7 +478,27 @@ function VisitorDetail({
                 </>
               )}
             </dl>
-            <div className="eyebrow mt-4">Reading{sinceTail}</div>
+          </div>
+          <div className="border-border px-[18px] py-4 min-[1000px]:border-r">
+            <div className="eyebrow">Signals</div>
+            <div className="mt-1.5 grid gap-2 text-[13px]">
+              {v.signals.length === 0
+                ? "–"
+                : signalGroups(v.signals).map((g) => (
+                    <div key={g.heading}>
+                      <div className="text-[12px] text-muted">{g.heading}</div>
+                      {g.texts.map((t, i) => (
+                        // Its wrapped lines indented, apart from the next.
+                        <div key={i} className="-indent-3 pl-3">
+                          {t}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+            </div>
+          </div>
+          <div className="px-[18px] py-4">
+            <div className="eyebrow">Reading{sinceTail}</div>
             {v.reading ? (
               <>
                 <div className="mt-1.5">
@@ -534,8 +536,8 @@ function VisitorDetail({
               </>
             ) : (
               <p className="mt-1.5 mb-0 text-[13px] text-muted">
-                No reading for this address yet; the signals above are what
-                Trakk measured.
+                No reading for this address yet; the signals are what Trakk
+                measured.
               </p>
             )}
             <div className="eyebrow mt-4">
@@ -543,7 +545,7 @@ function VisitorDetail({
             </div>
             <Hours levels={v.hours} />
           </div>
-          <div className="px-[18px] py-4">
+          <div className="border-t border-border px-[18px] py-4 min-[1000px]:col-span-3">
             <div className="flex flex-wrap items-baseline gap-3">
               <div className="eyebrow">Trail{SEP}newest first</div>
               <button type="button" className="link ml-auto" onClick={onLog}>

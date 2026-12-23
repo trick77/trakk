@@ -279,6 +279,8 @@ function overview(
       rate?: boolean;
       lowerBetter?: boolean;
       spike?: number;
+      // About where a rate lies, in percent.
+      level?: number;
     } = {},
   ): Tile => {
     const s = series(bs, b, seed, opt.spike);
@@ -291,8 +293,9 @@ function overview(
     let before = s.prev;
     if (opt.rate) {
       const perSlot = (b * g.hours) / 24;
-      cur = s.cur.map((v, i) => round1((v / perSlot) * 4 + (i % 3)));
-      before = s.prev.map((v, i) => round1((v / perSlot) * 4 + ((i + 1) % 3)));
+      const at = opt.level ?? 4;
+      cur = s.cur.map((v, i) => round1((v / perSlot) * at + (i % 3)));
+      before = s.prev.map((v, i) => round1((v / perSlot) * at + ((i + 1) % 3)));
       value = round1(median(cur));
       prev = round1(median(before));
     }
@@ -372,6 +375,8 @@ function overview(
         rate: true,
         lowerBetter: true,
         server: true,
+        // Near the class's share of the bots' requests (CLASS_ROWS).
+        level: aud === "bots" ? 35 : 4,
         spike: 2.5,
       }),
       mk("errors", "Errors", base * 0.12, 6, {
@@ -1349,7 +1354,7 @@ const VISITORS: VisitorRow[] = [
     ],
     does: {
       gen: "Walks the IP lookup API in address order with an invalid key: a scraping attempt.",
-      text: "Unknown automated, mostly GET /api/v1/ip/{addr} → 401 (2338×)",
+      text: "Mostly GET /api/v1/ip/{addr} → 401 (2338×)",
     },
   },
   {
@@ -1376,7 +1381,7 @@ const VISITORS: VisitorRow[] = [
     ],
     does: {
       gen: "Looked up one AS after a search, then left for the GitHub data repository.",
-      text: "Person, mostly view /AS:n (40×)",
+      text: "Mostly view /AS:n (40×)",
     },
   },
   {
@@ -1398,7 +1403,7 @@ const VISITORS: VisitorRow[] = [
     events: 0,
     last: "2026-11-22T13:17:20Z",
     signals: ["Googlebot address range"],
-    does: { gen: null, text: "Known bot, mostly view /AS:n (1520×)" },
+    does: { gen: null, text: "Mostly view /AS:n (1520×)" },
   },
   {
     key: "2001:db8:4f2:1a00::/64",
@@ -1419,7 +1424,7 @@ const VISITORS: VisitorRow[] = [
     signals: ["script beacon", "engaged", "assets loaded"],
     does: {
       gen: "Checked an IPv6 address, then went on to the console.",
-      text: "Person, mostly view /:ipv6 (12×)",
+      text: "Mostly view /:ipv6 (12×)",
     },
   },
   {
@@ -1441,7 +1446,7 @@ const VISITORS: VisitorRow[] = [
     signals: ["UptimeRobot address range"],
     does: {
       gen: "Uptime check of the front page, once a minute.",
-      text: "Uptime probe, mostly HEAD / → 200 (1440×)",
+      text: "Mostly HEAD / → 200 (1440×)",
     },
   },
   {
@@ -1461,7 +1466,7 @@ const VISITORS: VisitorRow[] = [
     events: 0,
     last: "2026-11-22T13:18:02Z",
     signals: ["signed-in API client"],
-    does: { gen: null, text: "API client, mostly POST /mcp → 200 (40×)" },
+    does: { gen: null, text: "Mostly POST /mcp → 200 (40×)" },
   },
   {
     key: "198.51.100.201",
@@ -1482,7 +1487,7 @@ const VISITORS: VisitorRow[] = [
     signals: ["navigator.webdriver set", "hosting network"],
     does: {
       gen: "Headless Chrome stepping through AS pages one per second: a scraper.",
-      text: "Unknown automated, mostly view /AS:n (97×)",
+      text: "Mostly view /AS:n (97×)",
     },
   },
   {
@@ -1504,7 +1509,7 @@ const VISITORS: VisitorRow[] = [
     signals: ["script beacon", "assets loaded"],
     does: {
       gen: "Looked up a single address on a phone.",
-      text: "Person, mostly view /:ipv4 (3×)",
+      text: "Mostly view /:ipv4 (3×)",
     },
   },
   ...Array.from({ length: 9 }, (_, i): VisitorRow => ({
@@ -1524,7 +1529,7 @@ const VISITORS: VisitorRow[] = [
     events: i % 2,
     last: "2026-11-21T18:00:00Z",
     signals: ["script beacon"],
-    does: { gen: null, text: `Person, mostly view /AS:n (${3 - (i % 3)}×)` },
+    does: { gen: null, text: `Mostly view /AS:n (${3 - (i % 3)}×)` },
   })),
 ];
 

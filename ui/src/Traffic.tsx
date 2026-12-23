@@ -26,20 +26,27 @@ import {
   useDash,
 } from "./ui";
 
-// Who is asking: each class's share of all requests, the bots' page without
-// the people's row (server only).
+// Who is asking: each class's share of the requests, the bots' page without
+// the people's row and of the bots' own requests (server only).
 export function WhoIsAsking({ classes }: { classes: Loaded<Classes> }) {
   const { apiClients, scope } = useDash();
   const c = classes.data;
+  const bots = scope.aud === "bots";
   const listed =
     c?.rows.filter(
       (r) =>
-        (r.class !== "api" || apiClients) &&
-        (scope.aud !== "bots" || r.class !== "human"),
+        (r.class !== "api" || apiClients) && (!bots || r.class !== "human"),
     ) ?? [];
+  const total = listed.reduce((n, r) => n + r.requests, 0);
+  const shareOf = (r: (typeof listed)[number]) =>
+    !bots ? r.share : total ? (100 * r.requests) / total : 0;
   return (
     <Panel label="Who is asking" className="card" busy={classes.loading}>
-      <CardHead title="Who is asking" sources={["server"]} />
+      <CardHead
+        title="Who is asking"
+        sources={["server"]}
+        right={bots ? <span>shares of the bots' requests</span> : undefined}
+      />
       {classes.error ? (
         <ErrorBox error={classes.error} />
       ) : !c ? (
@@ -54,7 +61,7 @@ export function WhoIsAsking({ classes }: { classes: Loaded<Classes> }) {
             parts={listed.map((r) => ({
               key: r.class,
               label: CLASSES.find((x) => x.key === r.class)?.label ?? r.class,
-              share: r.share,
+              share: shareOf(r),
               value: r.requests,
               color:
                 CLASSES.find((x) => x.key === r.class)?.color ??
@@ -81,7 +88,7 @@ export function WhoIsAsking({ classes }: { classes: Loaded<Classes> }) {
                       {k?.label ?? r.class}
                     </td>
                     <td className="n">{num(r.requests)}</td>
-                    <td className="n">{pct(r.share)}</td>
+                    <td className="n">{pct(shareOf(r))}</td>
                     <td className="n">{num(r.addresses)}</td>
                     <td className="n">
                       <Delta change={r.change} verdict={r.verdict} />
