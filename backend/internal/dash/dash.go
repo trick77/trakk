@@ -126,6 +126,16 @@ func (q *query) unknownPart(part string) {
 	q.unknown[part] = true
 }
 
+// people is q for people alone, its plan and its unknown parts shared.
+func (q *query) people() *query {
+	if q.unknown == nil {
+		q.unknown = map[string]bool{}
+	}
+	p := *q
+	p.aud = "humans"
+	return &p
+}
+
 var ranges = map[string]bool{"24h": true, "7d": true, "30d": true, "90d": true, "12mo": true}
 
 func (s *Server) parse(r *http.Request) (*query, error) {

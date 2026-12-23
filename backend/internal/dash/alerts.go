@@ -21,7 +21,7 @@ import (
 // model never triggers anything: a rule reads computed facts and figures only, no reading or briefing.
 
 // Findings are Noteworthy's 24h facts of a site as of now at the thresholds th: the closed hours of the 24 before
-// now against the 24 before those, all classes. The watch's new script hosts are those the job made in those hours
+// now against the 24 before those, all classes (visitors and referrers: people). The watch's new script hosts are those the job made in those hours
 // and every provisional one of the days still open (an alert within the hour, not once the day closed), beside the
 // briefing's set or not. Unknown names the parts a gap left unjudged (a list's dimension, "spikes", "tiles"): a fact
 // missing there has not left.

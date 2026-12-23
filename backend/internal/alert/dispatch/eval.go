@@ -230,7 +230,7 @@ func (v *Eval) findings(ctx context.Context, now time.Time, site *sites.Site) (s
 }
 
 // factUnits are the units an alert names a fact's figure by.
-var factUnits = map[string]string{"times": "times", "probes of": "probes", "visitors from": "visitors",
+var factUnits = map[string]string{"times": "times", "probes of": "probes", "requests of": "requests", "visitors from": "visitors",
 	"calls of": "calls", "calls failed with": "failed calls", "requests from": "requests",
 	"addresses loaded": "addresses"}
 

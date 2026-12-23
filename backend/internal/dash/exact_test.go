@@ -317,6 +317,57 @@ func TestExact_BotsRiseIsNoVerdict(t *testing.T) {
 	}
 }
 
+// A finding is of the class whose list it leads to: visitors and referrers of people alone, a path mostly people
+// could not open theirs.
+func TestExact_FindingsAudience(t *testing.T) {
+	r, insert := exactRig(t)
+	browser := func(ts int64, i, cls int, ref string) store.Event {
+		id := strconv.Itoa(cls) + "-" + strconv.Itoa(i)
+		return store.Event{TS: ts + int64(i), Source: "browser", Kind: "page_view", Visitor: id, SID: id + "-s",
+			IP: "192.0.2." + strconv.Itoa(10*cls+i%5), IPKey: "192.0.2." + strconv.Itoa(10*cls+i%5), Path: "/a",
+			Template: "/a", RefHost: ref, Cls: cls}
+	}
+	now, before := at("2026-11-20T10:00:00Z"), at("2026-11-12T10:00:00Z")
+	for i := range 25 {
+		insert(browser(now, i, store.ClsHuman, "people.example"), browser(before, i, store.ClsHuman, ""))
+	}
+	for i := range 100 { // headless browsers, new
+		insert(browser(now, i, store.ClsUnknown, "headless.example"))
+	}
+	for i := range 6 {
+		insert(serverReq(now+int64(i), "198.51.100.9", "GET /.env", 404))
+		dead := serverReq(now+int64(i), "192.0.2.10", "GET /docs/old", 404)
+		dead.Cls = store.ClsHuman
+		insert(dead)
+	}
+	q := p(feedSite)
+	q["findings"] = "all"
+	_, body := r.get(t, "noteworthy", q)
+	got := map[string]map[string]any{}
+	for _, it := range body["items"].([]any) {
+		m := it.(map[string]any)
+		got[m["id"].(string)] = m
+	}
+	for _, id := range []string{"trend:visitors:up", "ref:headless.example"} {
+		if got[id] != nil {
+			t.Errorf("%s counts bots: %v", id, got[id])
+		}
+	}
+	if got["ref:people.example"] == nil {
+		t.Errorf("no finding of the people's referrer: %v", body["items"])
+	}
+	for id, want := range map[string]string{"probe:GET /.env": "", "probe:GET /docs/old": "human"} {
+		if got[id] == nil {
+			t.Errorf("no %s: %v", id, body["items"])
+			continue
+		}
+		class, _ := got[id]["target"].(map[string]any)["filter"].(map[string]any)["class"].(string)
+		if class != want {
+			t.Errorf("%s leads to class %q, want %q", id, class, want)
+		}
+	}
+}
+
 func serverReq(ts int64, ip, tmpl string, status int) store.Event {
 	return store.Event{TS: ts, Source: "server", Kind: "request", IP: ip, IPKey: ip, UA: "curl/8.4.0",
 		Template: tmpl, Method: "GET", Status: status, Cls: store.ClsUnknown}
