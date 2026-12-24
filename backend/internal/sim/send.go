@@ -128,7 +128,7 @@ loop:
 		failed = s.verdict(o.GiveUp, o.Refusals)
 		if time.Since(last) >= 10*time.Second {
 			last = time.Now()
-			o.Log.Info("Live traffic", "world_time", l.WorldTime(last).Format(time.DateTime), "events", s.st.Events,
+			o.Log.Info("live traffic", "world_time", l.WorldTime(last).Format(time.DateTime), "events", s.st.Events,
 				"requests", s.st.Requests, "refused", s.st.Refused, "failed", s.st.Failed)
 		}
 		s.mu.Unlock()

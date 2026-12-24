@@ -213,12 +213,12 @@ func TestSelf_Refresh(t *testing.T) {
 		t.Errorf("dialled %v", f.dialed)
 	}
 	log := buf.String()
-	if n := strings.Count(log, `msg="Own address" `); n != 5 {
+	if n := strings.Count(log, `msg="own address" `); n != 5 {
 		t.Errorf("%d first-run lines:\n%s", n, log)
 	}
 	for _, l := range []string{
-		`level=INFO msg="Own address" addr=203.0.113.9 source=lookup asn=64500 prefix=203.0.113.0/24 network="Example 64500"`,
-		`level=INFO msg="Own address" addr=192.0.2.77 source=fetcher asn=0 prefix="" network=""`,
+		`level=INFO msg="own address" addr=203.0.113.9 source=lookup asn=64500 prefix=203.0.113.0/24 network="Example 64500"`,
+		`level=INFO msg="own address" addr=192.0.2.77 source=fetcher asn=0 prefix="" network=""`,
 	} {
 		if !strings.Contains(log, l) {
 			t.Errorf("missing %q in:\n%s", l, log)
@@ -249,17 +249,17 @@ func TestSelf_Refresh(t *testing.T) {
 	}
 	log = buf.String()
 	for _, l := range []string{
-		`level=INFO msg="Own address new" addr=203.0.113.10 source=lookup asn=64500`,
-		`level=INFO msg="Own address no longer detected" addr=203.0.113.9 source=lookup`,
-		`level=INFO msg="Own address no longer detected" addr=2001:db8::9 source=lookup`,
-		`level=INFO msg="Own address moved network" addr=198.51.100.4 asn_was=64500 asn=64501`,
-		`level=INFO msg="Own address lookup found no IPv6 route" family=v6`,
+		`level=INFO msg="own address new" addr=203.0.113.10 source=lookup asn=64500`,
+		`level=INFO msg="own address no longer detected" addr=203.0.113.9 source=lookup`,
+		`level=INFO msg="own address no longer detected" addr=2001:db8::9 source=lookup`,
+		`level=INFO msg="own address moved network" addr=198.51.100.4 asn_was=64500 asn=64501`,
+		`level=INFO msg="own address lookup found no IPv6 route" family=v6`,
 	} {
 		if !strings.Contains(log, l) {
 			t.Errorf("missing %q in:\n%s", l, log)
 		}
 	}
-	if strings.Contains(log, `msg="Own address" `) || strings.Contains(log, "WARN") ||
+	if strings.Contains(log, `msg="own address" `) || strings.Contains(log, "WARN") ||
 		strings.Contains(log, "192.0.2.77") || strings.Contains(log, "2001:db8::53") {
 		t.Errorf("unchanged addresses or a warning logged:\n%s", log)
 	}
@@ -310,10 +310,10 @@ func TestSelf_LookupsFailKeepStored(t *testing.T) {
 	}
 	log := buf.String()
 	for _, l := range []string{
-		`level=WARN msg="Own address lookup failed" family=v4`,
-		`level=WARN msg="Own address lookup failed" family=v6`,
-		`level=WARN msg="Own address DNS lookup failed" fqdn=example.com`,
-		`level=INFO msg="Own address" addr=203.0.113.9 source=lookup asn=64500`,
+		`level=WARN msg="own address lookup failed" family=v4`,
+		`level=WARN msg="own address lookup failed" family=v6`,
+		`level=WARN msg="own address DNS lookup failed" fqdn=example.com`,
+		`level=INFO msg="own address" addr=203.0.113.9 source=lookup asn=64500`,
 	} {
 		if !strings.Contains(log, l) {
 			t.Errorf("missing %q in:\n%s", l, log)
@@ -385,7 +385,7 @@ func TestSelf_NoPublic(t *testing.T) {
 	if len(rows) != 1 || rows[0].Host != "example.com" {
 		t.Errorf("rows %+v", rows)
 	}
-	if !strings.Contains(buf.String(), `level=ERROR msg="No public address of this host known, abusers are served empty"`) {
+	if !strings.Contains(buf.String(), `level=ERROR msg="no public address of this host known, abusers are served empty"`) {
 		t.Errorf("no error line:\n%s", buf.String())
 	}
 	if !NewNever(NeverOptions{Self: rows, AllowDocs: true}).NoSelf() {
@@ -453,9 +453,9 @@ func TestSelf_Sites(t *testing.T) {
 	}
 	log := buf.String()
 	for _, l := range []string{
-		`level=WARN msg="Site address DNS lookup failed" domain=example.net`,
-		`level=INFO msg="Site address" addr=192.0.2.80 source=dns asn=0 prefix="" network="" host=example.com`,
-		`level=INFO msg="Own address" addr=198.51.100.4 source=iface`,
+		`level=WARN msg="site address DNS lookup failed" domain=example.net`,
+		`level=INFO msg="site address" addr=192.0.2.80 source=dns asn=0 prefix="" network="" host=example.com`,
+		`level=INFO msg="own address" addr=198.51.100.4 source=iface`,
 	} {
 		if !strings.Contains(log, l) {
 			t.Errorf("missing %q in:\n%s", l, log)

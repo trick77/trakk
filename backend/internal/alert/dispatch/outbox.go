@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/toolkit/notify"
 
 	"github.com/trick77/trakk/backend/internal/alert"
@@ -74,8 +75,8 @@ func (e *Engine) dispatch(ctx context.Context, now time.Time) error {
 			errs = append(errs, err)
 		}
 		if failure != "" {
-			e.log.Warn("Notification not delivered, tried again later", "channel", ch, "alerts", len(items),
-				"error", failure)
+			e.log.Warn("notification not delivered, tried again later", "channel", ch, "alerts", len(items),
+				logging.Err(errors.New(failure)))
 		}
 		if failure != "" {
 			for _, a := range items {

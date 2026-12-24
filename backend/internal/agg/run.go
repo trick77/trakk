@@ -111,9 +111,9 @@ func Run(ctx context.Context, st *store.Store, o Options) {
 		alert.Fail(o.Report, alert.JobAgg, err)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			o.Log.Warn("Aggregates failed, retried at the next wake", "built", built, logging.Err(err))
+			o.Log.Warn("aggregates failed, retried at the next wake", "built", built, logging.Err(err))
 		case built > 0:
-			o.Log.Info("Aggregates built", "site_days", built, "took", time.Since(start).Round(time.Millisecond).String())
+			o.Log.Info("aggregates built", "site_days", built, "took", time.Since(start))
 		}
 	}
 }
@@ -201,7 +201,7 @@ func (j *job) pass(ctx context.Context, last int64) (int, error) {
 		built++
 		if time.Since(logged) >= progressEvery {
 			logged = time.Now()
-			j.log.Info("Aggregates building", "done", built, "of", len(todo),
+			j.log.Info("aggregates building", "done", built, "of", len(todo),
 				"day", time.UnixMilli(w.day*dayMS).UTC().Format(time.DateOnly))
 		}
 		if !run.Sleep(ctx, j.yield) {

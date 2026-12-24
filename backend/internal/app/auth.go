@@ -131,7 +131,7 @@ func (a *Auth) HandleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := apix.ClientIP(a.TrustedHops)(r)
 	if !secret.Match(tok, a.AdminToken) {
-		slog.WarnContext(r.Context(), "Admin token sign-in refused", "ip", ip)
+		slog.WarnContext(r.Context(), "admin token sign-in refused", "ip", ip)
 		apix.Error(w, http.StatusUnauthorized, "wrong token")
 		return
 	}
@@ -143,7 +143,7 @@ func (a *Auth) HandleToken(w http.ResponseWriter, r *http.Request) {
 		apix.ServerError(w, r, err)
 		return
 	}
-	slog.InfoContext(r.Context(), "Admin token sign-in", "ip", ip)
+	slog.InfoContext(r.Context(), "admin token sign-in", "ip", ip)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -189,7 +189,7 @@ func NewAuth(cfg Config) (*Auth, error) {
 		return nil, err
 	}
 	if !cfg.OIDCConfigured() && !cfg.TokenConfigured() && !cfg.AuthDisabled {
-		slog.Warn("Neither OIDC nor BACKEND_ADMIN_TOKEN is configured: the dashboard answers 401 until one is")
+		slog.Warn("neither OIDC nor BACKEND_ADMIN_TOKEN is configured: the dashboard answers 401 until one is")
 	}
 	if cfg.AuthDisabled {
 		slog.Warn("BACKEND_AUTH_DISABLED: the dashboard is open to anyone reaching this port")

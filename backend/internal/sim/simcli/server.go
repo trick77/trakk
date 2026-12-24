@@ -101,7 +101,7 @@ func (s *Server) Backfill(ctx context.Context, st *store.Store) error {
 	}
 	stats, err := sim.Backfill(ctx, st, s.World, o)
 	if err == nil {
-		slog.Info("Simulated history written", "days", s.Knobs.Days, "seed", s.Knobs.Seed, "scale", s.Knobs.Scale,
+		slog.Info("simulated history written", "days", s.Knobs.Days, "seed", s.Knobs.Seed, "scale", s.Knobs.Scale,
 			"stats", stats.String())
 	}
 	return err

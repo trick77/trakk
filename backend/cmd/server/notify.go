@@ -72,12 +72,12 @@ func sendersFor(cfg app.Config, mode runMode, c alert.Config, wired map[string]d
 	}
 	if rec != nil {
 		if len(c.Channels) > 0 {
-			slog.Info("Simulated traffic: alerts are recorded, no channel is sent to")
+			slog.Info("simulated traffic: alerts are recorded, no channel is sent to")
 		}
 		return rec.Senders(c)
 	}
 	if len(c.Channels) > 0 {
-		slog.Info("Simulated traffic: alert messages are dropped, no channel is sent to")
+		slog.Info("simulated traffic: alert messages are dropped, no channel is sent to")
 	}
 	out := map[string]dispatch.Sender{}
 	for _, ch := range c.Channels {
@@ -90,7 +90,7 @@ func sendersFor(cfg app.Config, mode runMode, c alert.Config, wired map[string]d
 type dropped struct{ channel alert.Channel }
 
 func (s dropped) Deliver(ctx context.Context, title, _ string, _ alert.Severity) []dispatch.Delivery {
-	slog.Debug("Simulated traffic: alert message dropped", "channel", s.channel.Name, "title", title)
+	slog.Debug("simulated traffic: alert message dropped", "channel", s.channel, "title", title)
 	return []dispatch.Delivery{{Service: s.channel.Service, Err: ctx.Err()}}
 }
 
@@ -124,20 +124,20 @@ func loadNotify(cfg app.Config, reg *sites.Registry) (alert.Config, map[string]d
 	c, senders := dispatch.Wire(alert.Load(cfg.NotifyFile, k))
 	switch {
 	case !c.Configured:
-		slog.Info("No notify file: alerts are recorded with the default rules, nothing is sent",
+		slog.Info("no notify file: alerts are recorded with the default rules, nothing is sent",
 			"notify_file", cfg.NotifyFile)
 	case len(c.Faults) > 0:
 		for _, f := range c.Faults {
-			slog.Warn("Notify file fault", "notify_file", cfg.NotifyFile, "fault", f)
+			slog.Warn("notify file fault", "notify_file", cfg.NotifyFile, "fault", f)
 		}
-		slog.Warn("Notify file has faults: nothing is sent, alerts are recorded with the default rules "+
+		slog.Warn("notify file has faults: nothing is sent, alerts are recorded with the default rules "+
 			"(server -notify-check lists the faults)", "notify_file", cfg.NotifyFile, "faults", len(c.Faults))
 	case !c.Enabled:
-		slog.Info("Notifications switched off in the notify file: alerts are recorded, nothing is sent")
+		slog.Info("notifications switched off in the notify file: alerts are recorded, nothing is sent")
 	}
 	if !c.Defaulted {
 		for _, r := range c.Rules {
-			slog.Info("Alert rule", "rule", r.Name, "on", r.Spec.ID, "state", ruleState(c, r))
+			slog.Info("alert rule", "rule", r.Name, "on", r.Spec.ID, "state", ruleState(c, r))
 		}
 	}
 	return c, senders

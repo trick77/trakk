@@ -73,7 +73,7 @@ func loadSessionSecret(dir string) ([]byte, error) {
 		// No hard links here (some SMB, CIFS or FUSE mounts): the secret is created in place, as before.
 		return createSessionSecret(path, s)
 	}
-	slog.Info("Session secret created", "file", path)
+	slog.Info("session secret created", "path", path)
 	return s, nil
 }
 
@@ -102,7 +102,7 @@ func createSessionSecret(path string, s []byte) ([]byte, error) {
 		_ = os.Remove(path)
 		return nil, fmt.Errorf("writing the session secret: %w", err)
 	}
-	slog.Info("Session secret created", "file", path)
+	slog.Info("session secret created", "path", path)
 	return s, nil
 }
 
@@ -128,7 +128,7 @@ func readSessionSecret(path string) ([]byte, error) {
 		if err := os.Chmod(path, 0o600); err != nil {
 			return nil, fmt.Errorf("%s is readable by others and cannot be restricted: %w", path, err)
 		}
-		slog.Warn("Session secret was readable by others, restricted to its owner", "file", path)
+		slog.Warn("session secret was readable by others, restricted to its owner", "path", path)
 	}
 	return s, nil
 }

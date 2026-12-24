@@ -82,6 +82,11 @@ func main() {
 		fmt.Print(apiKeyText(key, hash, os.Getenv("PUBLIC_FQDN"))) // nor on this one
 		return
 	}
+	// A bad config or flag is a line of the same shape; serve sets the configured level. -notify-check and -notify-test
+	// answer a person.
+	if !*notifyCheck && !*notifyTest {
+		_ = setupLogging("") // the default level cannot fail
+	}
 	cfg, err := app.LoadConfig(os.Getenv)
 	if err != nil {
 		slog.Error("config", logging.Err(err))
@@ -103,7 +108,7 @@ func main() {
 	}
 	var simulated *simcli.Server
 	if mode == simRun {
-		k := sim.ReadKnobs(os.Getenv, func(s string) { slog.Warn(s) })
+		k := sim.ReadKnobs(os.Getenv, func(s string) { slog.Warn("simulator knob not usable", "fault", s) })
 		if simulated, err = simcli.NewServer(k, time.Now()); err == nil {
 			err = simulated.Configure(&cfg)
 		}
@@ -123,6 +128,14 @@ func main() {
 		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}
+	slog.Info("stopped")
+}
+
+// setupLogging makes every line one ECS JSON object on stderr, at level (empty: info).
+func setupLogging(level string) error {
+	_, err := logging.Setup(logging.Options{Level: level, LevelVar: "BACKEND_LOG_LEVEL", Format: logging.ECS,
+		Service: "trakk"})
+	return err
 }
 
 // runMode is how the server was started: a normal run, or one of the simulator's development modes.
@@ -170,10 +183,10 @@ func checkDataDir(cfg app.Config, mode runMode) error {
 			return err
 		}
 		if cfg.RefDataDisabled {
-			slog.Warn("The reference cache held the simulator's made-up data: discarded, and with "+
+			slog.Warn("the reference cache held the simulator's made-up data: discarded, and with "+
 				"BACKEND_REFDATA_DISABLED=true nothing replaces it (server -demo keeps it)", "dir", refDir)
 		} else {
-			slog.Warn("The reference cache held the simulator's made-up data: discarded, the real data is fetched",
+			slog.Warn("the reference cache held the simulator's made-up data: discarded, the real data is fetched",
 				"dir", refDir)
 		}
 	}
@@ -182,7 +195,7 @@ func checkDataDir(cfg app.Config, mode runMode) error {
 			return fmt.Errorf("%s was written by the simulator (%s): its events are synthetic, a deployment never "+
 				"runs on it", cfg.DataDir, sim.OwnerFile)
 		}
-		slog.Warn("SIMULATED DATA: this data directory was written by the simulator, its events are synthetic "+
+		slog.Warn("simulated data: this data directory was written by the simulator, its events are synthetic "+
 			"(server -demo serves it as such; delete the directory for a real one)", "data_dir", cfg.DataDir,
 			"marker", sim.OwnerFile)
 	}
@@ -221,10 +234,10 @@ func apiKeyText(key, hash, fqdn string) string {
 }
 
 func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
-	if _, err := logging.Setup(logging.Options{Level: cfg.LogLevel, LevelVar: "BACKEND_LOG_LEVEL"}); err != nil {
+	if err := setupLogging(cfg.LogLevel); err != nil {
 		return err
 	}
-	slog.Info("starting Trakk", "version", version.String(), "public_fqdn", cfg.PublicFQDN, "data_dir", cfg.DataDir,
+	slog.Info("starting", "version", version.String(), "public_fqdn", cfg.PublicFQDN, "data_dir", cfg.DataDir,
 		"conf_dir", cfg.ConfDir)
 	if err := checkDataDir(cfg, mode); err != nil {
 		return err
@@ -270,7 +283,7 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 		for i, p := range own {
 			names[i] = p.Name
 		}
-		slog.Info("Own probes loaded", "probes_file", cfg.ProbesFile, "names", strings.Join(names, ", "))
+		slog.Info("own probes loaded", "probes_file", cfg.ProbesFile, "names", strings.Join(names, ", "))
 	}
 	ref := refdata.New(refdata.Options{Dir: filepath.Join(cfg.DataDir, "ref"), Report: board, Own: own})
 	verifier := refdata.NewVerifier(nil, 3*time.Second)
@@ -301,7 +314,7 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 		return fmt.Errorf("model: %w", err)
 	}
 	if client == nil {
-		slog.Info("No model configured (LLMWIRE_* key unset): the dashboard shows computed text only")
+		slog.Info("no model configured (LLMWIRE_* key unset): the dashboard shows computed text only")
 	}
 	model := llm.New(st, llm.Options{Client: client, Model: cfg.LLMModel, DailyCalls: int64(cfg.LLMDailyCalls),
 		DailyTokens: int64(cfg.LLMDailyTokens)})
@@ -423,7 +436,7 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 		Abusers: &abuse.Handler{Store: st, Job: abusers, KeyHashes: cfg.AbusersKeys, Enforce: cfg.AbusersEnforce,
 			TrustedHops: cfg.TrustedHops},
 		Ready: []httpx.Check{{Name: "db", Run: st.Ping}}}))
-	slog.Info("listening", "addr", cfg.Addr, "sites", len(reg.All()))
+	slog.Info("started", "listen_addr", cfg.Addr, "sites", len(reg.All()))
 	err = httpx.Serve(ctx, srv, httpDrain)
 	if !stopWithin(stopBG, &wg, bgStop) {
 		slog.Warn("background work still running at the shutdown budget, the writer's tail may be lost")
@@ -469,7 +482,7 @@ func stopWithin(stop func(), wg *sync.WaitGroup, limit time.Duration) bool {
 func loadSites(ctx context.Context, cfg app.Config, st *store.Store) (*sites.Registry, error) {
 	path, legacy := cfg.SitesPath()
 	if legacy {
-		slog.Warn("Sites file read from the data directory, where it no longer belongs: move it to the conf directory "+
+		slog.Warn("sites file read from the data directory, where it no longer belongs: move it to the conf directory "+
 			"(compose.yaml mounts ./conf at /conf), the fallback goes in a later release", "sites_file", path,
 			"move_to", cfg.SitesFile)
 	}
@@ -482,16 +495,16 @@ func loadSites(ctx context.Context, cfg app.Config, st *store.Store) (*sites.Reg
 	}
 	switch _, statErr := os.Stat(path); {
 	case errors.Is(statErr, fs.ErrNotExist):
-		slog.Warn("Sites file missing: the collector refuses every event and the dashboard lists no domain until it "+
+		slog.Warn("sites file missing: the collector refuses every event and the dashboard lists no domain until it "+
 			"exists (docs/sites.example.json in the repo, restart after writing it)", "sites_file", path)
 	case len(cs) == 0:
-		slog.Warn("Sites file lists no site: the collector refuses every event", "sites_file", path)
+		slog.Warn("sites file lists no site: the collector refuses every event", "sites_file", path)
 	default:
 		domains := make([]string, 0, len(cs))
 		for _, c := range cs {
 			domains = append(domains, c.Domain)
 		}
-		slog.Info("Sites loaded", "sites_file", path, "domains", strings.Join(domains, ","))
+		slog.Info("sites loaded", "sites_file", path, "domains", strings.Join(domains, ","))
 	}
 	rows, err := st.SyncSites(ctx, sites.Rows(cs))
 	if err != nil {
@@ -537,7 +550,7 @@ func seedDemo(ctx context.Context, st *store.Store, cfg app.Config, days int) er
 	}
 	switch {
 	case n > 0 && sim.Owned(cfg.DataDir):
-		slog.Info("Demo: the data directory holds the simulator's history already, served as it is")
+		slog.Info("the data directory holds the simulator's history already, served as it is", "area", "demo")
 		return nil
 	case n > 0:
 		return fmt.Errorf("-demo refuses %s: its database holds events and the simulator did not write it (no %s); "+
@@ -554,13 +567,14 @@ func seedDemo(ctx context.Context, st *store.Store, cfg app.Config, days int) er
 		}
 		defer func() { _ = os.RemoveAll(tmp) }()
 		refDir = tmp
-		slog.Warn("Demo traffic is classified with the simulator's reference data, which the refresh then replaces: " +
-			"the classifier's first pass re-decides the last two days (BACKEND_REFDATA_DISABLED=true keeps it)")
+		slog.Warn("demo traffic is classified with the simulator's reference data, which the refresh then replaces: "+
+			"the classifier's first pass re-decides the last two days (BACKEND_REFDATA_DISABLED=true keeps it)",
+			"area", "demo")
 	}
 	stats, err := simcli.Demo(ctx, st, days, refDir, slog.Default())
 	if err != nil {
 		return err
 	}
-	slog.Info("Demo traffic written", "days", days, "stats", stats.String())
+	slog.Info("demo traffic written", "area", "demo", "days", days, "stats", stats.String())
 	return nil
 }

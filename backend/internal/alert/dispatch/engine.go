@@ -95,7 +95,7 @@ func New(o Options) *Engine {
 	if e.sending {
 		for _, ch := range o.Config.Channels {
 			if o.Senders[ch.Name] == nil {
-				e.log.Warn("Notification channel not sendable: this build has no sender for it, nothing is sent there",
+				e.log.Warn("notification channel not sendable: this build has no sender for it, nothing is sent there",
 					"channel", ch)
 			}
 		}
@@ -110,7 +110,7 @@ func (e *Engine) Run(ctx context.Context) {
 	defer func() { <-said }()
 	for wait := time.Duration(0); run.Sleep(ctx, wait); wait = Every {
 		if err := e.Step(ctx, time.Now()); err != nil && ctx.Err() == nil {
-			e.log.Warn("Alerts step failed, retried at the next", logging.Err(err))
+			e.log.Warn("alerts step failed, retried at the next", logging.Err(err))
 		}
 	}
 }

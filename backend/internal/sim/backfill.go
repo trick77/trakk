@@ -237,7 +237,7 @@ func Backfill(ctx context.Context, st *store.Store, w *World, o BackfillOptions)
 		if err := b.settle(classify); err != nil {
 			return b.stats, err
 		}
-		b.log.Info("Simulated day written", "day", t.Format(time.DateOnly), "events", b.stats.Events)
+		b.log.Info("simulated day written", "day", t.Format(time.DateOnly), "events", b.stats.Events)
 		t = next
 	}
 	if fresh {

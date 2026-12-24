@@ -403,8 +403,8 @@ func (d *dayBuild) prevSessions(ctx context.Context, q store.Queryer, noRaw, wri
 			d.keep, d.keepSaved = keep, true
 			return nil
 		}
-		slog.Warn("Aggregates: a day left mid-write whose day before has no raw is rebuilt without its carried "+
-			"sessions: visits over its midnight count on both days", "site", d.site,
+		slog.Warn("a day left mid-write whose day before has no raw is rebuilt without its carried "+
+			"sessions: visits over its midnight count on both days", "area", "aggregates", "site_id", d.site,
 			"day", time.UnixMilli(d.day*dayMS).UTC().Format(time.DateOnly))
 		d.keep = map[store.AggAddrKey]int64{}
 		return nil

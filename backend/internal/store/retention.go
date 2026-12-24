@@ -305,7 +305,7 @@ func (s *Store) PurgeRaw(ctx context.Context, o RetentionOptions, now time.Time)
 				}
 				if time.Since(logged) >= purgeProgress {
 					logged = time.Now()
-					log.Info("Raw purge deleting", "deleted", total, "site", site,
+					log.Info("raw purge deleting", "deleted", total, "site_id", site,
 						"day", time.UnixMilli(day*dayMS).UTC().Format(time.DateOnly))
 				}
 				if !run.Sleep(ctx, retentionYield) {
@@ -424,14 +424,14 @@ type capWarn struct {
 }
 
 var capWarnings = [...]string{
-	capNotBuilt: "Size cap reached: the site's oldest raw day's figures are not built, its raw from there stays until " +
+	capNotBuilt: "size cap reached: the site's oldest raw day's figures are not built, its raw from there stays until " +
 		"they are",
-	capNotDue: "Size cap waits: the day after the site's oldest raw day is not due for building yet, no aggregate goes " +
+	capNotDue: "size cap waits: the day after the site's oldest raw day is not due for building yet, no aggregate goes " +
 		"and the database stays over the cap until it is",
-	capUnnamed: "Size cap waits: a day of the site's waits for the bot list, its raw stays and the cap passes over it " +
+	capUnnamed: "size cap waits: a day of the site's waits for the bot list, its raw stays and the cap passes over it " +
 		"(its older figures read meanwhile), no aggregate goes and the database may stay over the cap until a list is " +
 		"loaded",
-	capUnnamedEnds: "Size cap waits: a day of the site's waits for the bot list and has no figures to read meanwhile, " +
+	capUnnamedEnds: "size cap waits: a day of the site's waits for the bot list and has no figures to read meanwhile, " +
 		"the site's raw from there stays, no aggregate goes and the database may stay over the cap until a list is " +
 		"loaded",
 }
@@ -731,7 +731,7 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 			if err != nil {
 				return total, err
 			}
-			note(noteFloor, floor > target, "days", CapTail, "at_least_mb", floor>>20, "max_mb", maxBytes>>20)
+			note(noteFloor, floor > target, "days", CapTail, "at_least_bytes", floor, "max_bytes", maxBytes)
 			if floor > target {
 				return total, coverErr
 			}
@@ -784,8 +784,8 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 					seen[k] = true
 					if last, ok := stalls[k]; !ok || last != stalled.at {
 						stalls[k] = stalled.at
-						log.Warn(capWarnings[stalled.why], "site", stalled.site, "day",
-							time.UnixMilli(stalled.at*dayMS).UTC().Format(time.DateOnly), "max_mb", maxBytes>>20)
+						log.Warn(capWarnings[stalled.why], "site_id", stalled.site, "day",
+							time.UnixMilli(stalled.at*dayMS).UTC().Format(time.DateOnly), "max_bytes", maxBytes)
 					}
 				}
 				continue
@@ -795,8 +795,8 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 			}
 			if !warned {
 				warned = true
-				log.Warn("Size cap reached: deleting the oldest "+step.what, "from",
-					time.UnixMilli(day*dayMS).UTC().Format(time.DateOnly), "max_mb", maxBytes>>20)
+				log.Warn("size cap reached: deleting the oldest data", "data", step.what, "from",
+					time.UnixMilli(day*dayMS).UTC().Format(time.DateOnly), "max_bytes", maxBytes)
 			}
 			if !run.Sleep(ctx, retentionYield) {
 				return total, ctx.Err()
@@ -807,7 +807,7 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 		}
 	}
 	if used > target {
-		note(noteTail, true, "days", CapTail, "max_mb", maxBytes>>20)
+		note(noteTail, true, "days", CapTail, "max_bytes", maxBytes)
 	} else {
 		clear(notes)
 	}
@@ -816,8 +816,8 @@ func (s *Store) EnforceCap(ctx context.Context, o RetentionOptions, now time.Tim
 
 // The warnings that the cap cannot reach its target (RetentionOptions.capNotes' keys).
 const (
-	noteFloor = "Size cap reached: the last days' raw and the actor classes alone exceed it, the aggregates stay"
-	noteTail  = "Size cap reached: the last days alone exceed it, they stay"
+	noteFloor = "size cap reached: the last days' raw and the actor classes alone exceed it, the aggregates stay"
+	noteTail  = "size cap reached: the last days alone exceed it, they stay"
 )
 
 // ErrVacuumStalled is Vacuum giving up: steps that hand no free page back.
@@ -999,10 +999,10 @@ func logWaits(log *slog.Logger, last map[int64]PurgeWait, waits []PurgeWait) {
 		}
 		day := time.UnixMilli(w.Day * dayMS).UTC().Format(time.DateOnly)
 		if w.Cut {
-			log.Warn("Raw purge stopped: the day's raw is cut and its figures are partial, nothing builds it; "+
-				"its raw and the newer stay until age retention", "site", w.Site, "day", day)
+			log.Warn("raw purge stopped: the day's raw is cut and its figures are partial, nothing builds it; "+
+				"its raw and the newer stay until age retention", "site_id", w.Site, "day", day)
 		} else {
-			log.Info("Raw purge waits for the aggregate job", "site", w.Site, "day", day)
+			log.Info("raw purge waits for the aggregate job", "site_id", w.Site, "day", day)
 		}
 	}
 	clear(last)
@@ -1027,7 +1027,7 @@ func (s *Store) RunRetention(ctx context.Context, o RetentionOptions) {
 	// runs without it: deleted pages are reused by new rows (the cap counts the rows, not the file), the file does
 	// not shrink.
 	if inc, err := s.Incremental(ctx); err == nil && !inc {
-		o.Log.Warn("Database not in incremental auto-vacuum mode: retention frees pages for reuse, the file does not " +
+		o.Log.Warn("database not in incremental auto-vacuum mode: retention frees pages for reuse, the file does not " +
 			"shrink (switch with PRAGMA auto_vacuum = INCREMENTAL; VACUUM; while Trakk is stopped)")
 	}
 	// The purge's first start, kept across restarts: the grace runs from it. Until it is recorded the purge deletes
@@ -1041,13 +1041,13 @@ func (s *Store) RunRetention(ctx context.Context, o RetentionOptions) {
 		if err != nil {
 			if !armWarned && ctx.Err() == nil {
 				armWarned = true
-				o.Log.Warn("Raw purge not armed, no raw is purged until it is", logging.Err(err))
+				o.Log.Warn("raw purge not armed, no raw is purged until it is", logging.Err(err))
 			}
 			return
 		}
 		armed = true
 		if from := at.Add(PurgeGrace); o.RawDays > 0 && o.Now().Before(from) {
-			o.Log.Info("Raw purge in its grace: raw events older than raw_days are deleted from", "raw_days", o.RawDays,
+			o.Log.Info("raw purge in its grace: raw events older than raw_days are deleted from", "raw_days", o.RawDays,
 				"from", from.Format(time.RFC3339))
 		}
 	}
@@ -1081,7 +1081,7 @@ func (s *Store) RunRetention(ctx context.Context, o RetentionOptions) {
 		deleted = deleted + n
 		alert.Fail(o.Report, alert.JobPurge, purgeErr)
 		if n > 0 {
-			o.Log.Info("Raw purge done", "deleted", n, "took", time.Since(start).Round(time.Millisecond).String())
+			o.Log.Info("raw purge done", "deleted", n, "took", time.Since(start))
 		}
 		logWaits(o.Log, waiting, waits)
 		n, err := s.EnforceCap(ctx, o, o.Now())
@@ -1098,10 +1098,10 @@ func (s *Store) RunRetention(ctx context.Context, o RetentionOptions) {
 				next = retentionYield
 				if shrinking.IsZero() {
 					shrinking = began
-					o.Log.Info("Vacuum continues over the next rounds", "free_pages", left)
+					o.Log.Info("vacuum continues over the next rounds", "free_pages", left)
 				}
 			case !shrinking.IsZero():
-				o.Log.Info("Vacuum done", "took", time.Since(shrinking).Round(time.Second).String(), "stalled", verr != nil)
+				o.Log.Info("vacuum done", "took", time.Since(shrinking), "stalled", verr != nil)
 				shrinking = time.Time{}
 			}
 		}
@@ -1110,9 +1110,9 @@ func (s *Store) RunRetention(ctx context.Context, o RetentionOptions) {
 		err = errors.Join(append(errs, purgeErr)...)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			o.Log.Warn("Retention failed", logging.Err(err))
+			o.Log.Warn("retention failed", logging.Err(err))
 		case deleted > 0:
-			o.Log.Info("Retention done", "deleted", deleted, "vacuum_took", vacuumed.Round(time.Millisecond).String())
+			o.Log.Info("retention done", "deleted", deleted, "vacuum_took", vacuumed)
 		}
 	}
 }

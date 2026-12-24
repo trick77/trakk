@@ -137,14 +137,14 @@ func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, 
 	if s.o.FQDN != "" {
 		as, err := s.resolve(ctx, s.o.FQDN)
 		if err != nil {
-			s.o.Log.Warn("Own address DNS lookup failed", "fqdn", s.o.FQDN, logging.Err(err))
+			s.o.Log.Warn("own address DNS lookup failed", "fqdn", s.o.FQDN, logging.Err(err))
 		}
 		for _, a := range as {
 			add(a, "dns", "", now)
 		}
 	}
 	if as, err := s.o.Interfaces(); err != nil {
-		s.o.Log.Warn("Own interface addresses unreadable", logging.Err(err))
+		s.o.Log.Warn("own interface addresses unreadable", logging.Err(err))
 	} else {
 		for _, a := range as {
 			add(a, "iface", "", now)
@@ -169,7 +169,7 @@ func (s *Self) Refresh(ctx context.Context, st *store.Store) ([]store.SelfAddr, 
 	// it still lapses under selfForget; once lapsed, a site's answer makes it a site address.
 	for _, sa := range s.resolveSites(ctx) {
 		if sa.err != nil {
-			s.o.Log.Warn("Site address DNS lookup failed", "domain", sa.domain, logging.Err(sa.err))
+			s.o.Log.Warn("site address DNS lookup failed", "domain", sa.domain, logging.Err(sa.err))
 		}
 		for _, a := range sa.addrs {
 			if r, ok := own[a.Unmap().String()]; ok {
@@ -275,7 +275,7 @@ func (s *Self) logChanges(nets *refdata.Networks, found map[string]store.SelfAdd
 		// A site's address proves nothing about this host: the site may run on another server.
 		public = public || r.Host == ""
 		if !s.logged {
-			line("Own address", "Site address", r)
+			line("own address", "site address", r)
 		}
 	}
 	if s.logged {
@@ -283,26 +283,26 @@ func (s *Self) logChanges(nets *refdata.Networks, found map[string]store.SelfAdd
 			was, ok := s.last[r.Addr]
 			switch {
 			case !ok:
-				line("Own address new", "Site address new", r)
+				line("own address new", "site address new", r)
 			case was.Host != r.Host && r.Host != "":
-				s.o.Log.Info("Address now a site's", "addr", r.Addr, "host", r.Host)
+				s.o.Log.Info("address now a site's", "addr", r.Addr, "host", r.Host)
 			case was.Host != r.Host:
-				s.o.Log.Info("Address now this host's", "addr", r.Addr, "host", was.Host)
+				s.o.Log.Info("address now this host's", "addr", r.Addr, "host", was.Host)
 			case was.ASN != r.ASN && r.Host != "":
-				s.o.Log.Info("Site address moved network", "addr", r.Addr, "asn_was", was.ASN, "asn", r.ASN,
+				s.o.Log.Info("site address moved network", "addr", r.Addr, "asn_was", was.ASN, "asn", r.ASN,
 					"host", r.Host)
 			case was.ASN != r.ASN:
-				s.o.Log.Info("Own address moved network", "addr", r.Addr, "asn_was", was.ASN, "asn", r.ASN)
+				s.o.Log.Info("own address moved network", "addr", r.Addr, "asn_was", was.ASN, "asn", r.ASN)
 			}
 		}
 		for _, r := range sortedRows(s.last) {
 			if _, ok := found[r.Addr]; !ok {
-				line("Own address no longer detected", "Site address gone", r)
+				line("own address no longer detected", "site address gone", r)
 			}
 		}
 	}
 	if !public {
-		s.o.Log.Error("No public address of this host known, abusers are served empty")
+		s.o.Log.Error("no public address of this host known, abusers are served empty")
 	}
 	s.logged, s.last = true, found
 }
@@ -339,9 +339,9 @@ func (s *Self) lookup(ctx context.Context, family string) (netip.Addr, bool) {
 		lastErr = err
 	}
 	if family == "v6" && noRoute(lastErr) {
-		s.o.Log.Info("Own address lookup found no IPv6 route", "family", family, logging.Err(lastErr))
+		s.o.Log.Info("own address lookup found no IPv6 route", "family", family, logging.Err(lastErr))
 	} else {
-		s.o.Log.Warn("Own address lookup failed", "family", family, logging.Err(lastErr))
+		s.o.Log.Warn("own address lookup failed", "family", family, logging.Err(lastErr))
 	}
 	return netip.Addr{}, false
 }

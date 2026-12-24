@@ -199,7 +199,7 @@ func (w *Writer) write(ctx context.Context, evs []store.Event, hours []int64) {
 		err := w.insertRetry(ctx, chunk)
 		alert.Fail(w.Report, alert.JobWriter, err)
 		if err != nil {
-			w.log.Error("Event batch write failed, events dropped", "events", len(chunk), logging.Err(err))
+			w.log.Error("event batch write failed, events dropped", "events", len(chunk), logging.Err(err))
 			type key struct{ site, hour int64 }
 			lost := map[key]*store.IngestStat{}
 			for i, e := range chunk {
@@ -237,7 +237,7 @@ func (w *Writer) insertRetry(ctx context.Context, chunk []store.Event) error {
 		if err = w.insert(ctx, chunk); err == nil || attempt == writeAttempts {
 			return err
 		}
-		w.log.Warn("Event batch write failed, retrying", "events", len(chunk), "attempt", attempt, logging.Err(err))
+		w.log.Warn("event batch write failed, retrying", "events", len(chunk), "attempt", attempt, logging.Err(err))
 		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():

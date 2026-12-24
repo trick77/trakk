@@ -124,7 +124,7 @@ func (c *Classifier) RunNames(ctx context.Context) {
 		if err == nil {
 			return
 		}
-		c.log().Warn("Naming the stored events failed, tried again", "in", nameRetry.String(), logging.Err(err))
+		c.log().Warn("naming the stored events failed, tried again", "retry_in", nameRetry, logging.Err(err))
 		if !run.Sleep(ctx, nameRetry) {
 			return
 		}
@@ -141,7 +141,7 @@ func (c *Classifier) NameRaw(ctx context.Context) error {
 		return err
 	}
 	if b := c.bots(); b == nil || len(b.Providers) == 0 {
-		c.log().Info("Naming the stored events waits for the bot list", "up to", nameListWait.String())
+		c.log().Info("naming the stored events waits for the bot list", "max_wait", nameListWait)
 		for deadline := time.Now().Add(nameListWait); b == nil || len(b.Providers) == 0; b = c.bots() {
 			wait := time.Until(deadline)
 			if wait <= 0 {
@@ -190,7 +190,6 @@ func (c *Classifier) NameRaw(ctx context.Context) error {
 	if err := c.DB.MarkSvcNamed(ctx, c.now()); err != nil {
 		return err
 	}
-	c.log().Info("Bot list names stamped on the stored events", "events", total,
-		"took", time.Since(start).Round(time.Millisecond).String())
+	c.log().Info("bot list names stamped on the stored events", "events", total, "took", time.Since(start))
 	return nil
 }

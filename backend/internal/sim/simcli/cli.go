@@ -48,7 +48,7 @@ func Main(ctx context.Context, args []string, getenv func(string) string, stdout
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	k := sim.ReadKnobs(getenv, func(s string) { log.Warn(s) })
+	k := sim.ReadKnobs(getenv, func(s string) { log.Warn("simulator knob not usable", "fault", s) })
 	fl := flag.NewFlagSet("sim "+args[0], flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	seed := fl.Uint64("seed", k.Seed, "the world's seed (BACKEND_SIM_SEED)")
@@ -257,7 +257,7 @@ func liveCmd(ctx context.Context, k sim.Knobs, target string, rate float64, dur 
 		s.FeedKey = key
 	}
 	l := sim.NewLive(w, time.Now(), k.Speed)
-	log.Info("Live traffic starts", "target", target, "scale", w.Scale, "speed", k.Speed)
+	log.Info("live traffic starts", "target", target, "scale", w.Scale, "speed", k.Speed)
 	s, err := sim.Send(ctx, l, sim.SendOptions{Target: target, For: dur, Log: log})
 	_, _ = fmt.Fprintln(out, "live:", s)
 	return err
@@ -323,7 +323,7 @@ func scratchHistory(ctx context.Context, k sim.Knobs, log *slog.Logger) (*store.
 	if err != nil {
 		return fail(err)
 	}
-	log.Info("History backfilled", "days", k.Days, "stats", s.String())
+	log.Info("history backfilled", "days", k.Days, "stats", s.String())
 	return st, w, cleanup, nil
 }
 

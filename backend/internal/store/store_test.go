@@ -329,8 +329,8 @@ func TestRunRetention_VacuumBudget(t *testing.T) {
 		mu.Lock()
 		out := logs.String()
 		mu.Unlock()
-		if strings.Contains(out, "Vacuum done") {
-			if !strings.Contains(out, "Vacuum continues over the next rounds") {
+		if strings.Contains(out, "vacuum done") {
+			if !strings.Contains(out, "vacuum continues over the next rounds") {
 				t.Errorf("done in one round:\n%s", out)
 			}
 			break

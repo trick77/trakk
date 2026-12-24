@@ -142,7 +142,7 @@ func (d *Data) removeStaleTemps() {
 		stale, _ := filepath.Glob(filepath.Join(d.o.Dir, f+".*.tmp"))
 		for _, p := range stale {
 			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-				d.o.Log.Warn("Stale reference data download not removed", "path", p, logging.Err(err))
+				d.o.Log.Warn("stale reference data download not removed", "path", p, logging.Err(err))
 			}
 		}
 	}
@@ -151,16 +151,16 @@ func (d *Data) removeStaleTemps() {
 func (d *Data) installBots(b *Bots) {
 	d.SetBots(b)
 	b = d.Bots()
-	d.o.Log.Info("Bot list loaded", "services", len(b.Providers))
+	d.o.Log.Info("bot list loaded", "services", len(b.Providers))
 	if len(b.clashed) > 0 {
 		// Both stay: the probe by its address and client, the list's name with its own meaning; the figures share it.
-		d.o.Log.Warn("Own probe named like a bot list service or agent: name it apart", "names",
+		d.o.Log.Warn("own probe named like a bot list service or agent: name it apart", "names",
 			strings.Join(b.clashed, ", "))
 	}
 	d.logRejected("bot list", b.Rejected)
 	// Info, not Warn: an agent left out costs a name, never an address.
 	if r := b.RejectedAgents; r.Count > 0 {
-		d.o.Log.Info("Bot list agents left out: of no use, a name taken, another purpose or a second listing",
+		d.o.Log.Info("bot list agents left out: of no use, a name taken, another purpose or a second listing",
 			"count", r.Count, "first", strings.Join(r.First, ", "))
 	}
 }
@@ -173,13 +173,13 @@ func (d *Data) installNetworks(n *Networks) {
 
 func (d *Data) installCountries(c *Countries) {
 	d.countries.Store(c)
-	d.o.Log.Info("Country data loaded", "countries", len(c.Codes), "prefixes", c.table.Len())
+	d.o.Log.Info("country data loaded", "countries", len(c.Codes), "prefixes", c.table.Len())
 	d.logRejected("country data", c.Rejected)
 }
 
 func (d *Data) logRejected(what string, r Rejected) {
 	if r.Count > 0 {
-		d.o.Log.Warn("Reference data rejected as implausibly broad or unreadable", "data", what, "count", r.Count,
+		d.o.Log.Warn("reference data rejected as implausibly broad or unreadable", "data", what, "count", r.Count,
 			"first", strings.Join(r.First, ", "))
 	}
 }
@@ -305,7 +305,7 @@ func (d *Data) loaded(file string) bool {
 
 func (d *Data) warn(what string, err error) {
 	if err != nil {
-		d.o.Log.Warn("Reference data refresh failed, keeping the last good copy", "data", what, logging.Err(err))
+		d.o.Log.Warn("reference data refresh failed, keeping the last good copy", "data", what, logging.Err(err))
 	}
 }
 

@@ -218,7 +218,7 @@ func (s *Service) Run(ctx context.Context) {
 		}
 		err := s.work(ctx, j)
 		if err != nil && ctx.Err() == nil {
-			s.o.Log.Warn("Model job failed", "job", j.key, logging.Err(err))
+			s.o.Log.Warn("model job failed", "job", j.key, logging.Err(err))
 		}
 		s.done(j.key, err)
 	}
@@ -293,7 +293,7 @@ func (s *Service) call(ctx context.Context, site int64, schemaName string, schem
 	bctx, bcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer bcancel()
 	if berr := s.st.AddUsage(bctx, book); berr != nil {
-		s.o.Log.Warn("Model usage not booked", logging.Err(berr))
+		s.o.Log.Warn("model usage not booked", logging.Err(berr))
 	}
 	if err != nil {
 		return "", err

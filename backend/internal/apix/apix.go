@@ -46,9 +46,9 @@ func TooMany(w http.ResponseWriter, retryAfter time.Duration) {
 func ServerError(w http.ResponseWriter, r *http.Request, err error) {
 	ctx := r.Context()
 	if errors.Is(ctx.Err(), context.Canceled) {
-		slog.WarnContext(ctx, "Request cancelled", logging.Err(err))
+		slog.WarnContext(ctx, "request cancelled", logging.Err(err))
 	} else {
-		slog.ErrorContext(ctx, "Request failed", logging.Err(err))
+		slog.ErrorContext(ctx, "request failed", logging.Err(err))
 	}
 	Error(w, http.StatusInternalServerError, "internal server error")
 }
