@@ -82,14 +82,14 @@ const lastCall = (path: string) =>
 beforeEach(() => localStorage.clear());
 afterEach(() => setFetcher(null));
 
-describe("sign-in", () => {
+describe("login", () => {
   const cover = () =>
     document.querySelector('img[src="/dashboard/login-cover.webp"]');
   const tokenBox = () => screen.getByLabelText("Admin token");
 
   it("links to the login on 401 and never redirects itself", async () => {
     start("/dashboard/", { me: 401 });
-    const link = await screen.findByRole("link", { name: "Sign in" });
+    const link = await screen.findByRole("link", { name: "Log in" });
     expect(link).toHaveAttribute("href", "/api/auth/login");
     expect(calls).toEqual(["/api/me", "/api/auth/methods"]);
     // The token below it, folded away.
@@ -113,7 +113,7 @@ describe("sign-in", () => {
       me: 401,
       methods: { oidc: true, token: false },
     });
-    await screen.findByRole("link", { name: "Sign in" });
+    await screen.findByRole("link", { name: "Log in" });
     expect(screen.queryByLabelText("Admin token")).toBeNull();
     unmount();
 
@@ -122,10 +122,10 @@ describe("sign-in", () => {
       methods: { oidc: false, token: true },
     });
     await screen.findByLabelText("Admin token");
-    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByText("Use the admin token instead")).toBeNull();
     await waitFor(() => expect(tokenBox()).toHaveFocus());
-    const form = screen.getByRole("form", { name: "Admin token sign-in" });
+    const form = screen.getByRole("form", { name: "Admin token login" });
     expect(form).toHaveAttribute("method", "post");
     expect(form).toHaveAttribute("action", "/api/auth/token");
     expect(form).toHaveTextContent("BACKEND_ADMIN_TOKEN");
@@ -133,11 +133,11 @@ describe("sign-in", () => {
 
     start("/dashboard/", { me: 401, methods: { oidc: false, token: false } });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Sign-in is not configured",
+      "Login is not configured",
     );
   });
 
-  it("signs in with the admin token and loads the dashboard", async () => {
+  it("logs in with the admin token and loads the dashboard", async () => {
     start("/dashboard/", {
       me: 401,
       methods: { oidc: false, token: true },
@@ -149,7 +149,7 @@ describe("sign-in", () => {
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     expect(await screen.findByText(`dev${SEP}`, asIs)).toBeInTheDocument();
     expect(calls.filter((c) => c === "/api/me")).toHaveLength(2);
-    // The signed-in dashboard never fetches the art.
+    // The logged-in dashboard never fetches the art.
     expect(cover()).toBeNull();
     // Nor shows the chip: the header keeps the plain wordmark.
     expect(document.querySelector('img[src$="icon.svg"]')).toBeNull();
@@ -157,13 +157,13 @@ describe("sign-in", () => {
 
   it("says why a token was refused, never echoing it", async () => {
     for (const [status, text] of [
-      [400, "could not read the sign-in form"],
+      [400, "could not read the login form"],
       [401, "That is not the admin token."],
-      [403, "refused a sign-in sent from another site"],
+      [403, "refused a login sent from another site"],
       [404, "not enabled on this server"],
       [413, "That value is too long to be the admin token."],
       [429, "Too many attempts. Wait 30 s and try again."],
-      [500, "The server could not process the sign-in. Try again."],
+      [500, "The server could not process the login. Try again."],
     ] as const) {
       const { unmount } = start("/dashboard/", {
         me: 401,
@@ -200,7 +200,7 @@ describe("sign-in", () => {
       "Could not reach the server.",
     );
     cleanup();
-    // A signed-in user outside the group: said, nothing else asked.
+    // A logged-in user outside the group: said, nothing else asked.
     start("/dashboard/", { me: 403 });
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "not in the group",
@@ -208,7 +208,7 @@ describe("sign-in", () => {
     expect(calls).toEqual(["/api/me"]);
   });
 
-  it("swaps to sign-in when a dashboard call says the session is gone", async () => {
+  it("swaps to login when a dashboard call says the session is gone", async () => {
     window.history.replaceState(null, "", "/dashboard/");
     const fx = fixtureFetch();
     setFetcher((u, i) =>
@@ -218,9 +218,9 @@ describe("sign-in", () => {
     );
     render(<App />);
     expect(
-      await screen.findByRole("link", { name: "Sign in" }),
+      await screen.findByRole("link", { name: "Log in" }),
     ).toBeInTheDocument();
-    // The dashboard had named its domain; the sign-in card is the plain name.
+    // The dashboard had named its domain; the login card is the plain name.
     expect(document.title).toBe("Trakk");
   });
 });

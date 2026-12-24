@@ -9,7 +9,7 @@ async function boot() {
   // false in a production build, so the import and the fixtures drop out.
   if (import.meta.env.DEV && import.meta.env.MODE === "fixtures") {
     const { fixtureFetch } = await import("./fixtures");
-    // ?signed-out shows the sign-in card; "fixture-token" signs in.
+    // ?signed-out shows the login card; "fixture-token" logs in.
     const out = new URLSearchParams(window.location.search).has("signed-out");
     setFetcher(fixtureFetch({ delayMs: 250, me: out ? 401 : 200, token: 204 }));
   }

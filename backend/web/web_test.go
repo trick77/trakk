@@ -72,7 +72,7 @@ func TestTracker(t *testing.T) {
 	}
 }
 
-// The build as it ships: the shell links the icon under the mount, the sign-in card's files are in the embed, the
+// The build as it ships: the shell links the icon under the mount, the login card's files are in the embed, the
 // tracker is the minified one. Only a built embed can say so: ship check builds the UI before the Go tests.
 func TestHandler_ServesTheBuild(t *testing.T) {
 	if _, err := embedded.Open("dist/index.html"); err != nil {

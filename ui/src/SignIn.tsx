@@ -13,14 +13,14 @@ const PRIMARY =
 function refusal(res: Response): string {
   switch (res.status) {
     case 400:
-      return "The server could not read the sign-in form. Reload the page and try again.";
+      return "The server could not read the login form. Reload the page and try again.";
     case 401:
       return "That is not the admin token.";
     // The CSRF guard: the post did not come from this site's own page.
     case 403:
-      return "The server refused a sign-in sent from another site. Open the dashboard at its own address and try again.";
+      return "The server refused a login sent from another site. Open the dashboard at its own address and try again.";
     case 404:
-      return "Sign-in with the admin token is not enabled on this server.";
+      return "Login with the admin token is not enabled on this server.";
     case 413:
       return "That value is too long to be the admin token.";
     case 429: {
@@ -30,17 +30,17 @@ function refusal(res: Response): string {
         : "Too many attempts. Wait a moment and try again.";
     }
   }
-  return "The server could not process the sign-in. Try again.";
+  return "The server could not process the login. Try again.";
 }
 
-// The sign-in card's body: the methods this server offers, the single
+// The login card's body: the methods this server offers, the single
 // sign-on link first, the admin token as the fallback.
 export function SignIn({
   onSignedIn,
   lost = false,
 }: {
   onSignedIn: () => void;
-  // A token sign-in was accepted, yet the session check after it found no
+  // A token login was accepted, yet the session check after it found no
   // session: the browser did not keep the cookie. Said once, never retried.
   lost?: boolean;
 }) {
@@ -60,7 +60,7 @@ export function SignIn({
   if (methods.state === "loading")
     return (
       <p className="m-0 text-[13.5px] text-muted" aria-busy="true">
-        Checking how to sign in…
+        Checking how to log in…
       </p>
     );
   if (methods.state === "failed")
@@ -73,7 +73,7 @@ export function SignIn({
   if (!oidc && !token)
     return (
       <p role="alert" className="m-0 text-[13.5px] text-ink-dim">
-        Sign-in is not configured on this server.
+        Login is not configured on this server.
       </p>
     );
   return (
@@ -86,7 +86,7 @@ export function SignIn({
       )}
       {oidc && (
         <a href="/api/auth/login" className={PRIMARY}>
-          Sign in
+          Log in
         </a>
       )}
       {oidc && token && (
@@ -145,7 +145,7 @@ function TokenForm({
     <form
       method="post"
       action="/api/auth/token"
-      aria-label="Admin token sign-in"
+      aria-label="Admin token login"
       className="mt-3 flex flex-col gap-2.5 text-left"
       onSubmit={(e) => void submit(e)}
     >

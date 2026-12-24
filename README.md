@@ -24,7 +24,7 @@ Trakk is part of the analysis: it works from what Trakk has already worked out a
   what an address is up to. Every figure is computed without it; the model never produces a number.
 - **Harmless to your site.** The script is about 9 kB gzipped, sends in the background, and caps and backs off on its
   own. If Trakk is down, your pages and your backend do not notice.
-- **One container.** A single image behind your reverse proxy, with its database inside and sign-in by OIDC or an
+- **One container.** A single image behind your reverse proxy, with its database inside and login by OIDC or an
   admin token: `docker compose up -d`.
 
 ![Bots by address, each with what it does, and one opened: a script walking the API without a valid key](docs/img/visitor.png)
@@ -64,7 +64,7 @@ only: never together, never with `PUBLIC_FQDN` set.
 
 ### Simulated traffic
 
-`make sim` runs the UI against a simulated world: the real server on a temporary data directory, sign-in off, a
+`make sim` runs the UI against a simulated world: the real server on a temporary data directory, login off, a
 seeded history backfilled through the real collector and classifier, then advancing live each time the dashboard
 asks; Vite's dev server starts once that server answers on its port (a port in use stops `make sim` with a message)
 and proxies to it, and Ctrl-C stops both. `make sim-server` is the server alone, for curl or a second UI. Its
@@ -145,19 +145,19 @@ A deployment from before `conf/` keeps its `data/sites.json`: Trakk reads it whi
 warns at every start. Move it: `mkdir -p conf && mv data/sites.json conf/`, update `compose.yaml` (it mounts
 `./conf`), then `sudo chown -R 65532:65532 conf`.
 
-`.env` holds only what differs from the defaults: the host name (`PUBLIC_FQDN`) and a sign-in method, the admin
+`.env` holds only what differs from the defaults: the host name (`PUBLIC_FQDN`) and a login method, the admin
 token above, the OIDC client (`BACKEND_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, optionally `_ADMIN_GROUP`), or
 both (next section). Optionally `LLMWIRE_MIMO_API_KEY` adds the model's briefing and readings. Everything else has a
 default that suits the compose file. [`.env.example`](.env.example) is the complete list: every variable, its
 default and what it does; copy a line from there into `.env` only to change it.
 
-### Sign-in
+### Login
 
-The dashboard signs in with OIDC (`BACKEND_OIDC_*`), with an admin token (`BACKEND_ADMIN_TOKEN`, 32 to 2048 bytes,
-`openssl rand -hex 32`), or with either: the sign-in card offers what is configured. With `PUBLIC_FQDN` set Trakk
+The dashboard logs in with OIDC (`BACKEND_OIDC_*`), with an admin token (`BACKEND_ADMIN_TOKEN`, 32 to 2048 bytes,
+`openssl rand -hex 32`), or with either: the login card offers what is configured. With `PUBLIC_FQDN` set Trakk
 refuses to start with neither. The token is the way in when the identity provider is down; its session is named
 `admin`. The session cookie is signed with a key derived from a session secret together with the token: changing
-either signs everyone out. The secret is `BACKEND_SESSION_SECRET`, or, left empty, one Trakk makes at first start and
+either logs everyone out. The secret is `BACKEND_SESSION_SECRET`, or, left empty, one Trakk makes at first start and
 keeps in `data/session.secret` (owner-only; a data directory Trakk cannot write stops the start). Token attempts are
 spaced a second apart per address or IPv6 /64, half a second per IPv4 /24 or IPv6 /48 and a quarter of a second
 across all callers: at most 4 guesses a second in all. Past a short queue they get a 429 with `Retry-After`.
@@ -422,7 +422,7 @@ private or reserved ranges never are either.
 
 ### Read-only API key
 
-Lets an agent or a script on another machine read the dashboard's API without signing in. Create a key and its hash
+Lets an agent or a script on another machine read the dashboard's API without logging in. Create a key and its hash
 with
 
 ```sh

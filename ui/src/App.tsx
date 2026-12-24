@@ -11,9 +11,9 @@ type Auth =
   | { state: "denied" }
   | { state: "failed"; message: string };
 
-// Sign-in first: /api/me decides. A 401 shows the sign-in card, a 403 the
+// Login first: /api/me decides. A 401 shows the login card, a 403 the
 // no-access screen; neither redirects on its own, so nothing can loop. A
-// token sign-in asks /api/me once more (round).
+// token login asks /api/me once more (round).
 export default function App() {
   const [auth, setAuth] = useState<Auth>({ state: "checking" });
   const [round, setRound] = useState(0);
@@ -44,8 +44,8 @@ export default function App() {
   }, [round]);
 
   if (auth.state === "in") return <Dashboard me={auth.me} />;
-  // The art only behind sign-in and no access: never fetched while the
-  // session is checked, so a signed-in visitor never loads it.
+  // The art only behind login and no access: never fetched while the
+  // session is checked, so a logged-in visitor never loads it.
   const art = auth.state === "out" || auth.state === "denied";
   return (
     <main className="flex min-h-screen items-center justify-center p-6">
@@ -62,7 +62,7 @@ export default function App() {
       )}
       <div className="panel card gate w-full max-w-[420px] text-center">
         <h1 className="wordmark m-0 mb-3 flex items-center justify-center gap-2.5">
-          {/* The app icon as the card's chip; the signed-in header keeps
+          {/* The app icon as the card's chip; the logged-in header keeps
               the plain wordmark. */}
           <img
             src={`${basePath(window.location.pathname)}icon.svg`}
@@ -93,7 +93,7 @@ export default function App() {
         )}
         {auth.state === "denied" && (
           <p role="alert" className="m-0 text-[13.5px] text-ink-dim">
-            You are signed in, but not in the group that may see this dashboard.
+            You are logged in, but not in the group that may see this dashboard.
             Ask the administrator to add you.
           </p>
         )}

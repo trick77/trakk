@@ -24,7 +24,7 @@ import (
 
 const testToken = "0123456789abcdef0123456789abcdef-admin"
 
-// tokenAuth builds the sign-in from vars; without BACKEND_DATA_DIR in them its session secret is made in a new
+// tokenAuth builds the login from vars; without BACKEND_DATA_DIR in them its session secret is made in a new
 // temporary directory.
 func tokenAuth(t *testing.T, vars map[string]string) *Auth {
 	t.Helper()
@@ -124,7 +124,7 @@ const (
 	testAbusersKey = "zq-abusers-key-of-a-firewall"
 )
 
-// apiAuth is a sign-in with testAPIKey configured and a session of its group's member. Refused keys are never held
+// apiAuth is a login with testAPIKey configured and a session of its group's member. Refused keys are never held
 // up unless a test sets apiTurns.
 func apiAuth(t *testing.T) (*Auth, *http.Cookie) {
 	t.Helper()
@@ -191,7 +191,7 @@ func TestGuardAPI_Refuses(t *testing.T) {
 
 	r = httptest.NewRequest("GET", "/api/dash/overview", nil)
 	r.SetBasicAuth("x", testAPIKey)
-	if w := do(h, r); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "not signed in") {
+	if w := do(h, r); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "not logged in") {
 		t.Errorf("right key as Basic password: %d %q", w.Code, w.Body)
 	}
 	r.AddCookie(session)
@@ -375,7 +375,7 @@ func TestTokenRotation(t *testing.T) {
 			"BACKEND_DATA_DIR": t.TempDir()}
 		w := do(routes(t, tokenAuth(t, vars)), tokenPost("token="+testToken))
 		if w.Code != http.StatusNoContent {
-			t.Fatalf("sign-in: %d", w.Code)
+			t.Fatalf("login: %d", w.Code)
 		}
 		session := w.Result().Cookies()[0]
 		get := func(a *Auth) int {

@@ -69,7 +69,7 @@ function FailuresPanel() {
 }
 
 // A website's server, beside its pages: its endpoints and why their calls
-// fail (a sign-in answered 200 is told by its reason alone).
+// fail (a login answered 200 is told by its reason alone).
 export function Endpoints() {
   return (
     <>

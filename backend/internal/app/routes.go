@@ -70,7 +70,7 @@ func Build(rt Routes) http.Handler {
 		mux.Handle("GET /api/abusers", rt.Abusers)
 	}
 
-	// The dashboard's API and sign-in keep the CSRF guard (kit's CrossOrigin: a cross-site POST riding the session
+	// The dashboard's API and login keep the CSRF guard (kit's CrossOrigin: a cross-site POST riding the session
 	// cookie is refused, the dashboard's own same-origin one passes). Methods and the token form sit outside the
 	// session guard: they are how a caller without a session gets one. Only the dashboard's reads also take an API
 	// key, and only a request carrying one leaves the CSRF guard out.
@@ -87,7 +87,7 @@ func Build(rt Routes) http.Handler {
 			mux.Handle(p, h)
 		}
 		// A mux of its own: what passes the CSRF guard by its bearer key reaches the dashboard's reads, never the
-		// sign-in.
+		// login.
 		dash := http.NewServeMux()
 		if rt.Dash != nil {
 			dash.Handle("GET /api/dash/{endpoint}", rt.Auth.GuardAPI(rt.Dash))

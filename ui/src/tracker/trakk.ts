@@ -259,7 +259,7 @@ const isObj = (v: unknown): v is object => !!v && typeof v === "object";
 const URL_KEY = /^(url|ref|src|href)$/;
 
 // A URL as it is sent. The fragment goes unless it is a client-side route
-// ("#/", "#!"): sign-in callbacks and magic links carry tokens there. Go's
+// ("#/", "#!"): login callbacks and magic links carry tokens there. Go's
 // url.Parse refuses a malformed escape in the path or fragment, so a stray
 // "%" is escaped and one cut in half by the clip is dropped. A browser
 // leaves "|" and "^" in a path as they are; Go then escapes the whole path

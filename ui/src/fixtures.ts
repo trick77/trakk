@@ -2520,7 +2520,7 @@ export type FixtureOptions = {
   me?: 200 | 401 | 403;
   // What /api/auth/methods offers; both by default.
   methods?: { oidc: boolean; token: boolean };
-  // The answer to a token sign-in; 204 signs in ("fixture-token" only).
+  // The answer to a token login; 204 logs in ("fixture-token" only).
   token?: 204 | 400 | 401 | 403 | 404 | 413 | 429 | 500;
   // false: a 204 whose session the browser does not keep (/api/me stays
   // 401).
@@ -2557,7 +2557,7 @@ export function fixtureFetch(opt: FixtureOptions = {}) {
         ? json(
             {
               detail:
-                me === 401 ? "not signed in" : "not in the dashboard group",
+                me === 401 ? "not logged in" : "not in the dashboard group",
             },
             me,
           )
@@ -2580,7 +2580,7 @@ export function fixtureFetch(opt: FixtureOptions = {}) {
     }
     if (u.pathname === "/api/auth/logout")
       return new Response(null, { status: 204 });
-    if (me === 401) return json({ detail: "not signed in" }, 401);
+    if (me === 401) return json({ detail: "not logged in" }, 401);
     if (me === 403) return json({ detail: "not in the dashboard group" }, 403);
     const site = q.get("site") || "";
     const feed = SITES.find((s) => s.site === site)?.server != null;
