@@ -342,37 +342,39 @@ export default function Dashboard({ me }: { me: Me }) {
   return (
     <>
       <header className="topbar">
-        <span className="wordmark">Trakk</span>
-        <nav aria-label="This domain">
-          {(isApi
-            ? (["dash", "calls", "bots", "health", "log", "domain"] as const)
-            : (["dash", "humans", "bots", "health", "log", "domain"] as const)
-          ).map(pageLink)}
-        </nav>
-        <span className="h-5 w-px flex-none bg-border" />
-        <nav aria-label="Every domain">
-          {(["alerts", "abusers"] as const).map(pageLink)}
-        </nav>
-        <span className="flex-1" />
-        <span className="text-[13px] whitespace-nowrap text-muted">
-          <span className="max-[1099px]:hidden">
-            {me.name}
-            {SEP}
+        <div className="topbar-in">
+          <span className="wordmark">Trakk</span>
+          <nav aria-label="This domain">
+            {(isApi
+              ? (["dash", "calls", "bots", "health", "log", "domain"] as const)
+              : (["dash", "humans", "bots", "health", "log", "domain"] as const)
+            ).map(pageLink)}
+          </nav>
+          <span className="h-5 w-px flex-none bg-border" />
+          <nav aria-label="Every domain">
+            {(["alerts", "abusers"] as const).map(pageLink)}
+          </nav>
+          <span className="flex-1" />
+          <span className="text-[13px] whitespace-nowrap text-muted">
+            <span className="max-[1099px]:hidden">
+              {me.name}
+              {SEP}
+            </span>
+            <button
+              title={`Signed in as ${me.name}`}
+              type="button"
+              className="link !text-[13px] !text-muted hover:!text-ink"
+              onClick={() => {
+                api.logout().finally(() => window.location.reload());
+              }}
+            >
+              Sign out
+            </button>
           </span>
-          <button
-            title={`Signed in as ${me.name}`}
-            type="button"
-            className="link !text-[13px] !text-muted hover:!text-ink"
-            onClick={() => {
-              api.logout().finally(() => window.location.reload());
-            }}
-          >
-            Sign out
-          </button>
-        </span>
+        </div>
       </header>
 
-      <main className="mx-auto max-w-[1400px] px-6 pt-[22px] pb-20">
+      <main className="mx-auto max-w-[1400px] px-6 pt-[22px] pb-20 max-[1100px]:px-4">
         {sites.error && <ErrorBox error={sites.error} />}
         {!sites.error && !list && <Skeleton h={56} label="Loading domains" />}
         {list && list.length === 0 && (
