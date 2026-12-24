@@ -237,10 +237,8 @@ body {
   @media (max-width: 1099px) {
     padding: 5px 7px;
   }
-  /* Nine links with three-digit live counts: 4px and a 10px bar gap ran
-     Sign out 21 px past the bar's padding at 820, 3px and 8px end it 5 px
-     inside; at 768 3px ran it 47 px past, 2px with no gap between links and
-     a 4px bar gap end it 3 px inside (measured). */
+  /* Tighter in two steps, with the bar's gap: eight links and Sign out
+     leave 227 px free at 820 and 223 px at 768 (measured). */
   @media (max-width: 899px) {
     padding: 5px 3px;
   }
@@ -252,20 +250,6 @@ body {
 .topbar nav a[aria-current="page"] {
   background: var(--color-active);
   color: var(--color-ink);
-}
-.live-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-online);
-  display: inline-block;
-  box-shadow: 0 0 0 0 rgba(90, 160, 106, 0.6);
-  animation: pulse 2s ease-out infinite;
-}
-@keyframes pulse {
-  to {
-    box-shadow: 0 0 0 9px rgba(90, 160, 106, 0);
-  }
 }
 
 .panel {
@@ -1437,7 +1421,6 @@ table.t tr.ab-detail td {
   .bl .r > i,
   .strip i,
   .hours i,
-  .live-dot,
   .skeleton {
     animation: none;
   }

@@ -15,7 +15,7 @@ import {
 } from "./api";
 import { AbusersPage } from "./AbusersPage";
 import { AlertsPage } from "./AlertsPage";
-import { SEP, num } from "./format";
+import { SEP } from "./format";
 import { useApi } from "./hooks";
 import { LogPage } from "./LogPage";
 import { countedFor, useOverview } from "./Overview";
@@ -244,7 +244,7 @@ export default function Dashboard({ me }: { me: Me }) {
   const scope: Scope | null = shown
     ? { site: shown.site, range: shown.range, aud, cmp: shown.cmp }
     : null;
-  // On every page: the head's live counts are its.
+  // On every page: the filter bar's period is its.
   const ov = useOverview(scope);
   const counted = countedFor(ov, aud);
   // One answer for every page that shows classes; it ignores the audience.
@@ -354,27 +354,6 @@ export default function Dashboard({ me }: { me: Me }) {
           {(["alerts", "abusers"] as const).map(pageLink)}
         </nav>
         <span className="flex-1" />
-        {ov.data && (
-          // Below 900 px "automated" says "bots", the menu's word for the
-          // same classes: with it the bar needed 790 px and pushed Sign out
-          // past a 768 px window (three-digit counts: up to 900 px).
-          // Words, not a tooltip: an iPad has no hover.
-          <span className="flex items-center text-[13px] whitespace-nowrap text-muted">
-            <i className="live-dot mr-[7px]" />
-            <span>
-              <b className="font-medium text-ink tabular-nums">
-                {num(ov.data.live.humans)}
-              </b>{" "}
-              humans<span className="max-[1099px]:hidden"> online</span>
-              {SEP}
-              <b className="font-medium text-ink tabular-nums">
-                {num(ov.data.live.automated)}
-              </b>{" "}
-              <span className="max-[900px]:hidden">automated</span>
-              <span className="min-[900px]:hidden">bots</span>
-            </span>
-          </span>
-        )}
         <span className="text-[13px] whitespace-nowrap text-muted">
           <span className="max-[1099px]:hidden">
             {me.name}
