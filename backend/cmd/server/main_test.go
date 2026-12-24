@@ -98,3 +98,22 @@ func TestAbusersKeyText(t *testing.T) {
 		t.Errorf("without host:\n%s\nwant\n%s", got, want)
 	}
 }
+
+// -new-api-key prints the key, a curl line with the real key and host, and the hash; without a host the line names
+// the variable and says so.
+func TestAPIKeyText(t *testing.T) {
+	key, hash := newFeedKey()
+	want := "key (read-only, GET /api/dash/* as Bearer): " + key + "\n" +
+		"try it: curl -H \"Authorization: Bearer " + key + "\" https://trakk.example.com/api/dash/sites\n" +
+		"add to BACKEND_API_KEY_SHA256 (comma-separated): " + hash + "\n"
+	if got := apiKeyText(key, hash, "trakk.example.com"); got != want {
+		t.Errorf("with host:\n%s\nwant\n%s", got, want)
+	}
+	want = "key (read-only, GET /api/dash/* as Bearer): " + key + "\n" +
+		"try it (PUBLIC_FQDN is not set: put this host's name in its place): " +
+		"curl -H \"Authorization: Bearer " + key + "\" https://<PUBLIC_FQDN>/api/dash/sites\n" +
+		"add to BACKEND_API_KEY_SHA256 (comma-separated): " + hash + "\n"
+	if got := apiKeyText(key, hash, ""); got != want {
+		t.Errorf("without host:\n%s\nwant\n%s", got, want)
+	}
+}

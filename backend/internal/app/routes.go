@@ -72,7 +72,8 @@ func Build(rt Routes) http.Handler {
 
 	// The dashboard's API and sign-in keep the CSRF guard (kit's CrossOrigin: a cross-site POST riding the session
 	// cookie is refused, the dashboard's own same-origin one passes). Methods and the token form sit outside the
-	// session guard: they are how a caller without a session gets one.
+	// session guard: they are how a caller without a session gets one. Only the dashboard's reads also take an API
+	// key, and only a request carrying one leaves the CSRF guard out.
 	if rt.Auth != nil {
 		guarded := http.NewServeMux()
 		guarded.HandleFunc("GET /api/auth/methods", rt.Auth.HandleMethods)
@@ -81,15 +82,32 @@ func Build(rt Routes) http.Handler {
 		guarded.HandleFunc("GET /api/auth/callback", rt.Auth.HandleCallback)
 		guarded.HandleFunc("POST /api/auth/logout", rt.Auth.HandleLogout)
 		guarded.Handle("GET /api/me", rt.Auth.Guard(http.HandlerFunc(rt.Auth.HandleMe)))
-		if rt.Dash != nil {
-			guarded.Handle("GET /api/dash/{endpoint}", rt.Auth.Guard(rt.Dash))
-		}
 		h := httpx.CrossOrigin(guarded)
-		for _, p := range []string{"/api/auth/", "/api/me", "/api/dash/"} {
+		for _, p := range []string{"/api/auth/", "/api/me"} {
 			mux.Handle(p, h)
 		}
+		// A mux of its own: what passes the CSRF guard by its bearer key reaches the dashboard's reads, never the
+		// sign-in.
+		dash := http.NewServeMux()
+		if rt.Dash != nil {
+			dash.Handle("GET /api/dash/{endpoint}", rt.Auth.GuardAPI(rt.Dash))
+		}
+		mux.Handle("/api/dash/", crossOriginUnlessBearer(dash))
 	}
 	return chain(mux, rt.TrustedHops)
+}
+
+// crossOriginUnlessBearer is the CSRF guard for requests without a bearer key. One with a key is under no Origin
+// rule: a browser never sends that header by itself, so there is no cross-site request to ride.
+func crossOriginUnlessBearer(h http.Handler) http.Handler {
+	guarded := httpx.CrossOrigin(h)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := httpx.Bearer(r); ok {
+			h.ServeHTTP(w, r)
+			return
+		}
+		guarded.ServeHTTP(w, r)
+	})
 }
 
 // postOnly answers anything but POST (the preflight is CORS's) with 405.

@@ -50,6 +50,7 @@ var (
 	healthcheckFlag = flag.Bool("healthcheck", false, "probe the local /readyz and exit 0 (ready) or 1 (not)")
 	newKeyFlag      = flag.Bool("new-feed-key", false, "print a new feed key and the hash the sites file takes, then exit")
 	newAbusersKey   = flag.Bool("new-abusers-key", false, "print a new abusers list key and the hash BACKEND_ABUSERS_KEY_SHA256 takes, then exit")
+	newAPIKey       = flag.Bool("new-api-key", false, "print a new read-only API key and the hash BACKEND_API_KEY_SHA256 takes, then exit")
 	demoFlag        = flag.Int("demo", 0, "fill an empty database with this many days of simulated traffic on the configured sites (development)")
 	simFlag         = flag.Bool("sim", false, "serve a simulated world from a temporary data directory, sign-in off (development; BACKEND_SIM_* knobs, README)")
 	notifyCheck     = flag.Bool("notify-check", false, "check the notify file (BACKEND_NOTIFY_FILE) and exit 0 (no fault) or 1; sends nothing")
@@ -73,6 +74,11 @@ func main() {
 	if *newAbusersKey {
 		key, hash := newFeedKey()
 		fmt.Print(abusersKeyText(key, hash, os.Getenv("PUBLIC_FQDN"))) // config is not loaded on this path
+		return
+	}
+	if *newAPIKey {
+		key, hash := newFeedKey()
+		fmt.Print(apiKeyText(key, hash, os.Getenv("PUBLIC_FQDN"))) // nor on this one
 		return
 	}
 	cfg, err := app.LoadConfig(os.Getenv)
@@ -199,6 +205,18 @@ func abusersKeyText(key, hash, fqdn string) string {
 			"@ followed by this host's name and /api/abusers"
 	}
 	return first + "\nadd to BACKEND_ABUSERS_KEY_SHA256 (comma-separated, one per host): " + hash + "\n"
+}
+
+// apiKeyText is what -new-api-key prints: the key, a request ready to paste and the hash for BACKEND_API_KEY_SHA256.
+// Without fqdn the request names the variable in the host's place and says so.
+func apiKeyText(key, hash, fqdn string) string {
+	try := "try it: "
+	if fqdn == "" {
+		try, fqdn = "try it (PUBLIC_FQDN is not set: put this host's name in its place): ", "<PUBLIC_FQDN>"
+	}
+	return "key (read-only, GET /api/dash/* as Bearer): " + key + "\n" +
+		try + `curl -H "Authorization: Bearer ` + key + `" https://` + fqdn + "/api/dash/sites\n" +
+		"add to BACKEND_API_KEY_SHA256 (comma-separated): " + hash + "\n"
 }
 
 func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {

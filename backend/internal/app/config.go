@@ -86,6 +86,10 @@ type Config struct {
 	AbusersSelfLookup bool
 	// AbusersTooMany is the 429s on one UTC day that make an unknown automated address an offender.
 	AbusersTooMany int
+
+	// APIKeys are the SHA-256s (64 lowercase hex each) of the keys that read GET /api/dash/* without a session
+	// (Auth.GuardAPI), none of them an abusers key. Empty admits sessions only.
+	APIKeys []string
 }
 
 // LoadConfig reads the configuration through lookup, every fault at once.
@@ -121,15 +125,13 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		AbusersSelfLookup: r.Bool("BACKEND_ABUSERS_SELF_LOOKUP", true),
 		AbusersTooMany:    r.Int("BACKEND_ABUSERS_TOO_MANY", 20),
 	}
-	for _, k := range r.List("BACKEND_ABUSERS_KEY_SHA256", nil) {
-		if !sha256Hex(k) {
-			// Never the value whole: a key pasted here by mistake would land in the log.
-			r.Fail("BACKEND_ABUSERS_KEY_SHA256: %q… must be 64 lowercase hex characters (sha256sum of the key)",
+	cfg.AbusersKeys = keyHashes(r, "BACKEND_ABUSERS_KEY_SHA256")
+	cfg.APIKeys = keyHashes(r, "BACKEND_API_KEY_SHA256")
+	for _, k := range cfg.APIKeys {
+		// A firewall's key never reads the dashboard.
+		if slices.Contains(cfg.AbusersKeys, k) {
+			r.Fail("BACKEND_API_KEY_SHA256 and BACKEND_ABUSERS_KEY_SHA256 both hold %q…: make a key for each",
 				clip(k, 8))
-			continue
-		}
-		if !slices.Contains(cfg.AbusersKeys, k) {
-			cfg.AbusersKeys = append(cfg.AbusersKeys, k)
 		}
 	}
 	for _, v := range r.List("BACKEND_ABUSERS_NEVER", nil) {
@@ -246,6 +248,22 @@ const (
 	MinAdminTokenBytes = 32
 	MaxAdminTokenBytes = 2 << 10
 )
+
+// keyHashes reads the variable name as a list of key hashes, each once.
+func keyHashes(r *env.Reader, name string) []string {
+	var out []string
+	for _, k := range r.List(name, nil) {
+		if !sha256Hex(k) {
+			// Never the value whole: a key pasted here by mistake would land in the log.
+			r.Fail("%s: %q… must be 64 lowercase hex characters (sha256sum of the key)", name, clip(k, 8))
+			continue
+		}
+		if !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
 
 // sha256Hex is true for 64 lowercase hex characters.
 func sha256Hex(s string) bool {
