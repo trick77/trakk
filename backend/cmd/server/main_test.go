@@ -1,14 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/httpx"
 
 	"github.com/trick77/trakk/backend/internal/abuse"
 	"github.com/trick77/trakk/backend/internal/app"
@@ -104,6 +111,28 @@ func TestStartMode(t *testing.T) {
 		if (err == nil) != c.ok || (c.ok && m != c.want) {
 			t.Errorf("sim %v demo %d public %q: %v, %v", c.simulate, c.demo, c.cfg.PublicFQDN, m, err)
 		}
+	}
+}
+
+// A bound port logs started, a taken one returns its error and logs none.
+func TestListen(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	taken := httptest.NewServer(nil)
+	t.Cleanup(taken.Close)
+	// Ended already: a server that binds shuts down at once.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := listen(ctx, httpx.NewServer(taken.Listener.Addr().String(), nil), 2)
+	if !errors.Is(err, syscall.EADDRINUSE) || logs.Len() != 0 {
+		t.Errorf("taken port: err %v, log %q", err, logs.String())
+	}
+	err = listen(ctx, httpx.NewServer("127.0.0.1:0", nil), 2)
+	if err != nil || !strings.Contains(logs.String(), "msg=started listen_addr=127.0.0.1:0 sites=2") {
+		t.Errorf("free port: err %v, log %q", err, logs.String())
 	}
 }
 

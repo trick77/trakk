@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -436,8 +437,7 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 		Abusers: &abuse.Handler{Store: st, Job: abusers, KeyHashes: cfg.AbusersKeys, Enforce: cfg.AbusersEnforce,
 			TrustedHops: cfg.TrustedHops},
 		Ready: []httpx.Check{{Name: "db", Run: st.Ping}}}))
-	slog.Info("started", "listen_addr", cfg.Addr, "sites", len(reg.All()))
-	err = httpx.Serve(ctx, srv, httpDrain)
+	err = listen(ctx, srv, len(reg.All()))
 	if !stopWithin(stopBG, &wg, bgStop) {
 		slog.Warn("background work still running at the shutdown budget, the writer's tail may be lost")
 	}
@@ -452,6 +452,13 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 		return nil
 	}
 	return err
+}
+
+// listen serves until ctx ends and logs started once the port is bound: a taken port logs none.
+func listen(ctx context.Context, srv *http.Server, siteCount int) error {
+	return httpx.ServeReady(ctx, srv, httpDrain, func(net.Addr) {
+		slog.Info("started", "listen_addr", srv.Addr, "sites", siteCount)
+	})
 }
 
 // The shutdown budget, in order: the HTTP drain (requests in flight finish and queue their events), the background
