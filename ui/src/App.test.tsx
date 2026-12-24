@@ -311,15 +311,6 @@ describe("dashboard on a domain with a server feed", () => {
       "API clients",
     ])
       expect(within(panel("Bots")).getByText(c)).toBeInTheDocument();
-    expect(document.querySelector(".topbar")?.textContent).toContain(
-      `7 humans online${SEP}3 automated`,
-    );
-    // A narrow window says "bots" for "automated", shown in place of it.
-    const bar = document.querySelector<HTMLElement>(".topbar")!;
-    expect(within(bar).getByText("automated")).toHaveClass(
-      "max-[900px]:hidden",
-    );
-    expect(within(bar).getByText("bots")).toHaveClass("min-[900px]:hidden");
     await screen.findByText("Requests by class");
     // Every query carries the scope.
     const q = lastCall("/api/dash/overview");
@@ -1227,14 +1218,12 @@ describe("while an answer is on its way", () => {
     await waitFor(() =>
       expect(within(v).queryAllByRole("row").length).toBeGreaterThan(1),
     );
-    await waitFor(() =>
-      expect(document.querySelector(".topbar")).toHaveTextContent("online"),
-    );
+    await screen.findByText(`Unique visitors per hour`, asIs);
     hold.match = (u) => u.includes("site=lens.example.com");
     fireEvent.change(screen.getByRole("combobox", { name: "Domain" }), {
       target: { value: "lens.example.com" },
     });
-    expect(document.querySelector(".topbar")).not.toHaveTextContent("online");
+    expect(screen.queryByText(`Unique visitors per hour`, asIs)).toBeNull();
     expect(screen.queryByText(/one point per/)).toBeNull();
     expect(
       within(panel("Visitors by address")).queryAllByRole("row"),
@@ -1277,8 +1266,6 @@ describe("while an answer is on its way", () => {
     expect(
       within(panel("Visitors by address")).queryAllByRole("row"),
     ).toHaveLength(0);
-    // Who is online is the same on every page.
-    expect(document.querySelector(".topbar")).toHaveTextContent("online");
     await hold.release();
     expect(
       await screen.findByText(`Requests per hour`, asIs),
