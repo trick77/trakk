@@ -191,10 +191,21 @@ body {
   position: sticky;
   top: 0;
   z-index: 5;
+  background: rgba(27, 27, 26, 0.82);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--color-border);
+}
+/* Width and side padding are <main>'s (Dashboard.tsx): the wordmark and the
+   last item end on the panels' edges at every width. Tailwind's
+   max-[1100px] is this file's max-width: 1099px, it excludes its bound.
+   55px and the bar's border make 56. */
+.topbar-in {
   display: flex;
   align-items: center;
   gap: 18px;
-  min-height: 56px;
+  max-width: 1400px;
+  min-height: 55px;
+  margin: 0 auto;
   padding: 0 24px;
   @media (max-width: 1099px) {
     gap: 10px;
@@ -206,9 +217,6 @@ body {
   @media (max-width: 819px) {
     gap: 4px;
   }
-  background: rgba(27, 27, 26, 0.82);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--color-border);
 }
 /* Centred on the x-height band of the menu labels, not on the line box:
    with line-height 1 the serif's lowercase sits half a pixel low against
