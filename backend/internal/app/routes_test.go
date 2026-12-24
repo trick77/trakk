@@ -76,7 +76,7 @@ func TestAPIKeyRoutes(t *testing.T) {
 		return r
 	}
 	for _, e := range []string{"overview", "noteworthy", "classes", "list", "status", "clients", "visitors", "visitor",
-		"log", "domain", "error", "watch", "experience", "sites", "alerts", "abusers"} {
+		"log", "domain", "error", "watch", "experience", "sites", "alerts", "abusers", "diag"} {
 		path := "/api/dash/" + e
 		r := httptest.NewRequest("GET", path, nil)
 		r.AddCookie(session)

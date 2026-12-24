@@ -443,6 +443,28 @@ the new hash, switching the caller to the new key, then removing the old hash; r
 change needs a restart. A hash that `BACKEND_ABUSERS_KEY_SHA256` holds too refuses the start: a firewall's key never
 reads the dashboard.
 
+`GET /api/dash/diag` says why an address's events carry the class they do:
+
+```sh
+curl -H "Authorization: Bearer <key>" "https://example.com/api/dash/diag?site=example.com&addr=203.0.113.7"
+```
+
+Without parameters it answers the classifier's state alone. `site` and `addr` go together (an IPv6 address stands for
+its /64); `day` is a UTC day, `YYYY-MM-DD`, today by default; `before` takes an answer's `next` for older events.
+
+- `classifier`: the pass that runs every five minutes: when it started, ended and last succeeded, whether one is
+  running, its error, the newest event it covered (`read_upto`) and the newest stored. Events past `read_upto` may
+  still have the class they were written with.
+- `day`: the UTC day and its bounds.
+- `stored`: the day's verdict as a pass wrote it, with its reasons; `null` without one.
+- `remembered`: the classes new events of the address are stamped by. It is the state now and explains only the
+  current UTC day: `applies` is false for any other. `null` when nothing is remembered.
+- `clients`: the figures a verdict weighs, per user agent (at most 64, the most frequent). They are as of now: what the
+  next pass would see, not what the last one saw.
+- `events`: the day's events, newest first, 200 a page, with their class code (`cls`, 0 is pending) and `props` raw: a
+  browser event's context and the collector's fixed selection of headers (no cookie, no authorization), a feed
+  event's whatever the product sent. That is more than the dashboard shows, readable by whoever holds the key.
+
 ### Dashboard API
 
 `/api/dash/*` is the dashboard's own API (a session or a read-only API key required). For links into it: the log's `addr` filter takes an

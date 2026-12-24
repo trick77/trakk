@@ -49,6 +49,7 @@ Go types:
 Go types:
 
 - `dash.classInfo` (internal/dash): classInfo is one address key's stored class and its reasons for a day.
+- `dash.diagStored` (internal/dash): diagStored is the verdict a pass wrote for an address's day.
 - `store.ActorClass` (internal/store): ActorClass is one actor's class on one day, with its reasons.
 
 | Column | Type | Null | Default | PK |
@@ -324,6 +325,9 @@ Go types:
 - `classify.actorKey` (internal/classify): actorKey is one actor-day of a site: a pass's unit of work, and what an rDNS answer still pending marks.
 - `classify.uaDay` (internal/classify): uaDay is one user agent's part of an actor's day, sums over its events: the pass weighs every client of a shared address on its own.
 - `dash.actor` (internal/dash): actor is one address key's events summed over a range.
+- `dash.diagClients` (internal/dash): diagClients are the day's figures read at the fetch (as_of "now"): what the next pass would see, not what the last one saw. NewestEventID beside the pass's read_upto says whether the two can differ.
+- `dash.diagEvent` (internal/dash): diagEvent is one event of the address as the diagnostics list it.
+- `dash.diagPass` (internal/dash): diagPass is the classifier's pass: a time it never reached is left out.
 - `dash.humanKey` (internal/dash): humanKey is an address key a person used, and its network.
 - `store.Event` (internal/store): Event is one row the batch writer inserts: a browser event or a server request.
 - `store.SvcGroup` (internal/store): SvcGroup is a site-day's events of one address, client, class and name (event.svc): what the naming reads and renames (SetActorClass, NameSvcDay).

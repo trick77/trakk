@@ -8,9 +8,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/trakk/backend/internal/refdata"
 	"github.com/trick77/trakk/backend/internal/sites"
@@ -1288,5 +1291,101 @@ func TestPass_FirstPassTwoDays(t *testing.T) {
 		if _, ok := classes[ip]; !ok {
 			t.Errorf("%s on day %d: no class", ip, dd)
 		}
+	}
+}
+
+func TestPassState(t *testing.T) {
+	r := newRig(t)
+	if p := r.c.PassState(); p != (PassState{}) {
+		t.Errorf("before the first pass: %+v", p)
+	}
+	newest := func() (id int64) {
+		t.Helper()
+		if err := r.st.DB.QueryRowContext(t.Context(), `SELECT MAX(id) FROM event`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	r.insert(t, req("192.0.2.70", "curl/8", "", "/", 200, ""))
+	if err := r.c.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ok := r.c.PassState()
+	if ok.Started.IsZero() || ok.Ended.Before(ok.Started) || !ok.LastOK.Equal(ok.Ended) || ok.Running || ok.Err != "" ||
+		ok.LastID != newest() || ok.LastID == 0 || ok.Day != r.now.UnixMilli()/dayMS {
+		t.Errorf("after a pass: %+v", ok)
+	}
+
+	// A failed pass keeps what the last good one covered.
+	r.insert(t, req("192.0.2.71", "curl/8", "", "/", 200, ""))
+	r.now = r.now.Add(time.Minute)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := r.c.Pass(ctx); err == nil {
+		t.Fatal("a pass on a cancelled context succeeded")
+	}
+	if p := r.c.PassState(); p.Err == "" || p.Running || !p.Started.Equal(r.now) || !p.Ended.Equal(r.now) ||
+		!p.LastOK.Equal(ok.LastOK) || p.LastID != ok.LastID {
+		t.Errorf("after a failed pass: %+v, before it %+v", p, ok)
+	}
+
+	// Running, while a pass hangs: its second look at the clock (hasBrowser) waits.
+	now, calls := r.now, 0
+	blocked, gate, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	r.c.Now = func() time.Time { // the pass's goroutine alone calls it
+		if calls++; calls == 2 {
+			close(blocked)
+			<-gate
+		}
+		return now
+	}
+	go func() { done <- r.c.Pass(t.Context()) }()
+	waittest.Done(t, "the pass hangs", blocked)
+	if p := r.c.PassState(); !p.Running || !p.Started.Equal(now) || !p.LastOK.Equal(ok.LastOK) {
+		t.Errorf("during a pass: %+v", p)
+	}
+	release()
+	if err := waittest.Recv(t, "the pass ends", done); err != nil {
+		t.Fatal(err)
+	}
+	if p := r.c.PassState(); p.Running || p.Err != "" || !p.LastOK.Equal(now) || p.LastID != newest() {
+		t.Errorf("after the pass: %+v", p)
+	}
+}
+
+func TestRemembered(t *testing.T) {
+	r := newRig(t)
+	const ip = "192.0.2.72"
+	if _, ok := r.c.Remembered(r.site.ID, ip); ok {
+		t.Error("remembered before any pass")
+	}
+	r.insert(t,
+		req(ip, browserUA, "document", "/", 200, ""),
+		req(ip, browserUA, "script", "/assets/a.js", 200, ""),
+		store.Event{Source: "browser", Kind: "page_view", IP: ip, UA: browserUA, Props: `{"ctx":{"webdriver":false}}`},
+		store.Event{Source: "browser", Kind: "engagement", IP: ip, UA: browserUA, Props: engagedProps},
+		req(ip, "curl/8", "", "/", 200, ""))
+	if err := r.c.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	day := r.now.UnixMilli() / dayMS
+	got, ok := r.c.Remembered(r.site.ID, ip)
+	if !ok || got.Day != day || got.Class != "human" || got.UAs["curl/8"] != "unknown" || len(got.NotAPI) != 0 {
+		t.Errorf("remembered %+v, %v", got, ok)
+	}
+	got.UAs["curl/8"] = "human" // a copy: the classifier's own stays
+	if again, _ := r.c.Remembered(r.site.ID, ip); again.UAs["curl/8"] != "unknown" {
+		t.Error("the caller's change reached the classifier")
+	}
+	clients, err := r.c.ActorDay(t.Context(), r.site.ID, ip, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(clients) != 2 || clients[0].UA != browserUA || clients[0].N != 4 || clients[0].Browser != 2 ||
+		clients[0].Server != 2 || clients[0].Docs != 1 || clients[0].Assets != 1 || clients[0].Engaged != 1 ||
+		clients[1].UA != "curl/8" || clients[1].N != 1 {
+		t.Errorf("the day's clients: %+v", clients)
 	}
 }

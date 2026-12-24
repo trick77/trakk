@@ -18,6 +18,7 @@ import (
 
 	"github.com/trick77/trakk/backend/internal/abuse"
 	"github.com/trick77/trakk/backend/internal/apix"
+	"github.com/trick77/trakk/backend/internal/classify"
 	"github.com/trick77/trakk/backend/internal/ingest"
 	"github.com/trick77/trakk/backend/internal/insight"
 	"github.com/trick77/trakk/backend/internal/refdata"
@@ -46,6 +47,8 @@ type Server struct {
 	AbuseNever func(ctx context.Context) (*abuse.Never, error)
 	// AbusePass is the abusers job's last pass (abuse.Job.LastPass); nil: the endpoint leaves pass out.
 	AbusePass func() (at time.Time, complete bool, err string)
+	// Classifier is the running one, whose pass and memory diag shows; nil: diag leaves its parts out.
+	Classifier *classify.Classifier
 
 	snaps  snapshots    // the visitor tables a cursor pages through
 	stored storedCounts // the footer's raw count of the closed days
@@ -79,6 +82,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "abusers":
 		s.handleAbusers(w, r)
+		return
+	case "diag":
+		s.handleDiag(w, r)
 		return
 	}
 	h, ok := map[string]func(http.ResponseWriter, *http.Request, *query){
