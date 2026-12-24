@@ -321,6 +321,19 @@ type siteFacts struct {
 	feed, script, fetchMeta, assets bool
 }
 
+// factsNow reads a site's facts as of now, all but assets: those are a day's (hasAssets).
+func (c *Classifier) factsNow(ctx context.Context, s *sites.Site) (siteFacts, error) {
+	f := siteFacts{feed: s.HasFeed}
+	var err error
+	if f.script, err = c.hasBrowser(ctx, s.ID); err != nil {
+		return f, err
+	}
+	if s.HasFeed {
+		f.fetchMeta, err = c.hasFetchMeta(ctx, s.ID)
+	}
+	return f, err
+}
+
 func (c *Classifier) passSite(ctx context.Context, s *sites.Site, after, upto, since, today int64) (map[string]knownActor, error) {
 	// Which actors moved since the last pass, on which days: the ids written since (a rowid range), or on the
 	// first pass yesterday and today, one statement per day; and the ones waiting for an rDNS answer.
@@ -361,7 +374,6 @@ func (c *Classifier) passSite(ctx context.Context, s *sites.Site, after, upto, s
 		dayMS, after, upto, s.ID); err != nil {
 		return nil, err
 	}
-	var err error
 	c.mu.Lock()
 	for k := range c.recheck {
 		if k.site == s.ID && !seen[k] {
@@ -369,14 +381,9 @@ func (c *Classifier) passSite(ctx context.Context, s *sites.Site, after, upto, s
 		}
 	}
 	c.mu.Unlock()
-	f := siteFacts{feed: s.HasFeed}
-	if f.script, err = c.hasBrowser(ctx, s.ID); err != nil {
+	f, err := c.factsNow(ctx, s)
+	if err != nil {
 		return nil, err
-	}
-	if s.HasFeed {
-		if f.fetchMeta, err = c.hasFetchMeta(ctx, s.ID); err != nil {
-			return nil, err
-		}
 	}
 	out := map[string]knownActor{}
 	assetDays := map[int64]bool{}

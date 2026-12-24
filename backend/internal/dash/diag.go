@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/ship/kit/ratelimit"
 
 	"github.com/trick77/trakk/backend/internal/apix"
+	"github.com/trick77/trakk/backend/internal/sites"
 )
 
 // diagPage is the events one answer holds.
@@ -37,7 +38,7 @@ type diagRemembered struct {
 
 // diagAsk is one address's day, checked; before is 0 on the first page.
 type diagAsk struct {
-	site        int64
+	site        *sites.Site
 	key         string
 	day, before int64
 }
@@ -99,7 +100,7 @@ func (s *Server) parseDiag(r *http.Request) (*diagAsk, error) {
 		return nil, errors.New("addr is an address")
 	}
 	// The key the collector stores: an IPv6 address stands for its /64.
-	ask := &diagAsk{site: site.ID, key: ratelimit.Key(a.String()), day: ms(utcDay(s.now().UTC())) / dayMS}
+	ask := &diagAsk{site: site, key: ratelimit.Key(a.String()), day: ms(utcDay(s.now().UTC())) / dayMS}
 	if d := v.Get("day"); d != "" {
 		t, err := time.Parse(time.DateOnly, d)
 		if err != nil {
@@ -130,7 +131,7 @@ func (s *Server) diagAddr(ctx context.Context, ask diagAsk, out map[string]any) 
 
 	if s.Classifier != nil {
 		var rem *diagRemembered
-		if k, ok := s.Classifier.Remembered(ask.site, ask.key); ok {
+		if k, ok := s.Classifier.Remembered(ask.site.ID, ask.key); ok {
 			rem = &diagRemembered{Class: k.Class, UAs: k.UAs, NotAPI: k.NotAPI, Day: dayDate(k.Day),
 				LastOK: iso(s.Classifier.PassState().LastOK), Applies: k.Day == ask.day}
 		}
@@ -139,11 +140,11 @@ func (s *Server) diagAddr(ctx context.Context, ask diagAsk, out map[string]any) 
 		// The id before the figures: they then hold at least the events up to it.
 		c := diagClients{AsOf: "now"}
 		if err := s.row(ctx, `SELECT COALESCE(MAX(id), 0) FROM event `+byActor+`
-			WHERE site_id = ? AND ip_key = ? AND ts >= ? AND ts < ?`, ask.site, ask.key, from, to).
+			WHERE site_id = ? AND ip_key = ? AND ts >= ? AND ts < ?`, ask.site.ID, ask.key, from, to).
 			Scan(&c.NewestEventID); err != nil {
 			return err
 		}
-		if c.Rows, err = s.Classifier.ActorDay(ctx, ask.site, ask.key, ask.day); err != nil {
+		if c.Rows, c.Site, err = s.Classifier.ActorDay(ctx, ask.site, ask.key, ask.day); err != nil {
 			return err
 		}
 		out["clients"] = c
@@ -163,7 +164,7 @@ func (s *Server) diagStored(ctx context.Context, ask diagAsk) (*diagStored, erro
 	var reasons string
 	var at int64
 	err := s.row(ctx, `SELECT class, reasons, updated_at FROM actor_class WHERE site_id = ? AND ip_key = ? AND day = ?`,
-		ask.site, ask.key, ask.day).Scan(&d.Class, &reasons, &at)
+		ask.site.ID, ask.key, ask.day).Scan(&d.Class, &reasons, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -176,7 +177,7 @@ func (s *Server) diagStored(ctx context.Context, ask diagAsk) (*diagStored, erro
 
 // diagEvents is a page of the address's events of the day, newest id first, and the next page's cursor.
 func (s *Server) diagEvents(ctx context.Context, ask diagAsk, from, to int64) ([]diagEvent, string, error) {
-	cond, args := "", []any{ask.site, ask.key, from, to}
+	cond, args := "", []any{ask.site.ID, ask.key, from, to}
 	if ask.before > 0 {
 		cond, args = " AND id < ?", append(args, ask.before)
 	}

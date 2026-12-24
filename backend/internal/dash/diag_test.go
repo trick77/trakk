@@ -208,6 +208,52 @@ func TestDiag_Address(t *testing.T) {
 	}
 }
 
+// The figures the pass reads beside the day's own statement, and the site's facts.
+func TestDiag_ClientFigures(t *testing.T) {
+	r := diagRig(t)
+	site, _ := r.s.Sites.Lookup(feedSite)
+	if err := r.s.DB.AddStats(t.Context(), []store.IngestStat{{SiteID: site.ID, Hour: r.end.Unix() / 3600,
+		Accepted: 5}}); err != nil {
+		t.Fatal(err)
+	}
+	const other = diagUA + " Edg/159.0.0.0"
+	browser := func(ip, kind, ua, props string) store.Event {
+		return store.Event{TS: r.end.UnixMilli(), Source: "browser", Kind: kind, IP: ip, IPKey: ip, UA: ua,
+			Visitor: "v1", Path: "/a", Props: props}
+	}
+	r.addEvents(t,
+		diagEv(diagUA, r.end, `{"sf_mode":"navigate","lang":"de"}`),
+		browser("203.0.113.8", "page_view", diagUA, `{}`),
+		browser(diagAddr, "page_view", other,
+			`{"ctx":{"gl":["Google","SwiftShader"]},"hdr":{"origin":"https://lens.example.com"}}`),
+		browser(diagAddr, "engagement", other, `{"p":{"ms":4000,"inputs":{"pointer":1}}}`))
+
+	cl := block(t, diagGet(t, r, "site", feedSite, "addr", diagAddr), "clients")
+	if f := block(t, cl, "site"); len(f) != 4 || f["feed"] != true || f["script"] != true || f["fetch_meta"] != true ||
+		f["assets"] != false {
+		t.Errorf("site %v", f)
+	}
+	rows := listRows(cl)
+	if len(rows) != 2 {
+		t.Fatalf("clients %v", cl)
+	}
+	for _, row := range rows {
+		ind, ok := row["indicators"].([]any)
+		switch row["ua"] {
+		case diagUA:
+			if row["beacon_elsewhere"] != true || row["active"] != 0.0 || !ok || len(ind) != 0 {
+				t.Errorf("the client with its beacon elsewhere: %v", row)
+			}
+		case other:
+			if row["beacon_elsewhere"] != false || row["active"] != 1.0 || len(ind) != 1 || ind[0] != "software rendering" {
+				t.Errorf("the client with indicators: %v", row)
+			}
+		default:
+			t.Errorf("client %v", row)
+		}
+	}
+}
+
 func TestDiag_Paging(t *testing.T) {
 	r := diagRig(t)
 	const n = diagPage + 3
