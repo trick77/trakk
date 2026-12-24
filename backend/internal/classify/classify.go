@@ -254,7 +254,7 @@ func (c *Classifier) Run(ctx context.Context) {
 	for {
 		err := c.Pass(ctx)
 		if err != nil && ctx.Err() == nil {
-			c.log().Warn("Classification pass failed", logging.Err(err))
+			c.log().Warn("classification pass failed", logging.Err(err))
 		}
 		if ctx.Err() == nil {
 			alert.Fail(c.Report, alert.JobClassify, err)

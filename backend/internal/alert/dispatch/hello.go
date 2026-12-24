@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
@@ -29,7 +30,7 @@ func (e *Engine) hello(ctx context.Context, now func() time.Time) {
 		return
 	}
 	if err != nil { // every channel is tested then: a start without its test finds a dead channel at the first alert
-		e.log.Warn("Channels' state not read: the start's test message goes to every channel", logging.Err(err))
+		e.log.Warn("channels' state not read: the start's test message goes to every channel", logging.Err(err))
 	}
 	for _, ch := range e.o.Config.Channels {
 		sender := e.o.Senders[ch.Name]
@@ -38,7 +39,7 @@ func (e *Engine) hello(ctx context.Context, now func() time.Time) {
 		}
 		if k, ok := known[ch.Name]; ok && k.LastOK != nil && (k.ErrorAt == nil || *k.ErrorAt < *k.LastOK) {
 			if since := now().Sub(time.UnixMilli(*k.LastOK)); since >= 0 && since < helloQuiet {
-				e.log.Info("Start's test message skipped: the channel took a message minutes ago", "channel", ch)
+				e.log.Info("start's test message skipped: the channel took a message minutes ago", "channel", ch)
 				continue
 			}
 		}
@@ -56,16 +57,16 @@ func (e *Engine) hello(ctx context.Context, now func() time.Time) {
 		err := e.o.Store.ChannelDelivered(pctx, ch.Name, at, failure)
 		cancel()
 		if err != nil {
-			e.log.Warn("Start's test message: outcome not recorded", "channel", ch, logging.Err(err))
+			e.log.Warn("start's test message: outcome not recorded", "channel", ch, logging.Err(err))
 		}
 		if cut {
 			return
 		}
 		if failure != "" {
-			e.log.Warn("Start's test message not delivered", "channel", ch, "error", failure)
+			e.log.Warn("start's test message not delivered", "channel", ch, logging.Err(errors.New(failure)))
 			continue
 		}
-		e.log.Info("Start's test message sent", "channel", ch)
+		e.log.Info("start's test message sent", "channel", ch)
 	}
 }
 

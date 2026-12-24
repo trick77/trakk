@@ -72,7 +72,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			apix.Error(w, http.StatusServiceUnavailable, "fetch not checked") // the client left while queued
 			return
 		}
-		slog.WarnContext(ctx, "Abusers fetch refused", "ip", apix.ClientIP(h.TrustedHops)(r))
+		slog.WarnContext(ctx, "abusers fetch refused", "ip", apix.ClientIP(h.TrustedHops)(r))
 		w.Header().Set("WWW-Authenticate", realm)
 		apix.Error(w, http.StatusUnauthorized, "wrong key")
 		return

@@ -314,7 +314,7 @@ func TestRun(t *testing.T) {
 		mu.Lock()
 		out := logs.String()
 		mu.Unlock()
-		if strings.Contains(out, "Aggregates built") {
+		if strings.Contains(out, "aggregates built") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -967,7 +967,7 @@ func TestRetention_CapWaitsForDue(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	out := logs.String()
-	if strings.Count(out, "Size cap waits") != 1 || strings.Count(out, "deleting the oldest raw events") != 1 ||
+	if strings.Count(out, "size cap waits") != 1 || strings.Count(out, `deleting the oldest data" data="raw events"`) != 1 ||
 		strings.Contains(out, "aggregates stay") || strings.Contains(out, "alone exceed") {
 		t.Errorf("warnings:\n%s", out)
 	}

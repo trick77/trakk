@@ -88,9 +88,9 @@ func Run(ctx context.Context, st *store.Store, o Options) {
 		n, err := j.pass(ctx, o.Now())
 		switch {
 		case err != nil && ctx.Err() == nil:
-			o.Log.Warn("Watch failed, retried at the next wake", "merged", n, logging.Err(err))
+			o.Log.Warn("watch failed, retried at the next wake", "merged", n, logging.Err(err))
 		case n > 0:
-			o.Log.Info("Watch merged", "site_days", n, "took", time.Since(start).Round(time.Millisecond).String())
+			o.Log.Info("watch merged", "site_days", n, "took", time.Since(start))
 		}
 	}
 }
@@ -182,7 +182,7 @@ func (j *job) site(ctx context.Context, site *siteRef, now time.Time) (int, erro
 		merged++
 		if time.Since(logged) >= 30*time.Second {
 			logged = time.Now()
-			j.log.Info("Watch walking", "site", site.id, "day", time.UnixMilli(d*dayMS).UTC().Format(time.DateOnly),
+			j.log.Info("watch walking", "site_id", site.id, "day", time.UnixMilli(d*dayMS).UTC().Format(time.DateOnly),
 				"to", time.UnixMilli(last*dayMS).UTC().Format(time.DateOnly))
 		}
 		if j.yield > 0 && !run.Sleep(ctx, j.yield) {

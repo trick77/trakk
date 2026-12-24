@@ -463,7 +463,7 @@ func TestEnforceCap_Wait(t *testing.T) {
 			}
 			out := logs.String()
 			if !c.wait {
-				if aggs()[0] >= kept[0] || strings.Contains(out, "Size cap waits") ||
+				if aggs()[0] >= kept[0] || strings.Contains(out, "size cap waits") ||
 					strings.Count(out, "its raw from there stays") != 1 || !strings.Contains(out, "per-address") {
 					t.Errorf("aggregates %v, before %v; warnings:\n%s", aggs(), kept, out)
 				}
@@ -473,7 +473,7 @@ func TestEnforceCap_Wait(t *testing.T) {
 				t.Errorf("aggregates %v, before %v; events %d of %d", got, kept,
 					countRows(t, st, `SELECT COUNT(*) FROM event`), events)
 			}
-			if strings.Count(out, "Size cap waits") != 1 || strings.Contains(out, "deleting") ||
+			if strings.Count(out, "size cap waits") != 1 || strings.Contains(out, "deleting") ||
 				strings.Contains(out, "exceed") {
 				t.Errorf("warnings:\n%s", out)
 			}

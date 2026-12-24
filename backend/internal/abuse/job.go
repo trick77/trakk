@@ -95,7 +95,7 @@ func (j *Job) Run(ctx context.Context) {
 			return
 		}
 		if err != nil {
-			j.log().Warn("Abusers pass failed, retried at the next wake", logging.Err(err))
+			j.log().Warn("abusers pass failed, retried at the next wake", logging.Err(err))
 		}
 		alert.Fail(j.Report, alert.JobAbusers, err)
 	}
@@ -165,7 +165,7 @@ func (j *Job) Pass(ctx context.Context) (err error) {
 		j.annotate(keys)
 		found = Decide(keys, never.Skip, j.TooMany)
 	} else {
-		j.log().Warn("Abusers pass read partial data, nothing new listed")
+		j.log().Warn("abusers pass read partial data, nothing new listed")
 	}
 	rows, put, drop, err := j.merge(ctx, now, found, complete)
 	if err != nil {
@@ -201,7 +201,7 @@ func (j *Job) Pass(ctx context.Context) (err error) {
 				live++
 			}
 		}
-		j.log().Info("Abusers updated", "listed", listed, "expired", expired, "live", live)
+		j.log().Info("abusers updated", "listed", listed, "expired", expired, "live", live)
 	}
 	return nil
 }

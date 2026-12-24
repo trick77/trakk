@@ -381,7 +381,7 @@ func (s *Server) handleDomain(w http.ResponseWriter, r *http.Request, q *query) 
 		calls, budget, spent, err := s.Model.Usage(ctx, q.site.ID)
 		if err != nil {
 			// The footer with no calls counted, not the footer gone (the UI reads the block unguarded).
-			slog.WarnContext(ctx, "Model usage not read: the footer shows none", "site", q.site.Domain,
+			slog.WarnContext(ctx, "model usage not read: the footer shows none", "domain", q.site.Domain,
 				logging.Err(err))
 		}
 		rules["llm"] = map[string]any{"calls_today": calls, "budget": budget, "spent": spent,
