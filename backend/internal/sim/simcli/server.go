@@ -69,13 +69,13 @@ func RefusePublic(publicFQDN, what string) error {
 	return nil
 }
 
-// Configure points the server's configuration at the simulated world: its data directory, sign-in off, the
+// Configure points the server's configuration at the simulated world: its data directory, login off, the
 // reference data kept as written, the knobs' port on the loopback. A configuration naming a public host is refused:
 // the simulator never runs as a deployment.
 //
 // One trusted hop, whatever BACKEND_TRUSTED_HOPS says: sim live sends each browser's address as the one
 // X-Forwarded-For entry, which a server set to 0 ignores (every visitor would be the loopback, one rate-limit key).
-// Only here: the server listens on the loopback alone, its data is thrown away, and sign-in is off anyway. The
+// Only here: the server listens on the loopback alone, its data is thrown away, and login is off anyway. The
 // in-process delivery sets the connection's address and no header, which every hop count reads the same.
 func (s *Server) Configure(cfg *app.Config) error {
 	if err := RefusePublic(cfg.PublicFQDN, "server -sim"); err != nil {

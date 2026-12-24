@@ -23,7 +23,7 @@ lint:
 	$(SHIP_CMD) lint
 # ship:end
 
-# The UI against a simulated world: the real server (server -sim) on a temporary data directory, sign-in off, a
+# The UI against a simulated world: the real server (server -sim) on a temporary data directory, login off, a
 # seeded history backfilled and advancing as the dashboard asks, and Vite's dev server proxying to it. Ctrl-C stops
 # both. Knobs: BACKEND_SIM_* (README). The server is built first: go run would not pass the stop on to it. The UI
 # starts only once this server answers (its pid in X-Sim-Pid, not whatever else listens on the port), on the

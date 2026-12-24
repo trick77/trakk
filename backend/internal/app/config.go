@@ -28,7 +28,7 @@ type Config struct {
 	PublicFQDN string
 	// TrustedHops is the number of proxies in front of the server, each appending to X-Forwarded-For: 1 behind the
 	// compose file's Traefik, 0 reached directly (the connection's peer is the caller). Every client address (the
-	// collector's, the sign-in throttle's, the access log's) is read through it (apix.ClientAddr).
+	// collector's, the login throttle's, the access log's) is read through it (apix.ClientAddr).
 	TrustedHops int
 	// LogLevel is debug, info, warn or error.
 	LogLevel string
@@ -58,10 +58,10 @@ type Config struct {
 
 	// OIDC: all four of issuer, client id, secret and redirect URL, or none; the group is optional.
 	OIDCIssuer, OIDCClientID, OIDCClientSecret, OIDCRedirectURL, OIDCAdminGroup string
-	// AdminToken signs in with a token from the environment: beside OIDC the way in when the provider is down,
-	// without it the only one. Empty turns token sign-in off.
+	// AdminToken logs in with a token from the environment: beside OIDC the way in when the provider is down,
+	// without it the only one. Empty turns token login off.
 	AdminToken string
-	// AuthDisabled serves the dashboard without sign-in, for local development only: refused with PUBLIC_FQDN set.
+	// AuthDisabled serves the dashboard without login, for local development only: refused with PUBLIC_FQDN set.
 	AuthDisabled bool
 
 	// RefDataDisabled skips downloading ipverse's reference data (offline development).
@@ -181,7 +181,7 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 	if cfg.SessionSecret != "" && len(cfg.SessionSecret) < 32 {
 		r.Fail("BACKEND_SESSION_SECRET is shorter than 32 characters")
 	}
-	// OIDC is all or nothing: half a configuration would fail at the first sign-in instead of at start.
+	// OIDC is all or nothing: half a configuration would fail at the first login instead of at start.
 	if cfg.OIDCIssuer != "" || cfg.OIDCClientID != "" || cfg.OIDCClientSecret != "" {
 		for _, f := range []struct{ name, v string }{
 			{"BACKEND_OIDC_ISSUER", cfg.OIDCIssuer}, {"BACKEND_OIDC_CLIENT_ID", cfg.OIDCClientID},
@@ -196,7 +196,7 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 	case n > 0 && n < MinAdminTokenBytes:
 		r.Fail("BACKEND_ADMIN_TOKEN is shorter than %d bytes (openssl rand -hex 32)", MinAdminTokenBytes)
 	case n > MaxAdminTokenBytes:
-		// Longer would start a service whose sign-in answers every attempt 413.
+		// Longer would start a service whose login answers every attempt 413.
 		r.Fail("BACKEND_ADMIN_TOKEN is longer than %d bytes", MaxAdminTokenBytes)
 	}
 	// A scheme or a path starts fine and breaks the OIDC redirect and the alerts' links at first use. A port stays:
@@ -208,7 +208,7 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		r.Fail("BACKEND_AUTH_DISABLED is for local development: it is refused with PUBLIC_FQDN set")
 	}
 	if cfg.PublicFQDN != "" && !cfg.AuthDisabled && !cfg.OIDCConfigured() && cfg.AdminToken == "" {
-		r.Fail("no sign-in is configured: set the BACKEND_OIDC_* variables, BACKEND_ADMIN_TOKEN or both")
+		r.Fail("no login is configured: set the BACKEND_OIDC_* variables, BACKEND_ADMIN_TOKEN or both")
 	}
 	return cfg, r.Err()
 }
@@ -243,7 +243,7 @@ func (c Config) SitesPath() (path string, legacy bool) {
 const MinRawRetentionDays = 15
 
 // Bounds of BACKEND_ADMIN_TOKEN. The minimum refuses a guessable token (`openssl rand -hex 32` makes 64); the
-// maximum keeps the longest token inside the sign-in form's body cap, every byte url-encoded as %XX.
+// maximum keeps the longest token inside the login form's body cap, every byte url-encoded as %XX.
 const (
 	MinAdminTokenBytes = 32
 	MaxAdminTokenBytes = 2 << 10
@@ -278,10 +278,10 @@ func sha256Hex(s string) bool {
 	return true
 }
 
-// TokenConfigured reports whether token sign-in is on.
+// TokenConfigured reports whether token login is on.
 func (c Config) TokenConfigured() bool { return c.AdminToken != "" }
 
-// OIDCConfigured reports whether sign-in is configured.
+// OIDCConfigured reports whether OIDC login is configured.
 func (c Config) OIDCConfigured() bool { return c.OIDCIssuer != "" }
 
 // Secure reports whether cookies get the Secure flag: the service is reached over https (Traefik terminates TLS, so

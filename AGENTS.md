@@ -11,7 +11,7 @@ under `/api`, dashboard under `/dashboard`. `backend/`: Go on ship's kit, embeds
 - Hostname only in `.env` (`PUBLIC_FQDN`); code, tests and examples use `example.com`.
 - Stored names never carry the product's name (user): database file, cookies, session key label, `localStorage`
   keys, simulator markers, env vars, tables. A rename once started the server on an empty
-  database beside its data and would have signed everyone out and counted every browser as new.
+  database beside its data and would have logged everyone out and counted every browser as new.
 - Migrations: never edit an applied one; the next number, DDL only, data steps are background jobs (0004 copies two
   tables: a CHECK changes no other way, owner's OK). Schema: `docs/schema.md`, generated.
 - Aggregates (owner): every raw change (writes, restamps, retention's cuts) bumps a built day's version in the same

@@ -15,7 +15,7 @@ import (
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
-// Refused fetches pass three throttles before their 401, narrow to wide, as the admin token's sign-in does
+// Refused fetches pass three throttles before their 401, narrow to wide, as the admin token's login does
 // (app/auth.go); an authorised fetch passes none, so callers without the key never hold it up. Per client
 // (IPv4 address, IPv6 /64) fetchGap apart, per network (IPv4 /24, IPv6 /48) fetchNetGap apart, across all callers
 // fetchAllGap apart. A guesser gets at most 4 keys a second in all; nftables-blacklist fetches a few times a day.

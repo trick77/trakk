@@ -21,20 +21,20 @@ import (
 )
 
 // SessionCookie is the session cookie's name. Cookie names never carry the product's name (user): a rename would
-// sign everyone out.
+// log everyone out.
 const SessionCookie = "app_session"
 
 // CookiePrefix names the OIDC flow's transient cookies.
 const CookiePrefix = "app_"
 
-// AdminName is the identity of a session signed in with the admin token: whoever held it, not a person.
+// AdminName is the identity of a session logged in with the admin token: whoever held it, not a person.
 const AdminName = "admin"
 
-// Sign-in attempts with the admin token pass three throttles, narrow to wide, each spacing its key's attempts and
+// Login attempts with the admin token pass three throttles, narrow to wide, each spacing its key's attempts and
 // queueing up to its wait, refusing past it with the wait (429, Retry-After): per client (an IPv4 address, an IPv6
 // /64) tokenGap apart, per network (IPv4 /24, IPv6 /48: one caller holds 65,536 /64s) tokenNetGap apart, and across
 // all callers tokenAllGap apart, which bounds a caller with many networks. Worst case 4 guesses a second in all
-// (345,600 a day), 2 from one network, 1 from one client. The owner signing in during an attack keeps its own
+// (345,600 a day), 2 from one network, 1 from one client. The owner logging in during an attack keeps its own
 // client and network queues: only the shared one delays it, queued up to tokenAllWait while the flood leaves it room,
 // else refused with a wait under a second.
 const (
@@ -49,7 +49,7 @@ const (
 const APIName = "api"
 
 // Refused API keys wait their turn before the 401, spaced as the admin token's attempts are (at most 4 guesses a
-// second in all), in throttles of their own: guessing here delays neither a sign-in nor an abusers fetch. A right
+// second in all), in throttles of their own: guessing here delays neither a login nor an abusers fetch. A right
 // key passes none.
 const (
 	apiGap     = time.Second
@@ -62,7 +62,7 @@ const (
 // maxTokenBody caps the token form: the longest token with every byte url-encoded as %XX, plus the field name.
 const maxTokenBody = 4 * MaxAdminTokenBytes
 
-// Auth is the sign-in: OIDC (kit/auth), the admin token, and the session cookie both issue. Discovery may fail at
+// Auth is the login: OIDC (kit/auth), the admin token, and the session cookie both issue. Discovery may fail at
 // start (the provider down): the collector must not wait for it, so the flow is built in the background and login
 // answers 503 until then.
 type Auth struct {
@@ -70,7 +70,7 @@ type Auth struct {
 	Group    string
 	// Disabled serves the dashboard to everyone as "dev" (local development only, config refuses it in production).
 	Disabled bool
-	// OIDCConfigured: the OIDC flow is configured (it may still be discovering). AdminToken: token sign-in, "" off.
+	// OIDCConfigured: the OIDC flow is configured (it may still be discovering). AdminToken: token login, "" off.
 	OIDCConfigured bool
 	AdminToken     string
 	// APIKeyHashes are Config.APIKeys: the keys GuardAPI admits; none refuses every bearer key.
@@ -85,7 +85,7 @@ type Auth struct {
 	apiTurns                     *apix.Turns // refused API keys (apiGap and on)
 }
 
-// HandleMethods is GET /api/auth/methods: which sign-in the card offers, nothing else.
+// HandleMethods is GET /api/auth/methods: which login the card offers, nothing else.
 func (a *Auth) HandleMethods(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "max-age=60")
@@ -100,7 +100,7 @@ func (a *Auth) HandleMethods(w http.ResponseWriter, _ *http.Request) {
 // client by kit's Throttle, 429 with Retry-After past its queue.
 func (a *Auth) HandleToken(w http.ResponseWriter, r *http.Request) {
 	if a.Disabled || a.AdminToken == "" {
-		apix.Error(w, http.StatusNotFound, "token sign-in is not configured")
+		apix.Error(w, http.StatusNotFound, "token login is not configured")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxTokenBody)
@@ -126,12 +126,12 @@ func (a *Auth) HandleToken(w http.ResponseWriter, r *http.Request) {
 			apix.TooMany(w, t.RetryAfter)
 			return
 		}
-		apix.Error(w, http.StatusServiceUnavailable, "sign-in not checked") // the client left while queued
+		apix.Error(w, http.StatusServiceUnavailable, "login not checked") // the client left while queued
 		return
 	}
 	ip := apix.ClientIP(a.TrustedHops)(r)
 	if !secret.Match(tok, a.AdminToken) {
-		slog.WarnContext(r.Context(), "admin token sign-in refused", "ip", ip)
+		slog.WarnContext(r.Context(), "admin token login refused", "ip", ip)
 		apix.Error(w, http.StatusUnauthorized, "wrong token")
 		return
 	}
@@ -143,7 +143,7 @@ func (a *Auth) HandleToken(w http.ResponseWriter, r *http.Request) {
 		apix.ServerError(w, r, err)
 		return
 	}
-	slog.InfoContext(r.Context(), "admin token sign-in", "ip", ip)
+	slog.InfoContext(r.Context(), "admin token login", "ip", ip)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -176,7 +176,7 @@ func (a *Auth) tokenTurn(r *http.Request) error {
 	return nil
 }
 
-// NewAuth builds the sign-in from cfg. The session key derives from the session secret (configured, else made once
+// NewAuth builds the login from cfg. The session key derives from the session secret (configured, else made once
 // in the data directory) together with the admin token (sessionKey): rotating either ends every session.
 func NewAuth(cfg Config) (*Auth, error) {
 	key, err := sessionKey(cfg)
@@ -213,15 +213,15 @@ func (a *Auth) Discover(ctx context.Context, cfg auth.OIDCConfig) {
 			slog.Info("OIDC provider discovered", "issuer", cfg.Issuer)
 			return
 		}
-		slog.Warn("OIDC discovery failed, sign-in unavailable until it succeeds", logging.Err(err))
+		slog.Warn("OIDC discovery failed, login unavailable until it succeeds", logging.Err(err))
 		if !run.Sleep(ctx, time.Minute) {
 			return
 		}
 	}
 }
 
-// Guard admits a signed-in member of the group: 401 {"detail"} without a session (the UI signs in), 403 with one
-// outside the group (signing in again would not help).
+// Guard admits a logged-in member of the group: 401 {"detail"} without a session (the UI logs in), 403 with one
+// outside the group (logging in again would not help).
 func (a *Auth) Guard(next http.Handler) http.Handler {
 	if a.Disabled {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -230,7 +230,7 @@ func (a *Auth) Guard(next http.Handler) http.Handler {
 	}
 	return a.Sessions.Guard(a.Group,
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			apix.Error(w, http.StatusUnauthorized, "not signed in")
+			apix.Error(w, http.StatusUnauthorized, "not logged in")
 		}),
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			apix.Error(w, http.StatusForbidden, "not in the dashboard group")
@@ -298,7 +298,7 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	o := a.oidc.Load()
 	if o == nil {
-		apix.Error(w, http.StatusServiceUnavailable, "sign-in is not available")
+		apix.Error(w, http.StatusServiceUnavailable, "login is not available")
 		return
 	}
 	o.Start(w, r)
@@ -309,12 +309,12 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request) {
 func (a *Auth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	o := a.oidc.Load()
 	if o == nil {
-		apix.Error(w, http.StatusServiceUnavailable, "sign-in is not available")
+		apix.Error(w, http.StatusServiceUnavailable, "login is not available")
 		return
 	}
 	c, err := o.Callback(w, r)
 	if errors.Is(err, auth.ErrNotInGroup) {
-		slog.WarnContext(r.Context(), "OIDC sign-in refused: not in the dashboard group", "sub", c.Subject,
+		slog.WarnContext(r.Context(), "OIDC login refused: not in the dashboard group", "sub", c.Subject,
 			"user", c.Username())
 		http.Redirect(w, r, DashboardPath+"/?no_access=1", http.StatusFound)
 		return

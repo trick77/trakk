@@ -96,7 +96,7 @@ func TestAPIKeyRoutes(t *testing.T) {
 		t.Errorf("/api/me with the key: %d", w.Code)
 	}
 	// Read-only: the mux's 405 with a key, the CSRF guard's 403 for a cross-site POST without one, and for the
-	// sign-in's even with one.
+	// login's even with one.
 	for _, tt := range []struct {
 		path, key string
 		want      int
@@ -201,7 +201,7 @@ func TestDashboardGuard(t *testing.T) {
 	h := routes(t, a)
 	w := do(h, httptest.NewRequest("GET", "/api/dash/overview", nil))
 	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"detail"`) {
-		t.Errorf("signed out: %d %q", w.Code, w.Body)
+		t.Errorf("logged out: %d %q", w.Code, w.Body)
 	}
 	cookie := func(c auth.Claims) *http.Cookie {
 		rec := httptest.NewRecorder()
@@ -237,14 +237,14 @@ func TestDashboardGuard(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "/dashboard/?signed_out=1") {
 		t.Errorf("logout: %d %q", w.Code, w.Body)
 	}
-	// Without a discovered provider, sign-in is unavailable, not a loop.
+	// Without a discovered provider, login is unavailable, not a loop.
 	for _, p := range []string{"/api/auth/login", "/api/auth/callback"} {
 		if w := do(h, httptest.NewRequest("GET", p, nil)); w.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s: %d", p, w.Code)
 		}
 	}
 
-	// Auth disabled: a dev user, sign-in redirects straight back.
+	// Auth disabled: a dev user, login redirects straight back.
 	off := routes(t, newAuth(t, true))
 	if w := do(off, httptest.NewRequest("GET", "/api/me", nil)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "dev") {
 		t.Errorf("auth off, me: %d %q", w.Code, w.Body)

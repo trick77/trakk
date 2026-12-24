@@ -103,7 +103,7 @@ func TestLoadConfig_Faults(t *testing.T) {
 		"auth off":    {"BACKEND_AUTH_DISABLED": "true", "PUBLIC_FQDN": "trakk.example.com"},
 		"not a bool":  {"BACKEND_AUTH_DISABLED": "maybe"},
 		"not numeric": {"BACKEND_LLM_DAILY_CALLS": "many"},
-		"no sign-in":  {"PUBLIC_FQDN": "trakk.example.com"},
+		"no login":    {"PUBLIC_FQDN": "trakk.example.com"},
 		"short token": {"BACKEND_ADMIN_TOKEN": strings.Repeat("t", MinAdminTokenBytes-1)},
 		"long token":  {"BACKEND_ADMIN_TOKEN": strings.Repeat("t", MaxAdminTokenBytes+1)},
 		"hops":        {"BACKEND_TRUSTED_HOPS": "-1"},
@@ -120,10 +120,10 @@ func TestLoadConfig_Faults(t *testing.T) {
 		}
 	}
 	_, err := LoadConfig(lookup(map[string]string{"PUBLIC_FQDN": "trakk.example.com"}))
-	if err == nil || !strings.Contains(err.Error(), "no sign-in is configured") {
-		t.Errorf("production without sign-in: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "no login is configured") {
+		t.Errorf("production without login: %v", err)
 	}
-	// The admin token alone is a sign-in.
+	// The admin token alone is a login.
 	if cfg, err := LoadConfig(lookup(map[string]string{"PUBLIC_FQDN": "trakk.example.com",
 		"BACKEND_ADMIN_TOKEN": strings.Repeat("t", MinAdminTokenBytes)})); err != nil || !cfg.TokenConfigured() {
 		t.Errorf("production with a token: %v", err)

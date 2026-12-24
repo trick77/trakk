@@ -38,7 +38,7 @@ func sessionKey(cfg Config) ([]byte, error) {
 }
 
 // loadSessionSecret reads dir's session secret, making it on the first start. A directory Trakk cannot write is a
-// start-up error, never a key per start: that would sign everyone out on every restart, silently. A new secret is
+// start-up error, never a key per start: that would log everyone out on every restart, silently. A new secret is
 // written whole to a temporary file and only then linked to its name: a process starting beside it never reads a
 // partial one (an empty file would read as broken, "delete it"). Without hard links it is created in place.
 func loadSessionSecret(dir string) ([]byte, error) {
@@ -117,7 +117,7 @@ func readSessionSecret(path string) ([]byte, error) {
 	}
 	s := bytes.TrimSpace(b)
 	if len(s) < 32 {
-		return nil, fmt.Errorf("%s holds %d bytes, want at least 32: delete it for a new one (signs everyone out)",
+		return nil, fmt.Errorf("%s holds %d bytes, want at least 32: delete it for a new one (logs everyone out)",
 			path, len(s))
 	}
 	st, err := os.Stat(path)

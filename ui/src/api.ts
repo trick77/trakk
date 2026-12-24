@@ -672,7 +672,7 @@ export function setFetcher(f: Fetcher | null) {
 }
 
 // A session that expires while the page is open: the app swaps to the
-// sign-in or no-access screen instead of showing an error per panel.
+// login or no-access screen instead of showing an error per panel.
 let onAuth: ((status: 401 | 403) => void) | null = null;
 export function setAuthListener(f: ((status: 401 | 403) => void) | null) {
   onAuth = f;
@@ -747,7 +747,7 @@ export function listScope(s: Scope, dim: Dim): Scope {
 
 export const api = {
   me: (signal?: AbortSignal) => getJSON<Me>("/api/me", signal),
-  // How this server signs people in; public.
+  // How this server logs people in; public.
   authMethods: (signal?: AbortSignal) =>
     getJSON<AuthMethods>("/api/auth/methods", signal),
   // The admin token as a form post: URLSearchParams makes the browser send

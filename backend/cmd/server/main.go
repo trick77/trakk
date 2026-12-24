@@ -54,7 +54,7 @@ var (
 	newAbusersKey   = flag.Bool("new-abusers-key", false, "print a new abusers list key and the hash BACKEND_ABUSERS_KEY_SHA256 takes, then exit")
 	newAPIKey       = flag.Bool("new-api-key", false, "print a new read-only API key and the hash BACKEND_API_KEY_SHA256 takes, then exit")
 	demoFlag        = flag.Int("demo", 0, "fill an empty database with this many days of simulated traffic on the configured sites (development)")
-	simFlag         = flag.Bool("sim", false, "serve a simulated world from a temporary data directory, sign-in off (development; BACKEND_SIM_* knobs, README)")
+	simFlag         = flag.Bool("sim", false, "serve a simulated world from a temporary data directory, login off (development; BACKEND_SIM_* knobs, README)")
 	notifyCheck     = flag.Bool("notify-check", false, "check the notify file (BACKEND_NOTIFY_FILE) and exit 0 (no fault) or 1; sends nothing")
 	notifyTest      = flag.Bool("notify-test", false, "send a test message to every channel of the notify file, print each one's outcome and exit 0 (all sent) or 1")
 )
