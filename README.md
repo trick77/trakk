@@ -15,7 +15,7 @@ Trakk is part of the analysis: it works from what Trakk has already worked out a
   serve people: engaged time and the vitals' 75th percentile per site, engaged time, LCP, INP and CLS per page.
 - **Who is doing what.** Every address with its network, country and client, and the trail of what it did. Nothing
   is sampled and nothing leaves your server.
-- **People or bots.** Each visitor is classed as a person, an API client your backend signed in, a known bot, an uptime
+- **People or bots.** Each visitor is classed as a person, an API client your backend logged in, a known bot, an uptime
   probe or unknown automation, and the dashboard shows the reasons. Known bots come from the
   [ipverse](https://github.com/ipverse) lists; your backend's requests show them by service, with the purpose its
   vendor declares (AI training, AI search, AI assistants, search, …).

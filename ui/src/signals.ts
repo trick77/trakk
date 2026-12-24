@@ -11,7 +11,8 @@ const BOT = "Bot signals";
 const OTHER = "Other";
 
 const WORDINGS: [string, RegExp, string][] = [
-  [HUMAN, /^signed in$/, "Signed in"],
+  [HUMAN, /^signed in$/, "Logged in"],
+  [OTHER, /^signed-in API client$/, "Logged-in API client"],
   [HUMAN, /^script beacon$/, "Uses a real browser"],
   [
     HUMAN,
