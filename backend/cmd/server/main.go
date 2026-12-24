@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -476,6 +477,9 @@ func loadSites(ctx context.Context, cfg app.Config, st *store.Store) (*sites.Reg
 	if err != nil {
 		return nil, err
 	}
+	if err := apiKeyIsFeedKey(cfg.APIKeys, cs); err != nil {
+		return nil, err
+	}
 	switch _, statErr := os.Stat(path); {
 	case errors.Is(statErr, fs.ErrNotExist):
 		slog.Warn("Sites file missing: the collector refuses every event and the dashboard lists no domain until it "+
@@ -494,6 +498,19 @@ func loadSites(ctx context.Context, cfg app.Config, st *store.Store) (*sites.Reg
 		return nil, err
 	}
 	return sites.New(rows)
+}
+
+// apiKeyIsFeedKey refuses an API key's hash that is also a site's feed key, every clash at once: a product's feed
+// key never reads the dashboard. Checked here, as app.LoadConfig does not read the sites file.
+func apiKeyIsFeedKey(apiKeys []string, cs []sites.Config) error {
+	var errs []error
+	for _, c := range cs {
+		if c.FeedKeySHA256 != "" && slices.Contains(apiKeys, c.FeedKeySHA256) {
+			errs = append(errs, fmt.Errorf("BACKEND_API_KEY_SHA256 and site %s's feed_key_sha256 both hold %.8q…: "+
+				"make a key for each", c.Domain, c.FeedKeySHA256))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // flushCounters writes the collector's counters every half minute.

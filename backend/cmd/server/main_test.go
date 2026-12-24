@@ -3,14 +3,55 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/trick77/trakk/backend/internal/abuse"
 	"github.com/trick77/trakk/backend/internal/app"
+	"github.com/trick77/trakk/backend/internal/sites"
 )
+
+// A product's feed key never reads the dashboard: its hash among the API keys is refused, naming both places and
+// never the whole hash.
+func TestAPIKeyIsFeedKey(t *testing.T) {
+	_, api := newFeedKey()
+	_, feed := newFeedKey()
+	cs := []sites.Config{{Domain: "nofeed.example.com"}, {Domain: "shop.example.com", FeedKeySHA256: feed}}
+	for _, keys := range [][]string{nil, {api}} {
+		if err := apiKeyIsFeedKey(keys, cs); err != nil {
+			t.Errorf("no clash with %d API keys: %v", len(keys), err)
+		}
+	}
+	check := func(name string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s: clash accepted", name)
+		}
+		msg := err.Error()
+		for _, want := range []string{"BACKEND_API_KEY_SHA256", "shop.example.com", "feed_key_sha256", `"` + feed[:8] + `"`} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("%s: %q does not name %s", name, msg, want)
+			}
+		}
+		if strings.Contains(msg, feed[:9]) || strings.Contains(msg, "nofeed.example.com") {
+			t.Errorf("%s: %q holds more than the hash's start or names a site without a clash", name, msg)
+		}
+	}
+	check("function", apiKeyIsFeedKey([]string{api, feed}, cs))
+
+	// The start refuses it before the store is touched (nil here), the file's hash in upper case included.
+	path := filepath.Join(t.TempDir(), "sites.json")
+	file := `{"sites":[{"domain":"shop.example.com","feed_key_sha256":"` + strings.ToUpper(feed) + `"}]}`
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := loadSites(t.Context(), app.Config{SitesFile: path, APIKeys: []string{feed}}, nil)
+	check("start", err)
+}
 
 // The config's BACKEND_ABUSERS_TOO_MANY default is the decider's: app does not import abuse (store and the rest with
 // it), so the two literals are held equal here.
