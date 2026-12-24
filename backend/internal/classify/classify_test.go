@@ -3,6 +3,7 @@ package classify
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -1379,7 +1380,7 @@ func TestRemembered(t *testing.T) {
 	if again, _ := r.c.Remembered(r.site.ID, ip); again.UAs["curl/8"] != "unknown" {
 		t.Error("the caller's change reached the classifier")
 	}
-	clients, err := r.c.ActorDay(t.Context(), r.site.ID, ip, day)
+	clients, _, err := r.c.ActorDay(t.Context(), r.site, ip, day)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1387,5 +1388,68 @@ func TestRemembered(t *testing.T) {
 		clients[0].Server != 2 || clients[0].Docs != 1 || clients[0].Assets != 1 || clients[0].Engaged != 1 ||
 		clients[1].UA != "curl/8" || clients[1].N != 1 {
 		t.Errorf("the day's clients: %+v", clients)
+	}
+}
+
+// What the pass reads beside the day's own statement: a beacon from another address, the probes and the site's facts.
+func TestActorDay_BesideTheDay(t *testing.T) {
+	r := newRig(t)
+	r.now = r.now.Truncate(24 * time.Hour).Add(12 * time.Hour) // the events stay within one day
+	const ip, single, double = "192.0.2.73", chromeUA, chromeUA + " Edg/142.0.0.0"
+	day := r.now.UnixMilli() / dayMS
+	facts := func(day int64) SiteFacts {
+		t.Helper()
+		_, f, err := r.c.ActorDay(t.Context(), r.site, ip, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	if f := facts(day); f != (SiteFacts{Feed: true}) {
+		t.Errorf("facts of a silent site: %+v", f)
+	}
+	if err := r.st.AddStats(t.Context(), []store.IngestStat{{SiteID: r.site.ID, Hour: r.now.Unix() / 3600,
+		Accepted: 5}}); err != nil {
+		t.Fatal(err)
+	}
+	beacon := func(ip, ua, ctx string) store.Event {
+		return store.Event{Source: "browser", Kind: "page_view", IP: ip, UA: ua, Visitor: "a", Path: "/AS1",
+			Props: `{"ctx":{` + ctx + `},"hdr":{` + plainHdr + `}}`}
+	}
+	soft := with(t, plainCtx, `ANGLE (Apple, Apple M2)`, `SwiftShader`)
+	asset := req("192.0.2.75", browserUA, "script", "/assets/a.js", 200, "")
+	asset.TS = r.now.Add(-24 * time.Hour).UnixMilli()
+	r.insert(t,
+		req(ip, browserUA, "document", "/AS1", 200, ""), beacon("192.0.2.74", browserUA, plainCtx),
+		beacon(ip, single, soft),
+		store.Event{Source: "browser", Kind: "engagement", IP: ip, UA: single, Visitor: "a", Path: "/AS1",
+			Props: engagedProps},
+		beacon(ip, double, with(t, soft, `"wdd":"proto"`, `"wdd":"own"`)),
+		asset)
+
+	clients, f, err := r.c.ActorDay(t.Context(), r.site, ip, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f != (SiteFacts{Feed: true, Script: true, FetchMeta: true}) {
+		t.Errorf("facts %+v", f)
+	}
+	if f := facts(day - 1); !f.Assets {
+		t.Errorf("facts of the day with an asset: %+v", f)
+	}
+	got := map[string]string{}
+	for _, g := range clients {
+		if g.Indicators == nil {
+			t.Errorf("%s: indicators are nil", g.UA)
+		}
+		got[g.UA] = fmt.Sprintf("%v %d %q", g.BeaconElsewhere, g.Active, g.Indicators)
+	}
+	want := map[string]string{
+		browserUA: `true 0 []`,
+		single:    `false 1 ["software rendering"]`,
+		double:    `false 0 ["tool traces" "software rendering"]`,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("clients %v, want %v", got, want)
 	}
 }

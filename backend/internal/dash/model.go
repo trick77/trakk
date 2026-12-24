@@ -125,6 +125,7 @@ type diagStored struct {
 type diagClients struct {
 	AsOf          string               `json:"as_of"`
 	NewestEventID int64                `json:"newest_event_id"`
+	Site          classify.SiteFacts   `json:"site"`
 	Rows          []classify.ClientDay `json:"rows"`
 }
 

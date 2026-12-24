@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/trick77/trakk/backend/internal/sites"
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
@@ -83,40 +84,80 @@ func codeName(cls int) string {
 	return "pending"
 }
 
-// ClientDay is one user agent's part of an actor's day, the figures of uaDay under their names there. What takes
-// statements beyond the day's own (a beacon from another address, the automation probes) is not in it.
+// ClientDay is one user agent's part of an actor's day, the figures of uaDay under their names there; Indicators are
+// its probes by name.
 type ClientDay struct {
-	UA        string `json:"ua"`
-	N         int64  `json:"n"`
-	Browser   int64  `json:"browser"`
-	Server    int64  `json:"server"`
-	Docs      int64  `json:"docs"`
-	Pages     int64  `json:"pages"`
-	Assets    int64  `json:"assets"`
-	Delivered int64  `json:"delivered"`
-	Authed    int64  `json:"authed"`
-	Refused   int64  `json:"refused"`
-	Webdriver bool   `json:"webdriver"`
-	NoFetch   int64  `json:"no_fetch"`
-	NoLang    int64  `json:"no_lang"`
-	NoSite    int64  `json:"no_site"`
-	Engaged   int64  `json:"engaged"`
-	First     int64  `json:"first"` // unix ms, 0 without a server request
-	Last      int64  `json:"last"`
+	UA              string   `json:"ua"`
+	N               int64    `json:"n"`
+	Browser         int64    `json:"browser"`
+	Server          int64    `json:"server"`
+	Docs            int64    `json:"docs"`
+	Pages           int64    `json:"pages"`
+	Assets          int64    `json:"assets"`
+	Delivered       int64    `json:"delivered"`
+	Authed          int64    `json:"authed"`
+	BeaconElsewhere bool     `json:"beacon_elsewhere"`
+	Refused         int64    `json:"refused"`
+	Webdriver       bool     `json:"webdriver"`
+	NoFetch         int64    `json:"no_fetch"`
+	NoLang          int64    `json:"no_lang"`
+	NoSite          int64    `json:"no_site"`
+	Engaged         int64    `json:"engaged"`
+	Active          int64    `json:"active"`
+	Indicators      []string `json:"indicators"`
+	First           int64    `json:"first"` // unix ms, 0 without a server request
+	Last            int64    `json:"last"`
 }
 
-// ActorDay reads an actor's day (a UTC day number) as a pass now would: its most frequent user agents, at most maxUAs.
-func (c *Classifier) ActorDay(ctx context.Context, site int64, ipKey string, day int64) ([]ClientDay, error) {
-	a, err := c.actorDay(ctx, site, ipKey, day)
+// SiteFacts are siteFacts under their names there: what a verdict depends on beyond the actor's own figures.
+type SiteFacts struct {
+	Feed      bool `json:"feed"`
+	Script    bool `json:"script"`
+	FetchMeta bool `json:"fetch_meta"`
+	Assets    bool `json:"assets"` // on the day asked, the others as of now
+}
+
+// ActorDay reads an actor's day (a UTC day number) as a pass now would, with the site's facts: its most frequent user
+// agents, at most maxUAs.
+func (c *Classifier) ActorDay(ctx context.Context, s *sites.Site, ipKey string, day int64) ([]ClientDay, SiteFacts, error) {
+	m := actorKey{site: s.ID, key: ipKey, day: day}
+	a, err := c.actorDay(ctx, s.ID, m.key, m.day)
 	if err != nil {
-		return nil, err
+		return nil, SiteFacts{}, err
+	}
+	f, err := c.factsNow(ctx, s)
+	if err != nil {
+		return nil, SiteFacts{}, err
+	}
+	if s.HasFeed {
+		if f.assets, err = c.hasAssets(ctx, s.ID, m.day); err != nil {
+			return nil, SiteFacts{}, err
+		}
+	}
+	if err := c.beaconsElsewhere(ctx, s.ID, m, a.uas, f); err != nil {
+		return nil, SiteFacts{}, err
+	}
+	if err := c.readProbes(ctx, s.ID, m, a.uas); err != nil {
+		return nil, SiteFacts{}, err
 	}
 	out := make([]ClientDay, 0, len(a.uas))
 	for _, g := range a.uas {
 		out = append(out, ClientDay{UA: g.ua, N: g.n, Browser: g.browser, Server: g.server, Docs: g.docs,
-			Pages: g.pages, Assets: g.assets, Delivered: g.delivered, Authed: g.authed, Refused: g.refused,
-			Webdriver: g.webdriver, NoFetch: g.noFetch, NoLang: g.noLang, NoSite: g.noSite, Engaged: g.engaged,
+			Pages: g.pages, Assets: g.assets, Delivered: g.delivered, Authed: g.authed,
+			BeaconElsewhere: g.beaconElsewhere, Refused: g.refused, Webdriver: g.webdriver, NoFetch: g.noFetch,
+			NoLang: g.noLang, NoSite: g.noSite, Engaged: g.engaged, Active: g.active, Indicators: indicators(g.probes),
 			First: g.first, Last: g.last})
 	}
-	return out, nil
+	return out, SiteFacts{Feed: f.feed, Script: f.script, FetchMeta: f.fetchMeta, Assets: f.assets}, nil
+}
+
+// indicators names every family in f, a single one too: family.reason needs two.
+func indicators(f family) []string {
+	names := []string{}
+	for i, n := range familyName {
+		if f&(1<<i) != 0 {
+			names = append(names, n)
+		}
+	}
+	return names
 }

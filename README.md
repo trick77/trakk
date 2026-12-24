@@ -460,7 +460,10 @@ its /64); `day` is a UTC day, `YYYY-MM-DD`, today by default; `before` takes an 
 - `remembered`: the classes new events of the address are stamped by. It is the state now and explains only the
   current UTC day: `applies` is false for any other. `null` when nothing is remembered.
 - `clients`: the figures a verdict weighs, per user agent (at most 64, the most frequent). They are as of now: what the
-  next pass would see, not what the last one saw.
+  next pass would see, not what the last one saw. Among them `beacon_elsewhere` (the page's beacon came from another
+  address), `active` (engagements with input) and `indicators` (every kind of automation indicator seen, one alone is no
+  reason yet); `site` says what the site itself shows: a `feed`, a delivering `script`, `fetch_meta` in the feed, and
+  `assets` in it that day. `first` and `last` are the server requests' times in unix ms, 0 without any.
 - `events`: the day's events, newest first, 200 a page, with their class code (`cls`, 0 is pending) and `props` raw: a
   browser event's context and the collector's fixed selection of headers (no cookie, no authorization), a feed
   event's whatever the product sent. That is more than the dashboard shows, readable by whoever holds the key.
