@@ -128,6 +128,7 @@ type Classifier struct {
 	// recheck are the actor-days decided while an rDNS answer was pending: the next pass decides them again even
 	// without new events.
 	recheck map[actorKey]bool
+	pass    PassState // LastID and Day unset: lastID and today are theirs
 }
 
 // knownActor is an actor's class today and its clients' own classes (decision.byUA). notAPI are the clients the pass saw
@@ -265,9 +266,11 @@ func (c *Classifier) Run(ctx context.Context) {
 }
 
 // Pass classifies every actor with events written since the last pass (on the first, every actor of yesterday and
-// today), for each day it was active, and stamps the class on that day's events.
-func (c *Classifier) Pass(ctx context.Context) error {
+// today), for each day it was active, and stamps the class on that day's events. PassState records it.
+func (c *Classifier) Pass(ctx context.Context) (err error) {
 	now := c.now()
+	c.passStarted(now)
+	defer func() { c.passEnded(c.now(), err) }()
 	if c.Verifier != nil {
 		c.Verifier.StartPass()
 	}

@@ -1,5 +1,11 @@
 package dash
 
+import (
+	"encoding/json"
+
+	"github.com/trick77/trakk/backend/internal/classify"
+)
+
 // bucketStats is one bucket's (or one of its slots') overview figures, sums over events.
 //
 // Table: -
@@ -84,4 +90,60 @@ type actor struct {
 type humanKey struct {
 	key string
 	asn int64
+}
+
+// diagPass is the classifier's pass: a time it never reached is left out.
+//
+// Table: event
+type diagPass struct {
+	Started      any    `json:"started,omitempty"`
+	Ended        any    `json:"ended,omitempty"`
+	LastOK       any    `json:"last_ok,omitempty"`
+	Running      bool   `json:"running"`
+	RunningSince any    `json:"running_since,omitempty"`
+	Error        string `json:"error"`
+	// ReadUpto is the newest event id a successful pass covered: an event past it may still have the class it
+	// was written with.
+	ReadUpto      int64 `json:"read_upto"`
+	NewestEventID int64 `json:"newest_event_id"`
+	RememberedDay any   `json:"remembered_day,omitempty"`
+}
+
+// diagStored is the verdict a pass wrote for an address's day.
+//
+// Table: actor_class
+type diagStored struct {
+	Class     string          `json:"class"`
+	Reasons   json.RawMessage `json:"reasons"`
+	UpdatedAt any             `json:"updated_at"`
+}
+
+// diagClients are the day's figures read at the fetch (as_of "now"): what the next pass would see, not what the last
+// one saw. NewestEventID beside the pass's read_upto says whether the two can differ.
+//
+// Table: event
+type diagClients struct {
+	AsOf          string               `json:"as_of"`
+	NewestEventID int64                `json:"newest_event_id"`
+	Rows          []classify.ClientDay `json:"rows"`
+}
+
+// diagEvent is one event of the address as the diagnostics list it.
+//
+// Table: event
+type diagEvent struct {
+	ID      int64           `json:"id"`
+	T       any             `json:"t"`
+	Source  string          `json:"source"`
+	Kind    string          `json:"kind"`
+	Name    string          `json:"name"`
+	Cls     int             `json:"cls"` // the code: class reads a pending event (0) as unknown
+	Class   string          `json:"class"`
+	UA      string          `json:"ua"`
+	Path    string          `json:"path"`
+	Status  int             `json:"status"`
+	Visitor string          `json:"visitor"`
+	SID     string          `json:"sid"`
+	Account string          `json:"account"`
+	Props   json.RawMessage `json:"props"`
 }
