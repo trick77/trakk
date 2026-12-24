@@ -1,7 +1,6 @@
 package abuse
 
 import (
-	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -13,7 +12,6 @@ import (
 	"github.com/trick77/ship/kit/ratelimit"
 
 	"github.com/trick77/trakk/backend/internal/apix"
-	"github.com/trick77/trakk/backend/internal/sites"
 	"github.com/trick77/trakk/backend/internal/store"
 )
 
@@ -42,7 +40,9 @@ type Handler struct {
 	TrustedHops int
 	Now         func() time.Time
 
-	once                          sync.Once
+	once  sync.Once
+	turns *apix.Turns
+	// Tests' throttles, in place of turns' own; nil keeps those.
 	fetches, fetchesNet, fetchAll *ratelimit.Throttle
 }
 
@@ -101,28 +101,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // authorised returns the configured hash of the key r carries: as Basic auth's password (any user), else as a bearer
-// token. The hashes are compared in constant time, every one of them: which key matched shows in no timing.
+// token.
 func (h *Handler) authorised(r *http.Request) (string, bool) {
-	key, ok := "", false
-	if _, pw, basic := r.BasicAuth(); basic {
-		key, ok = pw, true
-	} else {
-		key, ok = httpx.Bearer(r)
+	_, key, basic := r.BasicAuth()
+	if !basic {
+		key, _ = httpx.Bearer(r)
 	}
-	if !ok || key == "" {
-		return "", false
-	}
-	got := []byte(sites.HashKey(key))
-	match, found := 0, 0
-	for i, want := range h.KeyHashes {
-		eq := subtle.ConstantTimeCompare(got, []byte(strings.ToLower(want)))
-		match = subtle.ConstantTimeSelect(eq, i, match)
-		found |= eq
-	}
-	if found != 1 {
-		return "", false
-	}
-	return strings.ToLower(h.KeyHashes[match]), true
+	return apix.MatchKeyHash(h.KeyHashes, key)
 }
 
 // KeyID names a key in the fetch log and on the dashboard: its hash's first 8 hex characters, never the key or the
@@ -134,31 +119,19 @@ func KeyID(hash string) string {
 	return hash
 }
 
-// turn waits r's turn in the throttles, narrow to wide: a caller refused by its own queue never takes a place in the
-// shared one. Keys are always an address or a prefix (apix.ClientKey), never a header's text.
+// turn waits r's turn in the throttles (apix.Turns).
 func (h *Handler) turn(r *http.Request) error {
 	h.once.Do(func() {
-		if h.fetches == nil {
-			h.fetches = ratelimit.NewThrottle(fetchGap, fetchMaxWait)
+		h.turns = apix.NewTurns(h.TrustedHops, fetchGap, fetchNetGap, fetchAllGap, fetchMaxWait, fetchAllWait)
+		if h.fetches != nil {
+			h.turns.Client = h.fetches
 		}
-		if h.fetchesNet == nil {
-			h.fetchesNet = ratelimit.NewThrottle(fetchNetGap, fetchMaxWait)
+		if h.fetchesNet != nil {
+			h.turns.Net = h.fetchesNet
 		}
-		if h.fetchAll == nil {
-			h.fetchAll = ratelimit.NewThrottle(fetchAllGap, fetchAllWait)
+		if h.fetchAll != nil {
+			h.turns.All = h.fetchAll
 		}
 	})
-	for _, q := range []struct {
-		t   *ratelimit.Throttle
-		key string
-	}{
-		{h.fetches, apix.ClientKey(h.TrustedHops, 32, 64)(r)},
-		{h.fetchesNet, apix.ClientKey(h.TrustedHops, 24, 48)(r)},
-		{h.fetchAll, ""},
-	} {
-		if err := q.t.Wait(r.Context(), q.key); err != nil {
-			return err
-		}
-	}
-	return nil
+	return h.turns.Wait(r)
 }

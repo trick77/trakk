@@ -16,6 +16,10 @@ import (
 
 	"github.com/trick77/ship/kit/auth"
 	"github.com/trick77/ship/kit/ratelimit"
+
+	"github.com/trick77/trakk/backend/internal/abuse"
+	"github.com/trick77/trakk/backend/internal/apix"
+	"github.com/trick77/trakk/backend/internal/sites"
 )
 
 const testToken = "0123456789abcdef0123456789abcdef-admin"
@@ -112,6 +116,147 @@ func TestTokenThrottleTiers(t *testing.T) {
 	if a.logins == nil || a.loginsNet == nil || a.loginsAll == nil ||
 		tokenGap != time.Second || tokenNetGap != 500*time.Millisecond || tokenAllGap != 250*time.Millisecond {
 		t.Error("token throttles not as documented")
+	}
+}
+
+const (
+	testAPIKey     = "zq-api-key-of-an-agent"
+	testAbusersKey = "zq-abusers-key-of-a-firewall"
+)
+
+// apiAuth is a sign-in with testAPIKey configured and a session of its group's member. Refused keys are never held
+// up unless a test sets apiTurns.
+func apiAuth(t *testing.T) (*Auth, *http.Cookie) {
+	t.Helper()
+	a := newAuth(t, false)
+	a.APIKeyHashes = []string{sites.HashKey("another key"), sites.HashKey(testAPIKey)}
+	a.apiTurns = apix.NewTurns(0, time.Nanosecond, time.Nanosecond, time.Nanosecond, time.Second, time.Second)
+	w := httptest.NewRecorder()
+	if err := a.Sessions.Issue(w, auth.Claims{Subject: "x", Name: "jan", Groups: []string{a.Group}}); err != nil {
+		t.Fatal(err)
+	}
+	return a, w.Result().Cookies()[0]
+}
+
+func bearerGet(path, key string) *http.Request {
+	r := httptest.NewRequest("GET", path, nil)
+	r.Header.Set("Authorization", "Bearer "+key)
+	return r
+}
+
+func wantRefused(t *testing.T, name string, w *httptest.ResponseRecorder) {
+	t.Helper()
+	if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") != "Bearer" ||
+		w.Body.String() != "{\"detail\":\"wrong key\"}\n" {
+		t.Errorf("%s: %d %q %v", name, w.Code, w.Body, w.Header())
+	}
+}
+
+// The handler behind an API key sees its fixed identity; with auth disabled the key is not looked at.
+func TestGuardAPI_Claims(t *testing.T) {
+	who := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _ := auth.FromContext(r.Context())
+		_, _ = w.Write([]byte(c.Subject + "/" + c.Name))
+	})
+	a, _ := apiAuth(t)
+	if w := do(a.GuardAPI(who), bearerGet("/api/dash/sites", testAPIKey)); w.Body.String() != "api/api" {
+		t.Errorf("api key: %d %q", w.Code, w.Body)
+	}
+	if w := do(newAuth(t, true).GuardAPI(who), bearerGet("/api/dash/sites", "nope")); w.Body.String() != "dev/dev" {
+		t.Errorf("auth off: %d %q", w.Code, w.Body)
+	}
+}
+
+// A bearer key is judged alone, a cookie beside it never helps; anything but a bearer key is the session guard's.
+// The log names the caller, never any part of the key.
+func TestGuardAPI_Refuses(t *testing.T) {
+	a, session := apiAuth(t)
+	h := routes(t, a)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	r := bearerGet("/api/dash/overview", "zq-wrong-guess")
+	r.RemoteAddr = "203.0.113.9:1234"
+	wantRefused(t, "wrong key", do(h, r))
+	if s := logs.String(); !strings.Contains(s, `msg="API key refused" ip=203.0.113.9`) || strings.Contains(s, "zq") ||
+		strings.Contains(s, "guess") || strings.Contains(s, sites.HashKey("zq-wrong-guess")[:8]) {
+		t.Errorf("log %q", s)
+	}
+	r = bearerGet("/api/dash/overview", "zq-wrong-guess")
+	r.AddCookie(session)
+	wantRefused(t, "wrong key beside a session", do(h, r))
+	wantRefused(t, "abusers key", do(h, bearerGet("/api/dash/overview", testAbusersKey)))
+
+	r = httptest.NewRequest("GET", "/api/dash/overview", nil)
+	r.SetBasicAuth("x", testAPIKey)
+	if w := do(h, r); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "not signed in") {
+		t.Errorf("right key as Basic password: %d %q", w.Code, w.Body)
+	}
+	r.AddCookie(session)
+	if w := do(h, r); w.Code != http.StatusOK {
+		t.Errorf("Basic header beside a session: %d", w.Code)
+	}
+}
+
+// Without a configured key every bearer request is refused, the session works as before.
+func TestGuardAPI_NoKeys(t *testing.T) {
+	a, session := apiAuth(t)
+	a.APIKeyHashes = nil
+	h := routes(t, a)
+	wantRefused(t, "bearer", do(h, bearerGet("/api/dash/overview", testAPIKey)))
+	r := httptest.NewRequest("GET", "/api/dash/overview", nil)
+	r.AddCookie(session)
+	if w := do(h, r); w.Code != http.StatusOK || w.Body.String() != "dash /api/dash/overview" {
+		t.Errorf("session: %d %q", w.Code, w.Body)
+	}
+}
+
+// Wrong keys past the throttle get 429 with Retry-After; the key's holder, a session and the abusers list's fetchers
+// are never held up by them.
+func TestGuardAPI_Throttle(t *testing.T) {
+	a, session := apiAuth(t)
+	a.apiTurns = apix.NewTurns(0, time.Hour, time.Hour, time.Hour, 0, 0)
+	h := Build(Routes{Dash: echo("dash"), Auth: a,
+		Abusers: &abuse.Handler{KeyHashes: []string{sites.HashKey(testAbusersKey)}}})
+	wantRefused(t, "first", do(h, bearerGet("/api/dash/overview", "nope")))
+	for range 2 {
+		w := do(h, bearerGet("/api/dash/overview", "nope"))
+		if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+			t.Errorf("past the throttle: %d %v", w.Code, w.Header())
+		}
+	}
+	if w := do(h, bearerGet("/api/dash/overview", testAPIKey)); w.Code != http.StatusOK {
+		t.Errorf("right key: %d", w.Code)
+	}
+	r := httptest.NewRequest("GET", "/api/dash/overview", nil)
+	r.AddCookie(session)
+	if w := do(h, r); w.Code != http.StatusOK {
+		t.Errorf("session: %d", w.Code)
+	}
+	// The API key is no abusers key either: the list's own 401, not the API throttle's 429.
+	if w := do(h, bearerGet("/api/abusers", testAPIKey)); w.Code != http.StatusUnauthorized ||
+		w.Header().Get("WWW-Authenticate") != `Basic realm="abusers"` {
+		t.Errorf("abusers fetch with the API key: %d %v", w.Code, w.Header())
+	}
+
+	// The defaults, as sized: one a second per client, two per network, four in all.
+	b := newAuth(t, false)
+	if err := b.apiTurn(bearerGet("/", "nope")); err != nil {
+		t.Fatal(err)
+	}
+	if b.apiTurns == nil || apiGap != time.Second || apiNetGap != 500*time.Millisecond ||
+		apiAllGap != 250*time.Millisecond {
+		t.Error("API key throttles not as documented")
+	}
+}
+
+// NewAuth takes the configured hashes.
+func TestNewAuth_APIKeys(t *testing.T) {
+	h := routes(t, tokenAuth(t, map[string]string{"BACKEND_API_KEY_SHA256": sites.HashKey(testAPIKey)}))
+	if w := do(h, bearerGet("/api/dash/overview", testAPIKey)); w.Code != http.StatusOK {
+		t.Errorf("configured key: %d", w.Code)
 	}
 }
 

@@ -65,6 +65,56 @@ func TestAbusersRoute(t *testing.T) {
 	}
 }
 
+// Every dashboard read answers an API key as it answers a session, whatever the Origin; the key opens nothing else,
+// and the CSRF guard stays for everything without one.
+func TestAPIKeyRoutes(t *testing.T) {
+	a, session := apiAuth(t)
+	h := routes(t, a)
+	foreign := func(r *http.Request) *http.Request {
+		r.Header.Set("Origin", "https://elsewhere.example.net")
+		r.Header.Set("Sec-Fetch-Site", "cross-site")
+		return r
+	}
+	for _, e := range []string{"overview", "noteworthy", "classes", "list", "status", "clients", "visitors", "visitor",
+		"log", "domain", "error", "watch", "experience", "sites", "alerts", "abusers"} {
+		path := "/api/dash/" + e
+		r := httptest.NewRequest("GET", path, nil)
+		r.AddCookie(session)
+		want := do(h, r)
+		if want.Code != http.StatusOK || want.Body.String() != "dash "+path {
+			t.Fatalf("%s with a session: %d %q", path, want.Code, want.Body)
+		}
+		for name, r := range map[string]*http.Request{"key": bearerGet(path, testAPIKey),
+			"key, foreign origin": foreign(bearerGet(path, testAPIKey))} {
+			if w := do(h, r); w.Code != want.Code || w.Body.String() != want.Body.String() {
+				t.Errorf("%s, %s: %d %q", path, name, w.Code, w.Body)
+			}
+		}
+	}
+
+	if w := do(h, bearerGet("/api/me", testAPIKey)); w.Code != http.StatusUnauthorized {
+		t.Errorf("/api/me with the key: %d", w.Code)
+	}
+	// Read-only: the mux's 405 with a key, the CSRF guard's 403 for a cross-site POST without one, and for the
+	// sign-in's even with one.
+	for _, tt := range []struct {
+		path, key string
+		want      int
+	}{
+		{"/api/dash/overview", testAPIKey, http.StatusMethodNotAllowed},
+		{"/api/dash/overview", "", http.StatusForbidden},
+		{"/api/auth/logout", testAPIKey, http.StatusForbidden},
+	} {
+		r := foreign(httptest.NewRequest("POST", tt.path, nil))
+		if tt.key != "" {
+			r.Header.Set("Authorization", "Bearer "+tt.key)
+		}
+		if w := do(h, r); w.Code != tt.want {
+			t.Errorf("cross-site POST %s, key %q: %d, want %d", tt.path, tt.key, w.Code, tt.want)
+		}
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	h := routes(t, newAuth(t, false))
 	for _, tt := range []struct {

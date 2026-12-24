@@ -420,9 +420,32 @@ or the outside lookups; a fetcher's or a site's address does not count, the site
 list empty. `BACKEND_ABUSERS_NEVER` adds ranges never listed (comma-separated CIDRs or addresses); known bots' and
 private or reserved ranges never are either.
 
+### Read-only API key
+
+Lets an agent or a script on another machine read the dashboard's API without signing in. Create a key and its hash
+with
+
+```sh
+docker compose run --rm trakk -new-api-key
+```
+
+put the hash into `BACKEND_API_KEY_SHA256` (comma-separated for several, empty: no key is admitted), restart Trakk and
+send the key as a bearer token:
+
+```sh
+curl -H "Authorization: Bearer <key>" https://example.com/api/dash/sites
+```
+
+The key admits `GET /api/dash/*` and nothing else, as Bearer only, never as a Basic password. It reads every site,
+visitor addresses included. A request with a bearer key is judged by the key alone, a session cookie beside it does
+not count. Refused keys are throttled (429 with `Retry-After`) and logged with the caller's address. Rotate by adding
+the new hash, switching the caller to the new key, then removing the old hash; removing a hash revokes its key. Each
+change needs a restart. A hash that `BACKEND_ABUSERS_KEY_SHA256` holds too refuses the start: a firewall's key never
+reads the dashboard.
+
 ### Dashboard API
 
-`/api/dash/*` is the dashboard's own API (a session required). For links into it: the log's `addr` filter takes an
+`/api/dash/*` is the dashboard's own API (a session or a read-only API key required). For links into it: the log's `addr` filter takes an
 address or an IPv6 /64 (any other prefix is a 400), its `asn` filter an AS number, its `name` filter
 an event's exact name (a script error's message), its `service` filter a bot list name (the server's requests, as
 `list?dim=services` counts them). Noteworthy shows five findings and counts the rest; `findings=all`

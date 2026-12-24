@@ -184,6 +184,36 @@ func TestLoadConfig_Abusers(t *testing.T) {
 	}
 }
 
+// The API keys: none by default, each hash once, a bad one refused and named by its first characters only; one the
+// abusers list takes too refuses the start, naming both variables.
+func TestLoadConfig_APIKeys(t *testing.T) {
+	if cfg, err := LoadConfig(lookup(nil)); err != nil || len(cfg.APIKeys) != 0 {
+		t.Errorf("default %v, %v", cfg.APIKeys, err)
+	}
+	key := strings.Repeat("0123456789abcdef", 4)
+	other := strings.Repeat("fedcba9876543210", 4)
+	cfg, err := LoadConfig(lookup(map[string]string{"BACKEND_API_KEY_SHA256": key + ", " + other + "," + key,
+		"BACKEND_ABUSERS_KEY_SHA256": strings.Repeat("a", 64)}))
+	if err != nil || strings.Join(cfg.APIKeys, " ") != key+" "+other {
+		t.Errorf("keys %v, %v", cfg.APIKeys, err)
+	}
+	for name, bad := range map[string]string{"short": strings.Repeat("a", 63), "upper": strings.Repeat("A", 64),
+		"not hex": strings.Repeat("g", 64), "a key": "s3cretkeyvalue-pasted-by-mistake"} {
+		_, err := LoadConfig(lookup(map[string]string{"BACKEND_API_KEY_SHA256": key + "," + bad}))
+		if err == nil || !strings.Contains(err.Error(), `BACKEND_API_KEY_SHA256: "`+bad[:8]+`"`) ||
+			strings.Contains(err.Error(), bad) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	_, err = LoadConfig(lookup(map[string]string{"BACKEND_API_KEY_SHA256": other + "," + key,
+		"BACKEND_ABUSERS_KEY_SHA256": key}))
+	if err == nil || !strings.Contains(err.Error(), "BACKEND_API_KEY_SHA256") ||
+		!strings.Contains(err.Error(), "BACKEND_ABUSERS_KEY_SHA256") || !strings.Contains(err.Error(), `"01234567"`) ||
+		strings.Contains(err.Error(), key) {
+		t.Errorf("in both lists: %v", err)
+	}
+}
+
 // TestEnvExample keeps .env.example complete: every variable the config reads, and llmwire's key, has a line.
 func TestEnvExample(t *testing.T) {
 	read := map[string]bool{}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/auth"
+	"github.com/trick77/ship/kit/httpx"
 	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/ratelimit"
 	"github.com/trick77/ship/kit/run"
@@ -44,6 +45,20 @@ const (
 	tokenAllWait = 15 * time.Second
 )
 
+// APIName is the identity of a request admitted by an API key: whoever held it, not a person.
+const APIName = "api"
+
+// Refused API keys wait their turn before the 401, spaced as the admin token's attempts are (at most 4 guesses a
+// second in all), in throttles of their own: guessing here delays neither a sign-in nor an abusers fetch. A right
+// key passes none.
+const (
+	apiGap     = time.Second
+	apiNetGap  = 500 * time.Millisecond
+	apiAllGap  = 250 * time.Millisecond
+	apiMaxWait = 5 * time.Second
+	apiAllWait = 15 * time.Second
+)
+
 // maxTokenBody caps the token form: the longest token with every byte url-encoded as %XX, plus the field name.
 const maxTokenBody = 4 * MaxAdminTokenBytes
 
@@ -58,12 +73,16 @@ type Auth struct {
 	// OIDCConfigured: the OIDC flow is configured (it may still be discovering). AdminToken: token sign-in, "" off.
 	OIDCConfigured bool
 	AdminToken     string
-	// TrustedHops is Config.TrustedHops: the token throttles key the caller as apix.ClientAddr reads it.
+	// APIKeyHashes are Config.APIKeys: the keys GuardAPI admits; none refuses every bearer key.
+	APIKeyHashes []string
+	// TrustedHops is Config.TrustedHops: the token and API key throttles key the caller as apix.ClientAddr reads it.
 	TrustedHops int
 	oidc        atomic.Pointer[auth.OIDC]
 	loginsOnce  sync.Once
 	// The token throttles: per client, per network, across all callers (tokenGap and on).
 	logins, loginsNet, loginsAll *ratelimit.Throttle
+	apiOnce                      sync.Once
+	apiTurns                     *apix.Turns // refused API keys (apiGap and on)
 }
 
 // HandleMethods is GET /api/auth/methods: which sign-in the card offers, nothing else.
@@ -176,7 +195,8 @@ func NewAuth(cfg Config) (*Auth, error) {
 		slog.Warn("BACKEND_AUTH_DISABLED: the dashboard is open to anyone reaching this port")
 	}
 	return &Auth{Sessions: sessions, Group: cfg.OIDCAdminGroup, Disabled: cfg.AuthDisabled, TrustedHops: cfg.TrustedHops,
-		OIDCConfigured: cfg.OIDCConfigured() && !cfg.AuthDisabled, AdminToken: cfg.AdminToken}, nil
+		OIDCConfigured: cfg.OIDCConfigured() && !cfg.AuthDisabled, AdminToken: cfg.AdminToken,
+		APIKeyHashes: cfg.APIKeys}, nil
 }
 
 // SetOIDC installs the flow (tests, and Discover).
@@ -215,6 +235,49 @@ func (a *Auth) Guard(next http.Handler) http.Handler {
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			apix.Error(w, http.StatusForbidden, "not in the dashboard group")
 		}))(next)
+}
+
+// GuardAPI is Guard that also admits an API key as a bearer token. A request with one is judged by it alone, never by
+// a cookie beside it: a caller with a revoked key learns so. Only a refused one waits its turn, so callers without a
+// key never hold up its holder.
+func (a *Auth) GuardAPI(next http.Handler) http.Handler {
+	guarded := a.Guard(next)
+	if a.Disabled {
+		return guarded
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key, ok := httpx.Bearer(r)
+		if !ok {
+			guarded.ServeHTTP(w, r)
+			return
+		}
+		ctx := r.Context()
+		if _, ok := apix.MatchKeyHash(a.APIKeyHashes, key); ok {
+			next.ServeHTTP(w, r.WithContext(auth.NewContext(ctx, auth.Claims{Subject: APIName, Name: APIName})))
+			return
+		}
+		if err := a.apiTurn(r); err != nil {
+			if t, ok := errors.AsType[*ratelimit.ThrottledError](err); ok {
+				apix.TooMany(w, t.RetryAfter)
+				return
+			}
+			apix.Error(w, http.StatusServiceUnavailable, "key not checked") // the client left while queued
+			return
+		}
+		slog.WarnContext(ctx, "API key refused", "ip", apix.ClientIP(a.TrustedHops)(r))
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		apix.Error(w, http.StatusUnauthorized, "wrong key")
+	})
+}
+
+// apiTurn waits r's turn in the API key's throttles.
+func (a *Auth) apiTurn(r *http.Request) error {
+	a.apiOnce.Do(func() {
+		if a.apiTurns == nil {
+			a.apiTurns = apix.NewTurns(a.TrustedHops, apiGap, apiNetGap, apiAllGap, apiMaxWait, apiAllWait)
+		}
+	})
+	return a.apiTurns.Wait(r)
 }
 
 // HandleMe is GET /api/me.
