@@ -211,12 +211,6 @@ body {
     gap: 10px;
     padding: 0 16px;
   }
-  @media (max-width: 899px) {
-    gap: 8px;
-  }
-  @media (max-width: 819px) {
-    gap: 4px;
-  }
 }
 /* Centred on the x-height band of the menu labels, not on the line box:
    with line-height 1 the serif's lowercase sits half a pixel low against
@@ -231,9 +225,6 @@ body {
 .topbar nav {
   display: flex;
   gap: 2px;
-  @media (max-width: 819px) {
-    gap: 0;
-  }
 }
 .topbar nav a {
   color: var(--color-muted);
@@ -244,14 +235,6 @@ body {
   white-space: nowrap;
   @media (max-width: 1099px) {
     padding: 5px 7px;
-  }
-  /* Tighter in two steps, with the bar's gap: eight links and Log out
-     leave 231 px free at 820 and 227 px at 768 (measured). */
-  @media (max-width: 899px) {
-    padding: 5px 3px;
-  }
-  @media (max-width: 819px) {
-    padding: 5px 2px;
   }
 }
 .topbar nav a:hover,
