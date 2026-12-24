@@ -31,8 +31,8 @@ export function networkKind(kind: string): string {
   return kind === "isp" ? "ISP" : upperFirst(kind);
 }
 
-// A signal in the backend's wording (signals.ts has the others): Signed-in API
-// client. A first word with a dot in it is a provider's name (example.org
+// A signal in the backend's wording (signals.ts has the others): More
+// clients. A first word with a dot in it is a provider's name (example.org
 // address range) and stays.
 export function signal(s: string): string {
   return /^\S*\./.test(s) ? s : upperFirst(s);

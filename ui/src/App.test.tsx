@@ -2091,7 +2091,7 @@ describe("the class of API clients", () => {
     fireEvent.mouseMove(screen.getAllByTestId("stack-hit")[0]);
     expect(screen.getAllByText("Uptime probes")).toHaveLength(probes + 1);
     expect(screen.queryByText("API clients")).toBeNull();
-    expect(screen.queryByText(/signed-in API clients/)).toBeNull();
+    expect(screen.queryByText(/logged-in API clients/)).toBeNull();
     // The others say 0 when they have none.
     expect(
       within(panel("Who is asking")).getAllByText("Known bots").length,
@@ -2109,7 +2109,7 @@ describe("the class of API clients", () => {
       "Visitors by address",
     ])
       expect(named(r)).toBe(true);
-    expect(screen.getByText(/signed-in API clients/)).toBeInTheDocument();
+    expect(screen.getByText(/logged-in API clients/)).toBeInTheDocument();
   });
 });
 

@@ -275,7 +275,7 @@ function BotsPage({ overview, classes }: PageProps) {
         of={overview}
         keys={feed ? ["requests", "visitors", "auto_share"] : PEOPLE_TILES}
         title="Bots"
-        lead={`Automation only, on this whole page: known bots, uptime probes, ${apiClients ? "signed-in API clients " : ""}and what nobody announced.`}
+        lead={`Automation only, on this whole page: known bots, uptime probes, ${apiClients ? "logged-in API clients " : ""}and what nobody announced.`}
         sources={["browser", "server"]}
       />
       {feed && <Server classes={classes} />}

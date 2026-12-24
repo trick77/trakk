@@ -187,7 +187,7 @@ describe("signals", () => {
     signalGroups(signals).map((g) => [g.heading, ...g.texts]);
 
   it.each([
-    ["signed in", HUMAN, "Signed in"],
+    ["signed in", HUMAN, "Logged in"],
     ["script beacon", HUMAN, "Uses a real browser"],
     [
       "script beacon from another address",
@@ -238,7 +238,7 @@ describe("signals", () => {
     ],
     ["Googlebot, rDNS confirmed", OTHER, "Googlebot, rDNS confirmed"],
     ["more clients", OTHER, "More clients"],
-    ["signed-in API client", OTHER, "Signed-in API client"],
+    ["signed-in API client", OTHER, "Logged-in API client"],
     [
       "also known bot: Samplebot/1.4, 3 of 9 events (Samplebot address range, no rDNS name)",
       OTHER,
@@ -253,7 +253,7 @@ describe("signals", () => {
     [
       "also API client: agent/1.0, 1 of 9 events (signed-in API client)",
       OTHER,
-      "Also API client: agent/1.0, 1 of 9 events (Signed-in API client)",
+      "Also API client: agent/1.0, 1 of 9 events (Logged-in API client)",
     ],
     [
       "also unknown automated: HeadlessChrome/142, 4 of 9 events (automation indicators: window, hosting network)",
@@ -295,7 +295,7 @@ describe("signals", () => {
       ]),
     ).toEqual([
       "Identifier: curl/8.4.0",
-      "Signed in",
+      "Logged in",
       "Something new",
       "Loads images and styles",
     ]);
@@ -310,13 +310,13 @@ describe("signals", () => {
         "hosting network",
       ]),
     ).toEqual([
-      [HUMAN, "Signed in"],
+      [HUMAN, "Logged in"],
       [BOT, "From a data center"],
     ]);
     // An API client's account is none of a person's.
     expect(grouped(["signed-in API client", "no script beacon"])).toEqual([
       [BOT, "Runs no scripts"],
-      [OTHER, "Signed-in API client"],
+      [OTHER, "Logged-in API client"],
     ]);
   });
 });
