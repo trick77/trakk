@@ -245,8 +245,8 @@ body {
   @media (max-width: 1099px) {
     padding: 5px 7px;
   }
-  /* Tighter in two steps, with the bar's gap: eight links and Sign out
-     leave 227 px free at 820 and 223 px at 768 (measured). */
+  /* Tighter in two steps, with the bar's gap: eight links and Log out
+     leave 231 px free at 820 and 227 px at 768 (measured). */
   @media (max-width: 899px) {
     padding: 5px 3px;
   }
@@ -273,7 +273,7 @@ body {
   padding: 16px 18px 14px;
 }
 
-/* The sign-in and no-access screens' art, netra's way. If it is missing or
+/* The login and no-access screens' art, netra's way. If it is missing or
    still loading, the page's own background shows through. */
 .cover {
   position: fixed;

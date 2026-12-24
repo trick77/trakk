@@ -979,7 +979,7 @@ describe("dashboard on a domain with a server feed", () => {
     ).toBeInTheDocument();
   });
 
-  it("signs out and reloads", async () => {
+  it("logs out and reloads", async () => {
     const reload = vi.fn();
     vi.stubGlobal("location", {
       ...window.location,
@@ -988,7 +988,7 @@ describe("dashboard on a domain with a server feed", () => {
       search: "",
     });
     start();
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
     await waitFor(() => expect(reload).toHaveBeenCalled());
     expect(calls).toContain("/api/auth/logout");
     vi.unstubAllGlobals();

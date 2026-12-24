@@ -231,7 +231,7 @@ export default function Dashboard({ me }: { me: Me }) {
   useEffect(() => {
     document.title = title;
   }, [title]);
-  // Signed out, the sign-in card shows under the plain name again.
+  // Logged out, the login card shows under the plain name again.
   useEffect(
     () => () => {
       document.title = PRODUCT;
@@ -361,14 +361,14 @@ export default function Dashboard({ me }: { me: Me }) {
               {SEP}
             </span>
             <button
-              title={`Signed in as ${me.name}`}
+              title={`Logged in as ${me.name}`}
               type="button"
               className="link !text-[13px] !text-muted hover:!text-ink"
               onClick={() => {
                 api.logout().finally(() => window.location.reload());
               }}
             >
-              Sign out
+              Log out
             </button>
           </span>
         </div>
