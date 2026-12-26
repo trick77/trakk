@@ -174,7 +174,7 @@ export function Panel({
       id={id}
       aria-label={label}
       aria-busy={busy || undefined}
-      className={`panel scroll-mt-[120px] ${className}`}
+      className={`panel scroll-mt-[64px] ${className}`}
     >
       {children}
     </section>
@@ -446,7 +446,7 @@ export function SectionHead({
   return (
     <div
       id={id}
-      className="mt-[30px] mb-3 flex scroll-mt-[120px] flex-wrap items-baseline gap-3"
+      className="mt-[30px] mb-3 flex scroll-mt-[64px] flex-wrap items-baseline gap-3"
     >
       <h2 className="m-0 font-serif text-[21px] font-medium">{title}</h2>
       {lead && <p className="m-0 text-[13px] text-muted">{lead}</p>}

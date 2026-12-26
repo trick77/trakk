@@ -187,29 +187,19 @@ body {
   background-attachment: fixed;
 }
 
-.topbar {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  background: rgba(27, 27, 26, 0.82);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--color-border);
-}
 /* Width and side padding are <main>'s (Dashboard.tsx): the wordmark and the
    last item end on the panels' edges at every width. Tailwind's
-   max-[1100px] is this file's max-width: 1099px, it excludes its bound.
-   55px and the bar's border make 56. */
+   max-[1100px] is this file's max-width: 1099px, it excludes its bound. */
 .topbar-in {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 4px;
   max-width: 1400px;
-  min-height: 55px;
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 8px 24px;
+  font-size: 14px;
   @media (max-width: 1099px) {
-    gap: 10px;
-    padding: 0 16px;
+    padding: 8px 16px;
   }
 }
 /* Centred on the x-height band of the menu labels, not on the line box:
@@ -222,25 +212,54 @@ body {
   color: var(--color-wordmark);
   letter-spacing: 0.01em;
 }
+.topbar .wordmark {
+  top: 0;
+  margin-right: 16px;
+  font: 400 22px/32px var(--font-serif);
+  white-space: nowrap;
+}
 .topbar nav {
   display: flex;
-  gap: 2px;
+  gap: 4px;
+}
+.topbar nav + nav {
+  margin-left: 16px;
 }
 .topbar nav a {
+  padding: 0 10px;
   color: var(--color-muted);
+  line-height: 32px;
   text-decoration: none;
-  font-size: 13.5px;
-  padding: 5px 10px;
-  border-radius: 8px;
   white-space: nowrap;
   @media (max-width: 1099px) {
-    padding: 5px 7px;
+    padding: 0 7px;
   }
 }
-.topbar nav a:hover,
-.topbar nav a[aria-current="page"] {
-  background: var(--color-active);
+.topbar nav a:hover {
   color: var(--color-ink);
+}
+.topbar nav a[aria-current="page"] {
+  color: var(--color-ink);
+  box-shadow: inset 0 -2px 0 var(--color-accent);
+}
+.topbar-user {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.topbar-name {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.topbar-user button {
+  min-height: 32px;
 }
 
 .panel {
@@ -578,8 +597,8 @@ body:has(.gate) {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   border-bottom: 1px solid var(--color-border);
-  /* The selected tile's bar rises over its neighbours, not over the page's
-     sticky head. */
+  /* The selected tile's bar rises over its neighbours, not over the page
+     around the row. */
   isolation: isolate;
 }
 /* Every row filled, never a lone tile. A five-digit figure beside its spark
