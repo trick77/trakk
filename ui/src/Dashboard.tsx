@@ -350,15 +350,12 @@ export default function Dashboard({ me }: { me: Me }) {
               : (["dash", "humans", "bots", "health", "log", "domain"] as const)
             ).map(pageLink)}
           </nav>
-          <span className="h-5 w-px flex-none bg-border" />
           <nav aria-label="Every domain">
             {(["alerts", "abusers"] as const).map(pageLink)}
           </nav>
-          <span className="flex-1" />
-          <span className="text-[13px] whitespace-nowrap text-muted">
-            <span className="max-[1099px]:hidden">
+          <span className="topbar-user">
+            <span className="topbar-name max-[1099px]:hidden" title={me.name}>
               {me.name}
-              {SEP}
             </span>
             <button
               title={`Logged in as ${me.name}`}

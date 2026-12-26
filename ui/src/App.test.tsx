@@ -147,7 +147,7 @@ describe("login", () => {
       target: { value: "fixture-token" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
-    expect(await screen.findByText(`dev${SEP}`, asIs)).toBeInTheDocument();
+    expect(await screen.findByText("dev")).toBeInTheDocument();
     expect(calls.filter((c) => c === "/api/me")).toHaveLength(2);
     // The logged-in dashboard never fetches the art.
     expect(cover()).toBeNull();
@@ -977,6 +977,20 @@ describe("dashboard on a domain with a server feed", () => {
     expect(
       await screen.findByText(`Unique visitors per hour`, asIs),
     ).toBeInTheDocument();
+  });
+
+  it("sets the header's groups apart by space alone", async () => {
+    start();
+    const site = await screen.findByRole("navigation", { name: "This domain" });
+    expect(site.nextElementSibling).toBe(
+      screen.getByRole("navigation", { name: "Every domain" }),
+    );
+    const user = screen
+      .getByRole("button", { name: "Log out" })
+      .closest(".topbar-user");
+    expect(user).toHaveTextContent("dev");
+    expect(user).toHaveTextContent("Log out");
+    expect(user).not.toHaveTextContent("·");
   });
 
   it("logs out and reloads", async () => {
