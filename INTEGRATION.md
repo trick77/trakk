@@ -39,9 +39,12 @@ The product's repo cannot do this part. The integrating side hands the operator 
 On every page, in `<head>`:
 
 ```html
-<script src="https://trakk.example.com/trakk.js" defer></script>
+<script src="https://trakk.example.com/trakk.js" async></script>
 ```
 
+- `async`, never `defer`: deferred and module scripts run in document order, so with `defer` the app's own bundle waits
+  for a Trakk host that does not answer, and the page stays empty. The price: what happens before the script has
+  loaded is missed (an error the app throws while it starts, a route it leaves at once).
 - Single-page apps need nothing more: `pushState`, `replaceState`, `popstate` and `hashchange` are page views.
 - The page's Content-Security-Policy needs the Trakk host in `script-src` and `connect-src`. The script uses no eval,
   no inline script and no `innerHTML` (Trusted Types pass); it is served with `Cross-Origin-Resource-Policy:
