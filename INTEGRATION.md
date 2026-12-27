@@ -44,7 +44,8 @@ On every page, in `<head>`:
 
 - `async`, never `defer`: deferred and module scripts run in document order, so with `defer` the app's own bundle waits
   for a Trakk host that does not answer, and the page stays empty. The price: what happens before the script has
-  loaded is missed (an error the app throws while it starts, a route it leaves at once).
+  loaded is missed (an error the app throws while it starts, a route it leaves at once), and an app that sends custom
+  events needs the stub below: without it `window.trakk` may not exist yet and the call throws.
 - Single-page apps need nothing more: `pushState`, `replaceState`, `popstate` and `hashchange` are page views.
 - The page's Content-Security-Policy needs the Trakk host in `script-src` and `connect-src`. The script uses no eval,
   no inline script and no `innerHTML` (Trusted Types pass); it is served with `Cross-Origin-Resource-Policy:
@@ -62,8 +63,8 @@ On every page, in `<head>`:
   `search`, `s` or `term`.
 - Web vitals are measured as Web Vitals defines them and carry `v: 2` beside `name` and `value` (the definitions'
   version; a vital without one summed every layout shift of the visit and took the slowest interaction). CLS is the
-  worst session window, INP the 98th percentile of the interactions. All five are filed under the page the document
-  first showed, its URL and title, whatever route a single-page app shows by then; after a back/forward cache
+  worst session window, INP the 98th percentile of the interactions. All five are filed under the page shown when
+  the script started, its URL and title, whatever route a single-page app shows by then; after a back/forward cache
   restore CLS and INP are measured again, under the page shown then, and the others are not sent again. CLS and INP
   cover the page up to its first hide and, after such a restore, up to the next: nothing after an ordinary tab
   switch counts. FCP and LCP
@@ -89,12 +90,15 @@ window.trakk.event("signup", { plan: "pro" });
 
 The name is clipped to 128 bytes. Props are flat: the first 32 keys (64 bytes each), a string clipped to 512 bytes
 (2048 under `url`, `ref`, `src` and `href`), an object or array kept as its JSON in such a string. Props over 4 KiB
-are dropped whole (`{"dropped": true}`). Never put personal data in a name or props. Calls before the script has loaded need a stub, replayed on
-load (the first 50):
+are dropped whole (`{"dropped": true}`). Never put personal data in a name or props. Calls before the script has
+loaded need a stub ahead of them, replayed on load (the first 50):
 
 ```html
 <script>window.trakk=window.trakk||{q:[],event:function(){this.q.push(arguments)}}</script>
 ```
+
+A Content-Security-Policy without a nonce or hash for it blocks this inline script: put the line at the top of the
+app's own bundle instead.
 
 ## Server feed
 
