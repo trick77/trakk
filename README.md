@@ -204,7 +204,7 @@ Adding a product, script and feed: [INTEGRATION.md](INTEGRATION.md), or a [plugi
 script:
 
 ```html
-<script src="https://trakk.example.com/trakk.js" defer></script>
+<script src="https://trakk.example.com/trakk.js" async></script>
 ```
 
 It posts batches to `POST /api/in` and keeps every batch within the collector's limits on its own; a batch over
