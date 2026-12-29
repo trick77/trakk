@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/auth"
+	"github.com/trick77/ship/kit/httpx"
 	"github.com/trick77/ship/kit/ratelimit"
 
 	"github.com/trick77/trakk/backend/internal/abuse"
@@ -249,6 +252,43 @@ func TestGuardAPI_Throttle(t *testing.T) {
 	if b.apiTurns == nil || apiGap != time.Second || apiNetGap != 500*time.Millisecond ||
 		apiAllGap != 250*time.Millisecond {
 		t.Error("API key throttles not as documented")
+	}
+}
+
+// A client that left before its turn in a throttle is logged as 499, through the whole chain: no fault, no line at
+// error.
+func TestThrottles_ClientGone(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	key, _ := apiAuth(t)
+	for _, tt := range []struct {
+		name, body string
+		auth       *Auth
+		req        *http.Request
+	}{
+		{"token login", "login not checked", tokenAuth(t, map[string]string{"BACKEND_ADMIN_TOKEN": testToken}),
+			tokenPost("token=wrong-guess")},
+		{"API key", "key not checked", key, bearerGet("/api/dash/overview", "nope")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			w := do(routes(t, tt.auth), tt.req.WithContext(ctx))
+			if w.Code != http.StatusServiceUnavailable || w.Body.String() != `{"detail":"`+tt.body+"\"}\n" {
+				t.Errorf("sent %d %q", w.Code, w.Body)
+			}
+			// The access line is the only one.
+			var l map[string]any
+			if err := json.Unmarshal(logs.Bytes(), &l); err != nil {
+				t.Fatalf("log %q: %v", logs.String(), err)
+			}
+			if l["msg"] != "http_request" || l["level"] != "INFO" || l["cancelled"] != true ||
+				l["status"] != float64(httpx.StatusClientClosedRequest) {
+				t.Errorf("access line %v, want 499 at INFO, cancelled", l)
+			}
+		})
 	}
 }
 

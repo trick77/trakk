@@ -1,12 +1,17 @@
 package abuse
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/httpx"
 	"github.com/trick77/ship/kit/ratelimit"
 
 	"github.com/trick77/trakk/backend/internal/sites"
@@ -239,5 +244,32 @@ func TestAbusersHandlerThrottles(t *testing.T) {
 		if w := fetch(h, basic("x", testKey)); w.Code != http.StatusOK {
 			t.Errorf("key holder %d: status %d", i, w.Code)
 		}
+	}
+}
+
+// A refused caller that left before its turn is logged as 499: no fault, no line at error.
+func TestAbusersHandlerClientGone(t *testing.T) {
+	h := fetchHandler(t)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/abusers", nil)
+	basic("x", "nope")(r)
+	w := httptest.NewRecorder()
+	httpx.AccessLog(slog.Default(), httpx.AccessLogOptions{RoutineLevel: slog.LevelInfo})(h).ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || w.Body.String() != "{\"detail\":\"fetch not checked\"}\n" {
+		t.Errorf("sent %d %q", w.Code, w.Body)
+	}
+	// The access line is the only one.
+	var l map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &l); err != nil {
+		t.Fatalf("log %q: %v", logs.String(), err)
+	}
+	if l["msg"] != "http_request" || l["level"] != "INFO" || l["cancelled"] != true ||
+		l["status"] != float64(httpx.StatusClientClosedRequest) {
+		t.Errorf("access line %v, want 499 at INFO, cancelled", l)
 	}
 }

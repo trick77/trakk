@@ -126,6 +126,7 @@ func (a *Auth) HandleToken(w http.ResponseWriter, r *http.Request) {
 			apix.TooMany(w, t.RetryAfter)
 			return
 		}
+		httpx.MarkInterrupted(w)
 		apix.Error(w, http.StatusServiceUnavailable, "login not checked") // the client left while queued
 		return
 	}
@@ -261,6 +262,7 @@ func (a *Auth) GuardAPI(next http.Handler) http.Handler {
 				apix.TooMany(w, t.RetryAfter)
 				return
 			}
+			httpx.MarkInterrupted(w)
 			apix.Error(w, http.StatusServiceUnavailable, "key not checked") // the client left while queued
 			return
 		}

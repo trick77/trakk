@@ -69,6 +69,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				apix.TooMany(w, t.RetryAfter)
 				return
 			}
+			httpx.MarkInterrupted(w)
 			apix.Error(w, http.StatusServiceUnavailable, "fetch not checked") // the client left while queued
 			return
 		}
