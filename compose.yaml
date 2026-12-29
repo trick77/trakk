@@ -22,7 +22,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     # BACKEND_* and PUBLIC_FQDN reach the container as they are.
     env_file: .env
     environment:
