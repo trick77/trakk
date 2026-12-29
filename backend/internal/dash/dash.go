@@ -516,9 +516,6 @@ func iso(t time.Time) any {
 }
 
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, context.Canceled) {
-		return
-	}
 	apix.ServerError(w, r, err)
 }
 

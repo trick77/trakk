@@ -1,10 +1,12 @@
 package dash
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/httpx"
 
 	"github.com/trick77/trakk/backend/internal/agg"
 	"github.com/trick77/trakk/backend/internal/apix"
@@ -414,6 +418,40 @@ func TestBadParameters(t *testing.T) {
 	} {
 		if code, body := r.get(t, tt.ep, tt.params); code != tt.want || body["detail"] == nil {
 			t.Errorf("%s %v: %d %v, want %d with detail", tt.ep, tt.params, code, body, tt.want)
+		}
+	}
+}
+
+// A request whose client left is logged as 499: neither the 200 net/http sends for a handler that wrote nothing, nor a
+// 500 at error.
+func TestClientGone(t *testing.T) {
+	r := newRig(t, 0, 0, nil)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	h := httpx.AccessLog(slog.Default(), httpx.AccessLogOptions{RoutineLevel: slog.LevelInfo})(r.h)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, ep := range []string{"overview", "noteworthy"} {
+		logs.Reset()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/dash/"+ep+"?site="+feedSite, nil)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		var status any
+		for dec := json.NewDecoder(&logs); dec.More(); {
+			var l map[string]any
+			if err := dec.Decode(&l); err != nil {
+				t.Fatal(err)
+			}
+			if l["level"] == "ERROR" {
+				t.Errorf("%s: line at error: %v", ep, l)
+			}
+			if l["msg"] == "http_request" {
+				status = l["status"]
+			}
+		}
+		if status != float64(httpx.StatusClientClosedRequest) {
+			t.Errorf("%s: logged status %v, want 499", ep, status)
 		}
 	}
 }
