@@ -42,11 +42,14 @@ func TooMany(w http.ResponseWriter, retryAfter time.Duration) {
 	Error(w, http.StatusTooManyRequests, "rate limited")
 }
 
-// ServerError logs err and answers 500 with a fixed detail; a request the client gave up on logs at warn.
+// ServerError logs err and answers 500 with a fixed detail. A request the client gave up on logs at warn and is marked,
+// so the access line reads 499: the database driver's error hides the cancel ("interrupted"), only the context tells.
+// A deadline the server set stays an error.
 func ServerError(w http.ResponseWriter, r *http.Request, err error) {
 	ctx := r.Context()
 	if errors.Is(ctx.Err(), context.Canceled) {
 		slog.WarnContext(ctx, "request cancelled", logging.Err(err))
+		httpx.MarkInterrupted(w)
 	} else {
 		slog.ErrorContext(ctx, "request failed", logging.Err(err))
 	}
