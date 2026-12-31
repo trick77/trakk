@@ -1613,7 +1613,10 @@ describe("page experience", () => {
     // An API has no people's page: the callers' instead.
     start("/dashboard/humans?site=api.example.com");
     await screen.findByRole("region", { name: "Networks" });
-    expect(window.location.pathname).toBe("/dashboard/bots");
+    // The URL follows in an effect, after the page is there.
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/dashboard/bots"),
+    );
     await waitFor(() =>
       expect(calls.some((c) => c.startsWith("/api/dash/list"))).toBe(true),
     );
