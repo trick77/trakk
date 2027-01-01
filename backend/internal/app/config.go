@@ -16,7 +16,7 @@ import (
 
 // Config is the runtime configuration: BACKEND_* variables, plus PUBLIC_FQDN, which the Traefik rule reads too (one
 // name, so the app and the router never disagree on where it lives). The model's key is llmwire's own variable
-// (LLMWIRE_MIMO_API_KEY), read by llmwire.FromEnv.
+// (LLMWIRE_ZAI_API_KEY), read by llmwire.FromEnv.
 type Config struct {
 	// Addr is the listen address; the -healthcheck probe dials it too.
 	Addr string
@@ -117,7 +117,7 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		AdminToken:       r.String("BACKEND_ADMIN_TOKEN", ""),
 		AuthDisabled:     r.Bool("BACKEND_AUTH_DISABLED", false),
 		RefDataDisabled:  r.Bool("BACKEND_REFDATA_DISABLED", false),
-		LLMModel:         r.String("BACKEND_LLM_MODEL", "mimo-v2.6-flash"),
+		LLMModel:         r.String("BACKEND_LLM_MODEL", "glm-5.3-flash"),
 		LLMDailyCalls:    r.Int("BACKEND_LLM_DAILY_CALLS", 200),
 		LLMDailyTokens:   r.Int("BACKEND_LLM_DAILY_TOKENS", 400_000),
 
