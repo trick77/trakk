@@ -147,7 +147,7 @@ warns at every start. Move it: `mkdir -p conf && mv data/sites.json conf/`, upda
 
 `.env` holds only what differs from the defaults: the host name (`PUBLIC_FQDN`) and a login method, the admin
 token above, the OIDC client (`BACKEND_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, optionally `_ADMIN_GROUP`), or
-both (next section). Optionally `LLMWIRE_MIMO_API_KEY` adds the model's briefing and readings. Everything else has a
+both (next section). Optionally `LLMWIRE_ZAI_API_KEY` adds the model's briefing and readings. Everything else has a
 default that suits the compose file. [`.env.example`](.env.example) is the complete list: every variable, its
 default and what it does; copy a line from there into `.env` only to change it.
 

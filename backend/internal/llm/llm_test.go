@@ -440,7 +440,7 @@ func TestFailedBounded(t *testing.T) {
 // Validate against its default registry (no key, no network).
 func TestDefaultModelAcceptsTheRequests(t *testing.T) {
 	client := llmwire.New(llmwire.Config{Logger: quiet()})
-	s := New(nil, Options{Client: client, Model: "mimo-v2.6-flash"})
+	s := New(nil, Options{Client: client, Model: "glm-5.3-flash"})
 	if s.jsonFmt != llmwire.FormatJSONSchema {
 		t.Errorf("profile output format %q, want json_schema", s.jsonFmt)
 	}

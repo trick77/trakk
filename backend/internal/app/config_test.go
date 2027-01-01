@@ -23,7 +23,7 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	}
 	if cfg.Addr != ":8080" || cfg.DataDir != "/data" || cfg.ConfDir != "/conf" || cfg.SitesFile != "/conf/sites.json" ||
 		cfg.NotifyFile != "/conf/notify.json" || cfg.RetentionMonths != 25 ||
-		cfg.RawRetentionDays != 90 || cfg.MaxDBMB != 20480 || cfg.LLMModel != "mimo-v2.6-flash" || cfg.LLMDailyCalls != 200 || cfg.OIDCConfigured() ||
+		cfg.RawRetentionDays != 90 || cfg.MaxDBMB != 20480 || cfg.LLMModel != "glm-5.3-flash" || cfg.LLMDailyCalls != 200 || cfg.OIDCConfigured() ||
 		cfg.Secure() || cfg.AuthDisabled {
 		t.Errorf("cfg = %+v", cfg)
 	}
@@ -232,7 +232,7 @@ func TestEnvExample(t *testing.T) {
 			missing = append(missing, k)
 		}
 	}
-	for _, k := range []string{"LLMWIRE_MIMO_API_KEY"} {
+	for _, k := range []string{"LLMWIRE_ZAI_API_KEY"} {
 		if !listed[k] {
 			missing = append(missing, k)
 		}
