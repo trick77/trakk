@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -99,6 +100,27 @@ func TestFromEnv_NotConfigured(t *testing.T) {
 	}
 	if len(s.urgent)+len(s.normal) != 0 {
 		t.Error("unconfigured model queued work")
+	}
+}
+
+// A start without the model's key names the model and the variable, and warns when another provider's key is set.
+func TestFromEnv_NamesTheMissingKey(t *testing.T) {
+	for _, k := range []string{"LLMWIRE_ZAI_API_KEY", "LLMWIRE_OPENAI_API_KEY", "LLMWIRE_LITELLM_API_KEY",
+		"LLMWIRE_ANTHROPIC_API_KEY", "LLMWIRE_XAI_API_KEY", "LLMWIRE_LITELLM_MODELS"} {
+		t.Setenv(k, "")
+	}
+	for other, level := range map[string]string{"": "level=INFO", "k": "level=WARN"} {
+		t.Setenv("LLMWIRE_MIMO_API_KEY", other)
+		var buf bytes.Buffer
+		c, err := FromEnv("glm-5.3-flash", llmwire.Config{Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+		if c != nil || err != nil {
+			t.Fatalf("missing key: %v %v", c, err)
+		}
+		for _, want := range []string{level, "model=glm-5.3-flash", "missing=LLMWIRE_ZAI_API_KEY"} {
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("other key %q: log lacks %s: %s", other, want, buf.String())
+			}
+		}
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -112,14 +113,30 @@ type labelJob struct {
 }
 
 // FromEnv builds the client with llmwire's own configuration (LLMWIRE_<PROVIDER>_API_KEY and friends). A missing
-// variable is "no model", not an error: everything works without one.
+// variable is "no model", not an error: everything works without one. The log names it, as a warning when another
+// provider's key is set: a key is there, so someone expects a model (a changed default model does this).
 func FromEnv(model string, cfg llmwire.Config) (*llmwire.Client, error) {
 	c, err := llmwire.FromEnv(model, cfg)
 	var missing *llmwire.MissingEnvError
 	if errors.As(err, &missing) {
+		log, level := cfg.Logger, slog.LevelInfo
+		if log == nil {
+			log = slog.Default()
+		}
+		if slices.ContainsFunc(os.Environ(), isSetModelKey) {
+			level = slog.LevelWarn
+		}
+		log.Log(context.Background(), level, "no model: the dashboard shows computed text only", "model", model,
+			"missing", missing.Var)
 		return nil, nil
 	}
 	return c, err
+}
+
+// isSetModelKey reports whether env ("NAME=value") is a llmwire API key with a value.
+func isSetModelKey(env string) bool {
+	name, value, _ := strings.Cut(env, "=")
+	return strings.HasPrefix(name, "LLMWIRE_") && strings.HasSuffix(name, "_API_KEY") && strings.TrimSpace(value) != ""
 }
 
 // New returns the service; Run does its work.

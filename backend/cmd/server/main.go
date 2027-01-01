@@ -314,9 +314,6 @@ func serve(cfg app.Config, mode runMode, simulated *simcli.Server) error {
 	if err != nil {
 		return fmt.Errorf("model: %w", err)
 	}
-	if client == nil {
-		slog.Info("no model configured (LLMWIRE_* key unset): the dashboard shows computed text only")
-	}
 	model := llm.New(st, llm.Options{Client: client, Model: cfg.LLMModel, DailyCalls: int64(cfg.LLMDailyCalls),
 		DailyTokens: int64(cfg.LLMDailyTokens)})
 	notify, senders := loadNotify(cfg, reg)
